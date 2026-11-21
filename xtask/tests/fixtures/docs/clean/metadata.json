@@ -1,0 +1,7 @@
+{
+  "packages": [
+    {"id": "sha2", "name": "sha2", "version": "0.11.1", "manifest_path": "sha2/Cargo.toml", "dependencies": []},
+    {"id": "zeroize", "name": "zeroize", "version": "1.9.2", "manifest_path": "zeroize/Cargo.toml", "dependencies": []}
+  ],
+  "workspace_members": []
+}

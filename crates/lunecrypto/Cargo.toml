@@ -15,5 +15,36 @@ subtle.workspace = true
 [dev-dependencies]
 lunecrypto-testkit.workspace = true
 
+
+# One example per task of docs/api-index.toml (plan D34): examples/<task>/rust/main.rs.
+# M4 adds go/, ts/ and c/ beside rust/.
+[[example]]
+name = "encrypt"
+path = "../../examples/encrypt/rust/main.rs"
+
+[[example]]
+name = "encrypt-aes-gcm"
+path = "../../examples/encrypt-aes-gcm/rust/main.rs"
+
+[[example]]
+name = "hash"
+path = "../../examples/hash/rust/main.rs"
+
+[[example]]
+name = "authenticate-message"
+path = "../../examples/authenticate-message/rust/main.rs"
+
+[[example]]
+name = "derive-keys"
+path = "../../examples/derive-keys/rust/main.rs"
+
+[[example]]
+name = "inject-randomness"
+path = "../../examples/inject-randomness/rust/main.rs"
+
+[[example]]
+name = "secrets-and-errors"
+path = "../../examples/secrets-and-errors/rust/main.rs"
+
 [lints]
 workspace = true

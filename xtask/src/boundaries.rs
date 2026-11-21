@@ -139,6 +139,24 @@ struct OwnedRow {
 }
 
 impl Table {
+    /// The package names of every vendor and support crate in the table, in table order:
+    /// the crates whose version and audit status the security page must list.
+    #[must_use]
+    pub fn tracked_crates(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for name in self
+            .vendor
+            .iter()
+            .map(|v| &v.krate)
+            .chain(self.support.iter().map(|s| &s.krate))
+        {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
     /// Parses the table text. An empty table is an error.
     ///
     /// # Errors
@@ -175,6 +193,8 @@ pub struct Metadata {
 struct Package {
     id: String,
     name: String,
+    #[serde(default)]
+    version: String,
     manifest_path: String,
     dependencies: Vec<Dependency>,
 }
@@ -191,6 +211,16 @@ struct Dependency {
 }
 
 impl Metadata {
+    /// Every `(name, version)` pair resolved in the metadata (workspace members and
+    /// dependencies), for pages that must agree with the lock file.
+    #[must_use]
+    pub fn resolved_versions(&self) -> Vec<(String, String)> {
+        self.packages
+            .iter()
+            .map(|p| (p.name.clone(), p.version.clone()))
+            .collect()
+    }
+
     /// Parses `cargo metadata --format-version 1` output.
     ///
     /// # Errors

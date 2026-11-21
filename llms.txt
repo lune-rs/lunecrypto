@@ -1,0 +1,33 @@
+# lunecrypto
+
+> The standard cryptography library for all our projects: encryption, hashing, message authentication and key derivation behind one small Rust API that is hard to misuse. Import only from the `lunecrypto` crate.
+
+Status: pre-release (0.x). It wraps third-party cryptography crates; several have no independent audit, and the security page says which, with sources. Read the rules first, then pick a task.
+
+## Guides
+
+- [Rules](docs/guide/rules.md): the do and never list for code that uses the library
+- [Which function do I use](docs/guide/choose.md): one section per task, with the functions and an example
+- [Errors](docs/guide/errors.md): every error code and what it means
+- [Wire formats](docs/guide/formats.md): the AEAD box layout and the suite registry
+- [Dependencies and security status](docs/guide/security.md): audit status of every crate, with sources, and the scoped exception
+
+## Tasks
+
+- [Encrypt and authenticate data](docs/guide/choose.md#encrypt): You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages.
+- [Encrypt with AES-256-GCM](docs/guide/choose.md#encrypt-aes-gcm): A protocol, standard or compliance rule requires AES-256-GCM.
+- [Hash data](docs/guide/choose.md#hash): You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
+- [Authenticate a message with a shared key](docs/guide/choose.md#authenticate-message): Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
+- [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
+- [Inject randomness in tests](docs/guide/choose.md#inject-randomness): A test needs reproducible keys and nonces, or must exercise the randomness-failure path (`Error::Rng`).
+- [Handle secrets and errors](docs/guide/choose.md#secrets-and-errors): You hold key bytes or decrypted data (`Secret`, `SecretVec`: zeroized on drop, never printed) or must act on a failure (`Error`: `Rejected`, `Rng`, `InvalidParameter`, with fixed numeric codes).
+
+## Examples
+
+- [encrypt](examples/encrypt/rust/main.rs): runnable Rust example
+- [encrypt-aes-gcm](examples/encrypt-aes-gcm/rust/main.rs): runnable Rust example
+- [hash](examples/hash/rust/main.rs): runnable Rust example
+- [authenticate-message](examples/authenticate-message/rust/main.rs): runnable Rust example
+- [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
+- [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
+- [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example

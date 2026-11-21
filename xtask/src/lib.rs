@@ -3,3 +3,6 @@
 //! The `xtask` binary (`src/main.rs`) wires these to `cargo xtask <subcommand>`.
 
 pub mod boundaries;
+pub mod doc_contract;
+pub mod docs;
+pub mod examples;
