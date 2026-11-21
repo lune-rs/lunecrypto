@@ -571,3 +571,97 @@ fn an_item_macro_the_checker_cannot_read_fails_closed() -> TestResult {
     );
     Ok(())
 }
+
+// ---- Fail-open cases of the macro rule (F4, F5) ------------------------------------------
+
+/// The struct's `# Security` paragraph in `MACRO_CLEAN`'s transcriber.
+const STRUCT_SECURITY: &str =
+    "        ///\n        /// # Security\n        ///\n        /// Key material.\n";
+
+#[test]
+fn one_key_invocation_keeps_the_key_rule_for_a_mixed_macro() -> TestResult {
+    // A second invocation names a type that is not key material; the transcriber's docs still
+    // serve `DemoKey`, so they must carry `# Security`.
+    let mixed =
+        format!("{MACRO_CLEAN}\nmake_key! {{\n    /// A shared value.\n    DemoShared, 32\n}}\n");
+    assert_eq!(macro_findings(&mixed)?, Vec::<String>::new());
+    let no_security = mixed.replacen(STRUCT_SECURITY, "", 1);
+    assert_ne!(no_security, mixed);
+    let found = macro_findings(&no_security)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.ends_with("make_key!::$name: missing # Security")),
+        "{found:?}"
+    );
+    let no_fn_security = mixed.replacen("            /// # Security\n            ///\n            /// The source slice is not zeroized.\n            ///\n", "", 1);
+    assert_ne!(no_fn_security, mixed);
+    let found = macro_findings(&no_fn_security)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.ends_with("make_key!::try_from_slice: missing # Security")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_invocation_in_a_private_module_follows_pub_use() -> TestResult {
+    let root_use = "make_key! {\n    /// A demo key.\n    DemoKey, 32\n}\n";
+    let private = MACRO_CLEAN.replacen(
+        root_use,
+        "mod keys {\n    make_key! {\n        /// A hidden key.\n        HiddenKey, 32\n    }\n}\n\npub use keys::HiddenKey;\n",
+        1,
+    );
+    assert_ne!(private, MACRO_CLEAN);
+    assert_eq!(macro_findings(&private)?, Vec::<String>::new());
+    let no_security = private.replacen(STRUCT_SECURITY, "", 1);
+    assert_ne!(no_security, private);
+    let found = macro_findings(&no_security)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.ends_with("make_key!::$name: missing # Security")),
+        "{found:?}"
+    );
+    // Without the re-export the type is unreachable, like any private item.
+    let unexported = no_security.replacen("pub use keys::HiddenKey;\n", "", 1);
+    assert_ne!(unexported, no_security);
+    assert_eq!(macro_findings(&unexported)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_macro_in_a_private_module_fails_closed() -> TestResult {
+    let source = format!("{CLEAN}\nmod hidden {{\n    external::generate_items!(Thing);\n}}\n");
+    let at = line(&source, "external::generate_items")?;
+    let found = findings(&source)?;
+    assert_eq!(
+        found,
+        vec![format!(
+            "src/lib.rs:{at}: generate_items!: missing a macro the checker can read (it generates items, and is not a `macro_rules!` of this crate)"
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn macros_inside_impl_and_trait_blocks_fail_closed() -> TestResult {
+    let source = format!(
+        "{CLEAN}\n/// A thing.\n///\n/// # Examples\n///\n/// ```\n/// let _ = 1;\n/// ```\npub struct Thing;\n\nimpl Thing {{\n    external::methods!();\n}}\n\n/// A trait.\n///\n/// # Examples\n///\n/// ```\n/// let _ = 1;\n/// ```\npub trait Doer {{\n    external::trait_methods!();\n}}\n"
+    );
+    let impl_at = line(&source, "external::methods")?;
+    let trait_at = line(&source, "external::trait_methods")?;
+    let found = findings(&source)?;
+    let reason =
+        "missing a macro the checker can read (it generates items inside an impl or trait block)";
+    assert_eq!(
+        found,
+        vec![
+            format!("src/lib.rs:{impl_at}: Thing::methods!: {reason}"),
+            format!("src/lib.rs:{trait_at}: Doer::trait_methods!: {reason}"),
+        ]
+    );
+    Ok(())
+}

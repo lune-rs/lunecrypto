@@ -529,7 +529,9 @@ fn check_module(checker: &mut Checker<'_>, module: &ModuleData) {
             Item::Trait(item) if reachable(checker, module, &item.ident, &item.vis) => {
                 check_trait(checker, module, item);
             }
-            Item::Macro(item) if item.ident.is_none() && module.public => {
+            Item::Macro(item)
+                if item.ident.is_none() && macro_use_counts(checker, module, item) =>
+            {
                 record_macro_use(checker, module, item);
             }
             other => check_declaration(checker, module, other),
@@ -545,6 +547,46 @@ fn reachable(
     vis: &Visibility,
 ) -> bool {
     is_pub(vis) && (module.public || checker.reexported.contains(&ident.to_string()))
+}
+
+/// Whether an item-position macro invocation is checked. In a public module chain, always. In a
+/// non-public one, when its generated type is re-exported (as for ordinary items), and also
+/// whenever the checker cannot tell what it generates (a macro that is not a crate-local
+/// `macro_rules!`, or an invocation with no readable type name): those are findings, not skips.
+fn macro_use_counts(checker: &Checker<'_>, module: &ModuleData, item: &syn::ItemMacro) -> bool {
+    if module.public {
+        return true;
+    }
+    let local = item
+        .mac
+        .path
+        .segments
+        .last()
+        .is_some_and(|s| checker.macro_defs.contains_key(&s.ident.to_string()));
+    let (type_name, _) = invocation_parts(&item.mac.tokens);
+    !local || type_name.is_empty() || checker.reexported.contains(&type_name)
+}
+
+/// A macro invocation inside an `impl` or `trait` block: its output cannot be read, which is a
+/// finding.
+fn report_member_macro(checker: &mut Checker<'_>, file: &Path, owner: &str, mac: &syn::Macro) {
+    let name = mac
+        .path
+        .segments
+        .last()
+        .map_or_else(String::new, |s| s.ident.to_string());
+    let line = mac
+        .path
+        .segments
+        .last()
+        .map_or(0, |s| s.ident.span().start().line);
+    checker.checked += 1;
+    checker.report(
+        file,
+        line,
+        &format!("{owner}::{name}!"),
+        "a macro the checker can read (it generates items inside an impl or trait block)",
+    );
 }
 
 /// A free function, struct, enum, type alias, const or static.
@@ -631,6 +673,9 @@ fn check_trait(checker: &mut Checker<'_>, module: &ModuleData, item: &syn::ItemT
                     &PLAIN,
                 );
             }
+            TraitItem::Macro(member) => {
+                report_member_macro(checker, &module.file, &qualified_trait, &member.mac);
+            }
             _ => {}
         }
     }
@@ -666,6 +711,9 @@ fn check_inherent_impl(checker: &mut Checker<'_>, module: &ModuleData, item: &sy
                     &constant.attrs,
                     &PLAIN,
                 );
+            }
+            ImplItem::Macro(member) => {
+                report_member_macro(checker, &module.file, &owner, &member.mac);
             }
             _ => {}
         }
@@ -709,8 +757,19 @@ fn record_macro_use(checker: &mut Checker<'_>, module: &ModuleData, item: &syn::
         checker.report(&module.file, line, &format!("{name}!"), missing);
         return;
     }
-    // The first identifier after the doc attributes is the generated type's name.
-    let mut tokens = item.mac.tokens.clone().into_iter().peekable();
+    let (type_name, has_summary) = invocation_parts(&item.mac.tokens);
+    checker.macro_uses.entry(name).or_default().push(MacroUse {
+        type_name,
+        has_summary,
+        file: module.file.clone(),
+        line,
+    });
+}
+
+/// The type an invocation names (the first identifier after its doc attributes; empty if there
+/// is none) and whether those attributes carry a doc summary.
+fn invocation_parts(tokens: &proc_macro2::TokenStream) -> (String, bool) {
+    let mut tokens = tokens.clone().into_iter();
     let mut doc_lines = Vec::new();
     let mut type_name = String::new();
     while let Some(token) = tokens.next() {
@@ -732,12 +791,7 @@ fn record_macro_use(checker: &mut Checker<'_>, module: &ModuleData, item: &syn::
             && d.contains('"')
             && d.split('"').nth(1).is_some_and(|t| !t.trim().is_empty())
     });
-    checker.macro_uses.entry(name).or_default().push(MacroUse {
-        type_name,
-        has_summary,
-        file: module.file.clone(),
-        line,
-    });
+    (type_name, has_summary)
 }
 
 /// Applies the contract to the items of every crate-local macro that has a reachable use.
@@ -755,8 +809,9 @@ fn check_macro_definitions(checker: &mut Checker<'_>) {
             definition.line,
         );
         let invocation_summary = invocations.iter().all(|u| u.has_summary);
-        let key_macro =
-            !invocations.is_empty() && invocations.iter().all(|u| is_key_material(&u.type_name));
+        // The transcriber's docs are shared by every generated type, so one key-material
+        // invocation puts all of them under the key rule.
+        let key_macro = invocations.iter().any(|u| is_key_material(&u.type_name));
         let use_problems: Vec<(PathBuf, usize, String)> = invocations
             .iter()
             .filter(|u| u.type_name.is_empty())
@@ -824,7 +879,7 @@ struct MacroContext<'a> {
     name: &'a str,
     /// Whether every invocation carries a doc summary.
     invocation_summary: bool,
-    /// Whether every invocation names a key-material type.
+    /// Whether any invocation names a key-material type.
     key_macro: bool,
     /// The metavariable that names the generated struct (`$name`).
     struct_name: Option<&'a str>,
