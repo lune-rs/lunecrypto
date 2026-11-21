@@ -12,6 +12,8 @@
 //! | Hash data | [`hash`] | [`hash::digest`] |
 //! | Authenticate a message with a shared key | [`mac`] | [`mac::compute`] / [`mac::verify`] |
 //! | Derive keys from a secret | [`kdf`] | [`kdf::derive`] |
+//! | Sign data with a key pair | [`sign`] | [`sign::ed25519`] |
+//! | Agree a shared secret (raw X25519) | [`kex`] | [`kex::x25519`] |
 //! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
 //!
 //! # When to use
@@ -42,7 +44,9 @@ extern crate alloc;
 pub mod aead;
 pub mod hash;
 pub mod kdf;
+pub mod kex;
 pub mod mac;
 pub mod rng;
+pub mod sign;
 
 pub use lunecrypto_core::{Error, Secret, SecretVec};

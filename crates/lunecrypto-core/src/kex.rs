@@ -139,12 +139,12 @@ pub trait KeyAgreement {
 
 fixed_key! {
     /// An X25519 secret key: its 32-byte encoding (RFC 7748).
-    X25519SecretKey, 32, "lunecrypto_core::kex::X25519SecretKey"
+    X25519SecretKey, 32, "lunecrypto::kex::x25519::SecretKey"
 }
 
 public_key! {
     /// An X25519 public key: its 32-byte encoding (RFC 7748).
-    X25519PublicKey, 32, "lunecrypto_core::kex::X25519PublicKey"
+    X25519PublicKey, 32, "lunecrypto::kex::x25519::PublicKey"
 }
 
 impl sealed::Sealed for X25519SecretKey {}

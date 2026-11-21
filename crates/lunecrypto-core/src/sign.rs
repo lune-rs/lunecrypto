@@ -189,7 +189,7 @@ pub trait SignatureScheme {
 
 fixed_key! {
     /// An Ed25519 signing key: its 32-byte seed (RFC 8032).
-    Ed25519SigningKey, 32, "lunecrypto_core::sign::Ed25519SigningKey"
+    Ed25519SigningKey, 32, "lunecrypto::sign::ed25519::SigningKey"
 }
 
 fixed_key! {
@@ -204,7 +204,7 @@ fixed_key! {
 
 public_key! {
     /// An Ed25519 verifying key: its 32-byte encoding (RFC 8032).
-    Ed25519VerifyingKey, 32, "lunecrypto_core::sign::Ed25519VerifyingKey"
+    Ed25519VerifyingKey, 32, "lunecrypto::sign::ed25519::VerifyingKey"
 }
 
 public_key! {

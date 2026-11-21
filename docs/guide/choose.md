@@ -78,6 +78,35 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kdf::derive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
+<a id="sign-ed25519"></a>
+
+## Sign data with Ed25519
+
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. Verification is strict.
+- **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
+- **Items:**
+  - `lunecrypto::sign::ed25519::SigningKey`
+  - `lunecrypto::sign::ed25519::VerifyingKey`
+  - `lunecrypto::sign::ed25519::generate_key`
+  - `lunecrypto::sign::ed25519::verifying_key`
+  - `lunecrypto::sign::ed25519::sign`
+  - `lunecrypto::sign::ed25519::verify`
+- **Example:** [`examples/sign-ed25519/rust/main.rs`](../../examples/sign-ed25519/rust/main.rs)
+
+<a id="agree-x25519"></a>
+
+## Agree a shared secret with X25519
+
+- **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; general key exchange arrives in a later milestone.
+- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer.
+- **Items:**
+  - `lunecrypto::kex::x25519::SecretKey`
+  - `lunecrypto::kex::x25519::PublicKey`
+  - `lunecrypto::kex::x25519::generate_key`
+  - `lunecrypto::kex::x25519::public_key`
+  - `lunecrypto::kex::x25519::diffie_hellman`
+- **Example:** [`examples/agree-x25519/rust/main.rs`](../../examples/agree-x25519/rust/main.rs)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -95,6 +124,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::sign::ed25519::generate_key_with_rng`
+  - `lunecrypto::kex::x25519::generate_key_with_rng`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>

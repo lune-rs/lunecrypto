@@ -9,13 +9,20 @@
 //! No case is skipped because it fails: a failing upstream case is an `Err` that names
 //! it, and the test run stops there (lesson global/2026-11-18).
 //!
+//! `acceptable` cases (EdDSA small-order and mixed-order keys, X25519 low-order and twist
+//! inputs) are never skipped either: the caller states a policy for each (a per-flag table
+//! for EdDSA, a rule on the expected shared secret for XDH), and a case the policy does not
+//! cover is an error ([`run_eddsa_verify`], [`run_xdh`]).
+//!
 //! Pattern runner for M2: [`run_aead`] (parse the file's groups, branch on scope, check
 //! totals) is the shape every later algorithm's runner copies.
 
 use lunecrypto_core::aead::{Aead, AeadKey};
 use lunecrypto_core::kdf::{Hkdf, HkdfPrk};
+use lunecrypto_core::kex::KeyAgreement;
 use lunecrypto_core::mac::{Mac, MacKey};
-use lunecrypto_core::{Error, SecretVec};
+use lunecrypto_core::sign::SignatureScheme;
+use lunecrypto_core::{Error, PublicKeyBytes, SecretVec};
 use serde::Deserialize;
 
 /// What a runner did, for the integration test to assert against the file's numbers.
@@ -437,4 +444,269 @@ fn run_hkdf_case<K: Hkdf>(case: &HkdfCase, totals: &mut Totals) -> Result<(), St
         }
     }
     Ok(())
+}
+
+/// What a runner did with a file that has `acceptable` cases.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AcceptableTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// `valid` cases that matched (verified, or the expected shared secret).
+    pub valid_matched: usize,
+    /// `invalid` cases that were refused.
+    pub invalid_refused: usize,
+    /// `acceptable` cases that the policy says must be accepted, and were.
+    pub acceptable_accepted: usize,
+    /// `acceptable` cases that the policy says must be refused, and were.
+    pub acceptable_refused: usize,
+}
+
+/// What the implementation under test must do with an `acceptable` case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The case must be accepted.
+    Accepted,
+    /// The case must be refused with [`Error::Rejected`].
+    Refused,
+}
+
+/// The policy for one flag that occurs on `acceptable` cases: what the implementation must
+/// do, and why (a reason that cites the implementation's own check).
+#[derive(Debug, Clone, Copy)]
+pub struct FlagRule {
+    /// The Wycheproof flag, as written in the file.
+    pub flag: &'static str,
+    /// What the implementation must do with a case that carries it.
+    pub outcome: Outcome,
+    /// Why, citing the vendor source or the decision.
+    pub reason: &'static str,
+}
+
+#[derive(Deserialize)]
+struct EddsaGroup {
+    #[serde(rename = "publicKey")]
+    public_key: EddsaKey,
+    tests: Vec<EddsaCase>,
+}
+
+#[derive(Deserialize)]
+struct EddsaKey {
+    #[serde(rename = "type")]
+    kind: String,
+    pk: String,
+}
+
+#[derive(Deserialize)]
+struct EddsaCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    comment: String,
+    flags: Vec<String>,
+    msg: String,
+    sig: String,
+    result: String,
+}
+
+/// Runs an EdDSA verification file (`eddsa_verify_schema_v1`) against `S`, with the empty
+/// context.
+///
+/// - `valid`: `verify` returns `Ok`.
+/// - `invalid`: `verify` returns `Rejected`.
+/// - `acceptable`: every flag of the case must have a rule in `rules`, and the rules of a
+///   case must agree; the case must then end as the rule says. A flag without a rule, or
+///   rules that disagree, is an error naming the case.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_eddsa_verify<S: SignatureScheme>(
+    json: &str,
+    rules: &[FlagRule],
+) -> Result<AcceptableTotals, String> {
+    let file: File<EddsaGroup> = parse(json)?;
+    let in_groups: usize = file.test_groups.iter().map(|g| g.tests.len()).sum();
+    let mut totals = AcceptableTotals::default();
+    for group in &file.test_groups {
+        if group.public_key.kind != "EDDSAPublicKey" {
+            return Err(format!("unexpected key type {}", group.public_key.kind));
+        }
+        let pk = decode("pk", &group.public_key.pk)?;
+        let key = <S::VerifyingKey as PublicKeyBytes>::try_from_slice(&pk)
+            .map_err(|e| format!("a public key of {} bytes was refused: {e}", pk.len()))?;
+        for case in &group.tests {
+            run_eddsa_case::<S>(&key, case, rules, &mut totals)
+                .map_err(|m| at(case.tc_id, &case.comment, &m))?;
+            totals.cases += 1;
+        }
+    }
+    check_total(file.number_of_tests, in_groups, totals.cases)?;
+    Ok(totals)
+}
+
+fn run_eddsa_case<S: SignatureScheme>(
+    key: &S::VerifyingKey,
+    case: &EddsaCase,
+    rules: &[FlagRule],
+    totals: &mut AcceptableTotals,
+) -> Result<(), String> {
+    let msg = decode("msg", &case.msg)?;
+    let sig = decode("sig", &case.sig)?;
+    let verified = S::verify(key, &msg, b"", &sig);
+    match case.result.as_str() {
+        "valid" => {
+            verified.map_err(|e| format!("a valid signature was refused: {e}"))?;
+            totals.valid_matched += 1;
+        }
+        "invalid" => {
+            if verified != Err(Error::Rejected) {
+                return Err(format!(
+                    "an invalid signature must be Rejected, got {verified:?}"
+                ));
+            }
+            totals.invalid_refused += 1;
+        }
+        "acceptable" => match acceptable_outcome(&case.flags, rules)? {
+            Outcome::Accepted => {
+                verified.map_err(|e| format!("policy says accept, got {e}"))?;
+                totals.acceptable_accepted += 1;
+            }
+            Outcome::Refused => {
+                if verified != Err(Error::Rejected) {
+                    return Err(format!("policy says refuse, got {verified:?}"));
+                }
+                totals.acceptable_refused += 1;
+            }
+        },
+        other => return Err(format!("unexpected result `{other}`; no rule for it")),
+    }
+    Ok(())
+}
+
+/// The outcome the rules prescribe for a case with these flags.
+fn acceptable_outcome(flags: &[String], rules: &[FlagRule]) -> Result<Outcome, String> {
+    let mut outcome: Option<Outcome> = None;
+    for flag in flags {
+        let rule = rules
+            .iter()
+            .find(|rule| rule.flag == flag)
+            .ok_or_else(|| format!("an `acceptable` case with flag `{flag}`: no rule for it"))?;
+        match outcome {
+            Some(previous) if previous != rule.outcome => {
+                return Err(format!("the rules for flags {flags:?} disagree"));
+            }
+            _ => outcome = Some(rule.outcome),
+        }
+    }
+    outcome.ok_or_else(|| "an `acceptable` case without flags: no rule for it".into())
+}
+
+#[derive(Deserialize)]
+struct XdhGroup {
+    curve: String,
+    tests: Vec<XdhCase>,
+}
+
+#[derive(Deserialize)]
+struct XdhCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    comment: String,
+    public: String,
+    private: String,
+    shared: String,
+    result: String,
+}
+
+/// Runs an XDH file (`xdh_comp_schema_v1`, curve25519) against `X`.
+///
+/// `make_secret` builds `X`'s secret key from the 32 private bytes.
+///
+/// - `valid`: `agree` returns exactly `shared`, which is not all zero.
+/// - `invalid`: `agree` returns `Rejected` (the file has none today; the caller asserts
+///   the count).
+/// - `acceptable`: the file allows the implementation either to return the shared secret
+///   or to refuse. The rule here follows D46: a case whose expected `shared` is all zero
+///   (a low-order public key) must be `Rejected`; any other must return exactly `shared`.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_xdh<X: KeyAgreement>(
+    json: &str,
+    make_secret: fn(&[u8]) -> Result<X::SecretKey, Error>,
+) -> Result<AcceptableTotals, String> {
+    let file: File<XdhGroup> = parse(json)?;
+    let in_groups: usize = file.test_groups.iter().map(|g| g.tests.len()).sum();
+    let mut totals = AcceptableTotals::default();
+    for group in &file.test_groups {
+        if group.curve != "curve25519" {
+            return Err(format!("unexpected curve {}", group.curve));
+        }
+        for case in &group.tests {
+            run_xdh_case::<X>(case, make_secret, &mut totals)
+                .map_err(|m| at(case.tc_id, &case.comment, &m))?;
+            totals.cases += 1;
+        }
+    }
+    check_total(file.number_of_tests, in_groups, totals.cases)?;
+    Ok(totals)
+}
+
+fn run_xdh_case<X: KeyAgreement>(
+    case: &XdhCase,
+    make_secret: fn(&[u8]) -> Result<X::SecretKey, Error>,
+    totals: &mut AcceptableTotals,
+) -> Result<(), String> {
+    let key = make_secret(&decode("private", &case.private)?)
+        .map_err(|e| format!("a private key was refused: {e}"))?;
+    let peer = <X::PublicKey as PublicKeyBytes>::try_from_slice(&decode("public", &case.public)?)
+        .map_err(|e| format!("a public key was refused: {e}"))?;
+    let shared = decode("shared", &case.shared)?;
+    let all_zero = shared.iter().all(|byte| *byte == 0);
+    let agreed = X::agree(&key, &peer);
+    let exact = |agreed: &Result<_, Error>| match agreed {
+        Ok(secret) => secret_matches(secret, &shared),
+        Err(_) => false,
+    };
+    match case.result.as_str() {
+        "valid" => {
+            if all_zero {
+                return Err("a `valid` case with an all-zero shared secret: no rule for it".into());
+            }
+            if !exact(&agreed) {
+                return Err(format!(
+                    "the shared secret differs from `shared` ({:?})",
+                    agreed.as_ref().map(|_| ())
+                ));
+            }
+            totals.valid_matched += 1;
+        }
+        "invalid" => {
+            if agreed.as_ref().err() != Some(&Error::Rejected) {
+                return Err("an invalid case must be Rejected".into());
+            }
+            totals.invalid_refused += 1;
+        }
+        "acceptable" if all_zero => {
+            if agreed.as_ref().err() != Some(&Error::Rejected) {
+                return Err("a low-order public key (all-zero secret) must be Rejected".into());
+            }
+            totals.acceptable_refused += 1;
+        }
+        "acceptable" => {
+            if !exact(&agreed) {
+                return Err(format!(
+                    "an acceptable case with a non-zero secret must return exactly `shared` ({:?})",
+                    agreed.as_ref().map(|_| ())
+                ));
+            }
+            totals.acceptable_accepted += 1;
+        }
+        other => return Err(format!("unexpected result `{other}`; no rule for it")),
+    }
+    Ok(())
+}
+
+fn secret_matches(secret: &lunecrypto_core::Secret<32>, expected: &[u8]) -> bool {
+    secret.expose_secret().as_slice() == expected
 }

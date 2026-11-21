@@ -1,7 +1,7 @@
 //! Facade integration tests: the public API as an application sees it.
 
 use lunecrypto::rng::Rng;
-use lunecrypto::{Error, SecretVec, aead, kdf, mac};
+use lunecrypto::{Error, SecretVec, aead, kdf, kex, mac, sign};
 
 /// A deterministic `Rng`: counts up from `next`, records how many bytes it handed out.
 struct Counter {
@@ -473,4 +473,107 @@ fn error_codes_are_reexported() {
     assert_eq!(Error::Rejected.code(), 1);
     assert_eq!(Error::Rng.code(), 2);
     assert_eq!(Error::InvalidParameter.code(), 3);
+}
+
+#[test]
+fn ed25519_round_trips_and_is_deterministic() -> Result<(), Error> {
+    let key = sign::ed25519::generate_key()?;
+    let verifying_key = sign::ed25519::verifying_key(&key);
+    for msg in [&b""[..], b"hello", &[0xa5u8; 1000][..]] {
+        let signature = sign::ed25519::sign(&key, msg)?;
+        assert_eq!(signature.len(), 64);
+        assert_eq!(signature, sign::ed25519::sign(&key, msg)?);
+        assert_eq!(
+            sign::ed25519::verify(&verifying_key, msg, &signature),
+            Ok(())
+        );
+        // Strictness and bounds: nothing but the right signature verifies.
+        assert_eq!(
+            sign::ed25519::verify(&verifying_key, b"other", &signature),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            sign::ed25519::verify(&verifying_key, msg, signature.get(..63).unwrap_or_default()),
+            Err(Error::Rejected)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ed25519_key_generation_uses_exactly_the_seed_and_maps_any_rng_error_to_rng() {
+    let mut rng = Counter::new(9);
+    let key = sign::ed25519::generate_key_with_rng(&mut rng);
+    assert_eq!(rng.drawn, 32);
+    assert_eq!(
+        key.as_ref().map(|key| key.expose_secret().get(..2)),
+        Ok(Some(&[9u8, 10][..]))
+    );
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            sign::ed25519::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng)
+        );
+    }
+}
+
+#[test]
+fn ed25519_refuses_a_malformed_verifying_key() {
+    // 32 bytes that are not a point on the curve are refused at use, not at construction.
+    let bad = sign::ed25519::VerifyingKey::from_bytes([0xffu8; 32]);
+    assert_eq!(
+        sign::ed25519::verify(&bad, b"m", &[0u8; 64]),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        sign::ed25519::VerifyingKey::try_from_slice(&[0u8; 31]).map(|_| ()),
+        Err(Error::Rejected)
+    );
+}
+
+#[test]
+fn x25519_agrees_and_refuses_a_low_order_peer() -> Result<(), Error> {
+    let alice = kex::x25519::generate_key()?;
+    let bob = kex::x25519::generate_key()?;
+    let ab = kex::x25519::diffie_hellman(&alice, &kex::x25519::public_key(&bob))?;
+    let ba = kex::x25519::diffie_hellman(&bob, &kex::x25519::public_key(&alice))?;
+    assert_eq!(ab, ba);
+    assert_eq!(ab.expose_secret().len(), 32);
+    assert_eq!(
+        kex::x25519::diffie_hellman(&alice, &kex::x25519::PublicKey::from_bytes([0u8; 32]))
+            .map(|_| ()),
+        Err(Error::Rejected)
+    );
+    Ok(())
+}
+
+#[test]
+fn x25519_key_generation_uses_exactly_the_seed_and_maps_any_rng_error_to_rng() {
+    let mut rng = Counter::new(3);
+    let key = kex::x25519::generate_key_with_rng(&mut rng);
+    assert_eq!(rng.drawn, 32);
+    assert_eq!(
+        key.as_ref().map(|key| key.expose_secret().get(..2)),
+        Ok(Some(&[3u8, 4][..]))
+    );
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            kex::x25519::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng)
+        );
+    }
+}
+
+#[test]
+fn signing_and_key_agreement_debug_never_prints_key_bytes() -> Result<(), Error> {
+    let signing = sign::ed25519::SigningKey::from_bytes([0xabu8; 32]);
+    let secret = kex::x25519::SecretKey::from_bytes([0xabu8; 32]);
+    for text in [format!("{signing:?}"), format!("{secret:?}")] {
+        assert!(text.contains("[redacted]"), "{text}");
+        assert!(!text.contains("abab"), "{text}");
+        assert!(!text.contains("171"), "{text}");
+    }
+    let shared = kex::x25519::diffie_hellman(&secret, &kex::x25519::public_key(&secret))?;
+    assert_eq!(format!("{shared:?}"), "[redacted]");
+    Ok(())
 }

@@ -1,11 +1,14 @@
 //! The generic contract suites, instantiated for this backend's types.
 
 use lunecrypto_backend_rustcrypto::{
-    Aes256Gcm, Blake3, HkdfSha256, HmacSha256, Sha3_256, Sha256, Sha512, XChaCha20Poly1305,
+    Aes256Gcm, Blake3, Ed25519, HkdfSha256, HmacSha256, Sha3_256, Sha256, Sha512, X25519,
+    XChaCha20Poly1305,
 };
 use lunecrypto_core::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
+use lunecrypto_core::kex::X25519SecretKey;
 use lunecrypto_core::mac::HmacSha256Key;
-use lunecrypto_testkit::contract;
+use lunecrypto_core::sign::Ed25519SigningKey;
+use lunecrypto_testkit::contract::{self, SignRandomness};
 
 #[test]
 fn xchacha20poly1305() -> Result<(), String> {
@@ -45,4 +48,17 @@ fn hmac_sha256() -> Result<(), String> {
 #[test]
 fn hkdf_sha256() -> Result<(), String> {
     contract::hkdf::<HkdfSha256>()
+}
+
+#[test]
+fn ed25519() -> Result<(), String> {
+    contract::sign::<Ed25519>(
+        |b| Ed25519SigningKey::from_bytes([b; 32]),
+        SignRandomness::None,
+    )
+}
+
+#[test]
+fn x25519() -> Result<(), String> {
+    contract::kex::<X25519>(|b| X25519SecretKey::from_bytes([b; 32]))
 }
