@@ -216,7 +216,7 @@ impl HmacSha256Key {
     ///
     /// # Errors
     ///
-    /// [`Error::Rng`] if `rng` failed.
+    /// [`Error::Rng`] if `rng` failed, whatever error it returned.
     ///
     /// # Security
     ///
@@ -236,7 +236,9 @@ impl HmacSha256Key {
     /// ```
     pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
         let mut key = SecretVec::zeroed(Self::GENERATED_LEN);
-        rng.try_fill_bytes(key.expose_secret_mut())?;
+        // Any failed draw is `Error::Rng`, whatever error the injected `Rng` returned.
+        rng.try_fill_bytes(key.expose_secret_mut())
+            .map_err(|_| Error::Rng)?;
         Ok(Self(key))
     }
 

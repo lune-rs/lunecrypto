@@ -35,6 +35,15 @@ impl Rng for Broken {
     }
 }
 
+/// An `Rng` that fails with the given error, whichever variant it is.
+struct FailsWith(Error);
+
+impl Rng for FailsWith {
+    fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Error> {
+        Err(self.0)
+    }
+}
+
 /// One AEAD suite behind the facade, so that the same tests run over both.
 trait Suite {
     type Key;
@@ -237,11 +246,31 @@ fn check_injected_rng<S: Suite>() -> Result<(), Error> {
     Ok(())
 }
 
+/// A failed draw is exactly `Error::Rng`, whatever error the injected `Rng` returned.
+fn check_rng_error_mapping<S: Suite>() -> Result<(), Error> {
+    let key = S::generate_key()?;
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        let name = S::NAME;
+        assert_eq!(
+            S::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng),
+            "{name}: key, {error:?}"
+        );
+        assert_eq!(
+            S::seal_with_rng(&mut FailsWith(error), &key, b"x", b"").map(|_| ()),
+            Err(Error::Rng),
+            "{name}: seal, {error:?}"
+        );
+    }
+    Ok(())
+}
+
 fn check_suite<S: Suite>() -> Result<(), Error> {
     check_round_trips::<S>()?;
     check_wrong_inputs::<S>()?;
     check_tampering::<S>()?;
-    check_injected_rng::<S>()
+    check_injected_rng::<S>()?;
+    check_rng_error_mapping::<S>()
 }
 
 #[test]
@@ -340,6 +369,22 @@ fn mac_round_trips() -> Result<(), Error> {
         Err(Error::Rng)
     );
     Ok(())
+}
+
+#[test]
+fn mac_key_generation_maps_any_rng_error_to_rng() {
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            mac::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng),
+            "{error:?}"
+        );
+        assert_eq!(
+            mac::hmac_sha256::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng),
+            "{error:?}"
+        );
+    }
 }
 
 #[test]

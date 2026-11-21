@@ -59,7 +59,9 @@ pub trait Rng {
     ///
     /// # Errors
     ///
-    /// [`Error::Rng`] if the source failed. `dest` must then be treated as unfilled.
+    /// [`Error::Rng`] if the source failed. `dest` must then be treated as unfilled. A
+    /// source should return exactly this error; callers in lunecrypto report any error from
+    /// a source as `Error::Rng` anyway, so a failed draw never surfaces as another code.
     ///
     /// # Examples
     ///

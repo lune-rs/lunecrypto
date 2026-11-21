@@ -81,7 +81,8 @@ impl<const N: usize> Secret<N> {
     ///
     /// # Errors
     ///
-    /// [`Error::Rng`] if `rng` failed; the partly filled buffer is zeroized.
+    /// [`Error::Rng`] if `rng` failed, whatever error it returned; the partly filled
+    /// buffer is zeroized.
     ///
     /// # Security
     ///
@@ -101,7 +102,9 @@ impl<const N: usize> Secret<N> {
     /// ```
     pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
         let mut secret = Self([0u8; N]);
-        rng.try_fill_bytes(&mut secret.0)?;
+        // Whatever error the source gave, a failed draw is `Error::Rng` (an injected `Rng`
+        // may return any variant); the partly filled buffer is zeroized on drop.
+        rng.try_fill_bytes(&mut secret.0).map_err(|_| Error::Rng)?;
         Ok(secret)
     }
 
@@ -411,7 +414,7 @@ macro_rules! fixed_key {
             ///
             /// # Errors
             ///
-            /// [`Error::Rng`](crate::Error::Rng) if `rng` failed.
+            /// [`Error::Rng`](crate::Error::Rng) if `rng` failed, whatever error it returned.
             ///
             /// # Security
             ///

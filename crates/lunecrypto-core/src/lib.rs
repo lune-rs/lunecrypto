@@ -212,4 +212,26 @@ mod tests {
         assert_eq!(HmacSha256Key::generate(&mut Broken), Err(Error::Rng));
         assert_eq!(HkdfSha256Prk::generate(&mut Broken), Err(Error::Rng));
     }
+
+    /// An injected `Rng` that fails with the given error, whichever variant it is.
+    struct FailsWith(Error);
+    impl Rng for FailsWith {
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Error> {
+            Err(self.0)
+        }
+    }
+
+    /// Invariant: a failed draw reaches the caller as exactly `Error::Rng`, whatever error
+    /// the `Rng` returned, from every entry point that draws from an `Rng`.
+    #[test]
+    fn any_rng_failure_is_error_rng() {
+        for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+            let mut rng = FailsWith(error);
+            assert_eq!(Secret::<8>::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(XChaCha20Poly1305Key::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(Aes256GcmKey::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(HmacSha256Key::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(HkdfSha256Prk::generate(&mut rng), Err(Error::Rng));
+        }
+    }
 }

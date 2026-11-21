@@ -71,6 +71,22 @@ mod tests {
         }
     }
 
+    /// An `Rng` that fails with a variant other than `Error::Rng`.
+    struct FailsWith(Error);
+
+    impl Rng for FailsWith {
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Error> {
+            Err(self.0)
+        }
+    }
+
+    #[test]
+    fn any_rng_failure_is_error_rng() {
+        for error in [Error::Rejected, Error::InvalidParameter] {
+            assert!(matches!(seeded(&mut FailsWith(error)), Err(Error::Rng)));
+        }
+    }
+
     fn first_64(rng: &mut impl Rng) -> Result<[u8; 64], Error> {
         let mut generator = seeded(rng)?;
         let mut out = [0u8; 64];
