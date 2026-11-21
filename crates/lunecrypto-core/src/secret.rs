@@ -476,3 +476,124 @@ macro_rules! fixed_key {
 }
 
 pub(crate) use fixed_key;
+
+/// Defines a public key type of a fixed length: its standard byte encoding, checked for
+/// length only (D40). Public data: `Clone`, plain equality, and a `Debug` that prints the
+/// type name and a short hex prefix.
+macro_rules! public_key {
+    ($(#[$meta:meta])* $name:ident, $len:literal, $facade:literal) => {
+        $(#[$meta])*
+        ///
+        /// # Security
+        ///
+        /// Public data, not a secret: safe to share, store and log. Only the length is
+        /// checked when it is built; the backend validates the key fully when it is used
+        /// and refuses an invalid one with `Error::Rejected`. `Debug` prints a short
+        /// prefix of the bytes only.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        #[doc = concat!("use ", $facade, " as Key;")]
+        ///
+        #[doc = concat!("let key = Key::from_bytes([7u8; ", stringify!($len), "]);")]
+        /// assert_eq!(key.clone(), key);
+        #[doc = concat!("assert_eq!(format!(\"{key:?}\"), \"", stringify!($name), "(0707070707070707..)\");")]
+        /// ```
+        #[derive(Clone, PartialEq, Eq)]
+        pub struct $name([u8; $len]);
+
+        impl $name {
+            /// Wraps a public key's byte encoding.
+            ///
+            /// # Security
+            ///
+            /// Public data. The key is not validated until it is used.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            #[doc = concat!("let key = Key::from_bytes([1u8; ", stringify!($len), "]);")]
+            #[doc = concat!("assert_eq!(key.as_bytes(), &[1u8; ", stringify!($len), "]);")]
+            /// ```
+            #[must_use]
+            pub const fn from_bytes(bytes: [u8; $len]) -> Self {
+                Self(bytes)
+            }
+
+            /// Copies a public key's byte encoding from a slice.
+            ///
+            /// # Errors
+            ///
+            #[doc = concat!("[`Error::Rejected`](crate::Error::Rejected) if the slice is not ", stringify!($len), " bytes long.")]
+            ///
+            /// # Security
+            ///
+            /// Checks the length only; the key is validated when it is used.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use lunecrypto::Error;
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            #[doc = concat!("assert!(Key::try_from_slice(&[0u8; ", stringify!($len), "]).is_ok());")]
+            /// assert_eq!(Key::try_from_slice(&[0u8; 5]).map(|_| ()), Err(Error::Rejected));
+            /// ```
+            pub fn try_from_slice(bytes: &[u8]) -> Result<Self, $crate::Error> {
+                <[u8; $len]>::try_from(bytes)
+                    .map(Self)
+                    .map_err(|_| $crate::Error::Rejected)
+            }
+
+            /// The key's byte encoding.
+            ///
+            /// # Security
+            ///
+            /// Public data; safe to share.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            #[doc = concat!("let key = Key::from_bytes([3u8; ", stringify!($len), "]);")]
+            #[doc = concat!("assert_eq!(key.as_bytes().len(), ", stringify!($len), ");")]
+            /// ```
+            #[must_use]
+            pub const fn as_bytes(&self) -> &[u8; $len] {
+                &self.0
+            }
+        }
+
+        impl ::core::fmt::Debug for $name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(stringify!($name))?;
+                f.write_str("(")?;
+                for byte in self.0.iter().take($crate::secret::PUBLIC_KEY_DEBUG_PREFIX) {
+                    write!(f, "{byte:02x}")?;
+                }
+                f.write_str("..)")
+            }
+        }
+
+        impl $crate::sealed::Sealed for $name {}
+
+        impl $crate::PublicKeyBytes for $name {
+            fn try_from_slice(bytes: &[u8]) -> Result<Self, $crate::Error> {
+                Self::try_from_slice(bytes)
+            }
+
+            fn as_bytes(&self) -> &[u8] {
+                &self.0
+            }
+        }
+    };
+}
+
+pub(crate) use public_key;
+
+/// How many leading bytes of a public key its `Debug` prints.
+pub(crate) const PUBLIC_KEY_DEBUG_PREFIX: usize = 8;
