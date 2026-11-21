@@ -627,10 +627,12 @@ fn check_sources(
                 }
             }
             for (ident, row) in vendor_idents.iter().zip(&table.vendor) {
-                // A vendor's own declared module may carry its name (`openmls`): only its
-                // parent scope could be ambiguous, and the scan keeps the parent from
-                // naming the vendor at all.
-                let own_module = row.module == *ident;
+                // Orchestrator ruling: the roadmap's mls module is named `openmls`, the same
+                // as its vendor identifier. That one declaration is allowed, and only in the
+                // vendor's owner crate (the mls row): only its parent scope could be
+                // ambiguous, and the scan keeps the parent from naming the vendor at all. In
+                // any other crate `mod openmls` is a violation like any other `mod <vendor>`.
+                let own_module = row.module == *ident && matches(&row.owner, &package.name);
                 if declares_module(&file.text, ident) && !own_module {
                     report(
                         Kind::ModuleShadowsVendor,

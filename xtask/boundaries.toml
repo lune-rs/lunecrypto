@@ -69,8 +69,10 @@ dev_deps = []
 # `crate` is the package name, `owner` the only member that may depend on it (as a normal
 # dependency), `module` the module path (relative to the owner's `src/`) that is the only
 # place its identifier may appear. Module names never equal a vendor identifier, so that a
-# module cannot shadow the extern crate; the one exception is a vendor's own declared
-# module (a row whose single-segment `module` equals its identifier, as `openmls` below).
+# module cannot shadow the extern crate. The one exception (orchestrator ruling, F3) is a
+# vendor's own declared module in its owner crate: a row whose single-segment `module`
+# equals its identifier, as `openmls` below, allowed only in that row's owner
+# (`lunecrypto-mls`). In any other crate `mod openmls` is rejected like any `mod <vendor>`.
 
 [[vendor]]
 crate = "chacha20poly1305"

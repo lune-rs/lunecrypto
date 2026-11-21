@@ -469,6 +469,10 @@ fn shadowing_modules_and_path_attributes() -> TestResult {
         ("pub mod hmac { }", "hmac"),
         ("pub(crate) mod   getrandom;", "getrandom"),
         ("mod aes_gcm;", "aes_gcm"),
+        // A vendor's own module name is allowed only in that vendor's owner crate (mls):
+        // in the backend `mod openmls` is a shadow like any other.
+        ("mod openmls;", "openmls"),
+        ("pub mod openmls_traits {}", "openmls_traits"),
     ] {
         assert_eq!(
             backend_violations(vec![file("src/lib.rs", text)])?,
