@@ -16,13 +16,17 @@
 //! associated consts) and `pub` items of inherent `impl` blocks are checked too; trait
 //! impls and associated types are not.
 //!
-//! Known limit: items produced by a macro (`fixed_key!` in core generates the four key
-//! types) are invisible to `syn`. Their docs are exercised by the doctests, which run the
-//! examples the macro writes.
+//! Items produced by an item-position macro (`fixed_key!` in core generates the key types)
+//! are not skipped. For a `macro_rules!` defined in the same crate, the transcriber is read
+//! textually (see `macros`): every `pub struct`, `pub fn` and `pub const` in it needs the doc
+//! sections above (a struct takes its summary from the invocation, where `$(#[$meta])*`
+//! passes it in). The type a macro generates counts as key material when every invocation
+//! names a key type. An invocation of a macro that is not a `macro_rules!` of this crate
+//! cannot be read, and is a finding: the check fails closed rather than skipping it.
 //!
 //! Findings are reported as `file:line: item: missing <section>`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -309,11 +313,31 @@ fn type_ident(ty: &Type) -> Option<String> {
     }
 }
 
+mod macros;
+
+/// A `macro_rules!` defined in the crate.
+struct MacroDef {
+    tokens: proc_macro2::TokenStream,
+    file: PathBuf,
+    line: usize,
+}
+
+/// A reachable invocation of a crate-local macro: the type it names, and whether its own doc
+/// attributes carry a summary.
+struct MacroUse {
+    type_name: String,
+    has_summary: bool,
+    file: PathBuf,
+    line: usize,
+}
+
 struct Checker<'a> {
     base: &'a Path,
     reexported: BTreeSet<String>,
     findings: Vec<Finding>,
     checked: usize,
+    macro_defs: BTreeMap<String, MacroDef>,
+    macro_uses: BTreeMap<String, Vec<MacroUse>>,
 }
 
 fn use_names(tree: &UseTree, out: &mut BTreeSet<String>) {
@@ -468,10 +492,13 @@ pub fn check_crate(lib_rs: &Path, base: &Path) -> Result<Report, String> {
         reexported,
         findings: Vec::new(),
         checked: 0,
+        macro_defs: macro_definitions(&modules),
+        macro_uses: BTreeMap::new(),
     };
     for module in &modules {
         check_module(&mut checker, module);
     }
+    check_macro_definitions(&mut checker);
     if checker.checked == 0 {
         return Err(format!("{}: no item was checked", lib_rs.display()));
     }
@@ -501,6 +528,9 @@ fn check_module(checker: &mut Checker<'_>, module: &ModuleData) {
             Item::Impl(item) if item.trait_.is_none() => check_inherent_impl(checker, module, item),
             Item::Trait(item) if reachable(checker, module, &item.ident, &item.vis) => {
                 check_trait(checker, module, item);
+            }
+            Item::Macro(item) if item.ident.is_none() && module.public => {
+                record_macro_use(checker, module, item);
             }
             other => check_declaration(checker, module, other),
         }
@@ -639,5 +669,211 @@ fn check_inherent_impl(checker: &mut Checker<'_>, module: &ModuleData, item: &sy
             }
             _ => {}
         }
+    }
+}
+
+/// Every `macro_rules!` defined in the crate, by name.
+fn macro_definitions(modules: &[ModuleData]) -> BTreeMap<String, MacroDef> {
+    let mut defs = BTreeMap::new();
+    for module in modules {
+        for item in &module.items {
+            if let Item::Macro(item) = item
+                && item.mac.path.is_ident("macro_rules")
+                && let Some(name) = &item.ident
+            {
+                defs.insert(
+                    name.to_string(),
+                    MacroDef {
+                        tokens: item.mac.tokens.clone(),
+                        file: module.file.clone(),
+                        line: name.span().start().line,
+                    },
+                );
+            }
+        }
+    }
+    defs
+}
+
+/// An item-position macro invocation in a reachable module. A crate-local `macro_rules!` is
+/// recorded and read later; anything else cannot be expanded, which is a finding.
+fn record_macro_use(checker: &mut Checker<'_>, module: &ModuleData, item: &syn::ItemMacro) {
+    let Some(segment) = item.mac.path.segments.last() else {
+        return;
+    };
+    let name = segment.ident.to_string();
+    let line = segment.ident.span().start().line;
+    if !checker.macro_defs.contains_key(&name) {
+        checker.checked += 1;
+        let missing = "a macro the checker can read (it generates items, and is not a `macro_rules!` of this crate)";
+        checker.report(&module.file, line, &format!("{name}!"), missing);
+        return;
+    }
+    // The first identifier after the doc attributes is the generated type's name.
+    let mut tokens = item.mac.tokens.clone().into_iter().peekable();
+    let mut doc_lines = Vec::new();
+    let mut type_name = String::new();
+    while let Some(token) = tokens.next() {
+        match token {
+            proc_macro2::TokenTree::Punct(p) if p.as_char() == '#' => {
+                if let Some(proc_macro2::TokenTree::Group(group)) = tokens.next() {
+                    doc_lines.push(group.stream().to_string());
+                }
+            }
+            proc_macro2::TokenTree::Ident(ident) => {
+                type_name = ident.to_string();
+                break;
+            }
+            _ => {}
+        }
+    }
+    let has_summary = doc_lines.iter().any(|d| {
+        d.starts_with("doc")
+            && d.contains('"')
+            && d.split('"').nth(1).is_some_and(|t| !t.trim().is_empty())
+    });
+    checker.macro_uses.entry(name).or_default().push(MacroUse {
+        type_name,
+        has_summary,
+        file: module.file.clone(),
+        line,
+    });
+}
+
+/// Applies the contract to the items of every crate-local macro that has a reachable use.
+fn check_macro_definitions(checker: &mut Checker<'_>) {
+    let used: Vec<String> = checker.macro_uses.keys().cloned().collect();
+    for name in used {
+        let (Some(definition), Some(invocations)) =
+            (checker.macro_defs.get(&name), checker.macro_uses.get(&name))
+        else {
+            continue;
+        };
+        let (tokens, file, line) = (
+            definition.tokens.clone(),
+            definition.file.clone(),
+            definition.line,
+        );
+        let invocation_summary = invocations.iter().all(|u| u.has_summary);
+        let key_macro =
+            !invocations.is_empty() && invocations.iter().all(|u| is_key_material(&u.type_name));
+        let use_problems: Vec<(PathBuf, usize, String)> = invocations
+            .iter()
+            .filter(|u| u.type_name.is_empty())
+            .map(|u| (u.file.clone(), u.line, u.type_name.clone()))
+            .collect();
+        let items = macros::scan_items(tokens);
+        let struct_name = items
+            .iter()
+            .find(|i| i.kind == macros::Kind::Struct)
+            .map(|i| i.name.clone());
+        if items.is_empty() {
+            // A macro that declares no public item in its transcriber, but is invoked as an
+            // item: its output cannot be seen, which is not a pass.
+            checker.checked += 1;
+            checker.report(
+                &file,
+                line,
+                &format!("{name}!"),
+                "a transcriber with readable public items",
+            );
+        }
+        for (use_file, use_line, _) in use_problems {
+            checker.checked += 1;
+            checker.report(
+                &use_file,
+                use_line,
+                &format!("{name}! invocation"),
+                "a type name",
+            );
+        }
+        for item in items {
+            let context = MacroContext {
+                name: &name,
+                invocation_summary,
+                key_macro,
+                struct_name: struct_name.as_deref(),
+            };
+            check_macro_item(checker, &file, line, &context, &item);
+        }
+        for generated in checker
+            .macro_uses
+            .get(&name)
+            .map(|u| {
+                u.iter()
+                    .map(|u| (u.file.clone(), u.line, u.type_name.clone(), u.has_summary))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+        {
+            checker.checked += 1;
+            if !generated.3 {
+                checker.report(
+                    &generated.0,
+                    generated.1,
+                    &format!("{} ({name}!)", generated.2),
+                    "summary",
+                );
+            }
+        }
+    }
+}
+
+/// What the checker knows about the macro an item came from.
+struct MacroContext<'a> {
+    name: &'a str,
+    /// Whether every invocation carries a doc summary.
+    invocation_summary: bool,
+    /// Whether every invocation names a key-material type.
+    key_macro: bool,
+    /// The metavariable that names the generated struct (`$name`).
+    struct_name: Option<&'a str>,
+}
+
+fn check_macro_item(
+    checker: &mut Checker<'_>,
+    file: &Path,
+    line: usize,
+    context: &MacroContext<'_>,
+    item: &macros::MacroItem,
+) {
+    let MacroContext {
+        name: macro_name,
+        invocation_summary,
+        key_macro,
+        struct_name,
+    } = *context;
+    checker.checked += 1;
+    let docs = facts(&item.doc);
+    let label = format!("{macro_name}!::{}", item.name);
+    // A struct takes its summary from the invocation (`$(#[$meta])*`) unless it has its own.
+    let summary_ok = docs.has_summary || (item.kind == macros::Kind::Struct && invocation_summary);
+    if !summary_ok {
+        checker.report(file, line, &label, "summary");
+    }
+    if !docs.headings.contains("Examples") || !docs.has_runnable_example {
+        let what = if docs.headings.contains("Examples") {
+            "a runnable # Examples block (ignore, no_run and compile_fail do not count)"
+        } else {
+            "# Examples"
+        };
+        checker.report(file, line, &label, what);
+    }
+    if item.kind == macros::Kind::Fn && item.returns_result && !docs.headings.contains("Errors") {
+        checker.report(file, line, &label, "# Errors");
+    }
+    let key_material = match item.kind {
+        macros::Kind::Struct => key_macro,
+        macros::Kind::Fn => item.signature.iter().any(|i| {
+            if i == "Self" || Some(i.as_str()) == struct_name {
+                key_macro
+            } else {
+                is_key_material(i)
+            }
+        }),
+        macros::Kind::Other => false,
+    };
+    if key_material && !docs.headings.contains("Security") {
+        checker.report(file, line, &label, "# Security");
     }
 }

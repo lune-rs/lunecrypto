@@ -365,3 +365,209 @@ fn unusable_input_is_an_error() -> TestResult {
     assert!(check_crate(&scratch.base().join("nowhere/lib.rs"), scratch.base()).is_err());
     Ok(())
 }
+
+// ---- Macro-generated items (F2) --------------------------------------------------------
+
+/// A documented key-type macro and its invocation, in the shape of core's `fixed_key!`.
+const MACRO_CLEAN: &str = r"//! A fixture crate.
+//!
+//! # When to use
+//!
+//! Never.
+//!
+//! # When not to use
+//!
+//! Always.
+//!
+//! # Examples
+//!
+//! ```
+//! let _ = 1;
+//! ```
+
+macro_rules! make_key {
+    ($(#[$meta:meta])* $name:ident, $len:literal) => {
+        $(#[$meta])*
+        ///
+        /// # Security
+        ///
+        /// Key material.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// let _ = 1;
+        /// ```
+        pub struct $name([u8; $len]);
+
+        impl $name {
+            /// Copies key bytes.
+            ///
+            /// # Errors
+            ///
+            /// `Err` if the slice has the wrong length.
+            ///
+            /// # Security
+            ///
+            /// The source slice is not zeroized.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// let _ = 1;
+            /// ```
+            pub fn try_from_slice(bytes: &[u8]) -> Result<Self, ()> {
+                let _ = bytes;
+                Err(())
+            }
+        }
+    };
+}
+
+make_key! {
+    /// A demo key.
+    DemoKey, 32
+}
+";
+
+fn macro_findings(source: &str) -> Result<Vec<String>, String> {
+    let scratch = Scratch::new(&format!("m{}", source.len()))?;
+    scratch.write("src/lib.rs", source)?;
+    Ok(scratch
+        .check()?
+        .findings
+        .iter()
+        .map(ToString::to_string)
+        .collect())
+}
+
+#[test]
+fn a_documented_macro_passes() -> TestResult {
+    assert_eq!(macro_findings(MACRO_CLEAN)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn an_undocumented_macro_generated_item_fails() -> TestResult {
+    // The macro writes a struct and a function with no docs at all.
+    let source = r"//! A fixture crate.
+//!
+//! # When to use
+//!
+//! Never.
+//!
+//! # When not to use
+//!
+//! Always.
+//!
+//! # Examples
+//!
+//! ```
+//! let _ = 1;
+//! ```
+
+macro_rules! make {
+    ($name:ident) => {
+        pub struct $name;
+        impl $name {
+            pub fn go(&self) {}
+        }
+    };
+}
+
+make!(Thing);
+";
+    let found = macro_findings(source)?;
+    let at = line(source, "macro_rules! make")?;
+    for expected in [
+        format!("src/lib.rs:{at}: make!::$name: missing summary"),
+        format!("src/lib.rs:{at}: make!::$name: missing # Examples"),
+        format!("src/lib.rs:{at}: make!::go: missing summary"),
+        format!("src/lib.rs:{at}: make!::go: missing # Examples"),
+    ] {
+        assert!(found.contains(&expected), "{expected} not in {found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_key_macro_without_security_or_errors_fails() -> TestResult {
+    // Dropping `# Security` from the struct and `# Errors` and `# Security` from the fn.
+    let no_struct_security = MACRO_CLEAN.replacen(
+        "        ///\n        /// # Security\n        ///\n        /// Key material.\n",
+        "",
+        1,
+    );
+    assert_ne!(no_struct_security, MACRO_CLEAN);
+    let found = macro_findings(&no_struct_security)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.ends_with("make_key!::$name: missing # Security")),
+        "{found:?}"
+    );
+
+    let no_errors = MACRO_CLEAN.replacen("            /// # Errors\n            ///\n            /// `Err` if the slice has the wrong length.\n            ///\n", "", 1);
+    assert_ne!(no_errors, MACRO_CLEAN);
+    let found = macro_findings(&no_errors)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.ends_with("make_key!::try_from_slice: missing # Errors")),
+        "{found:?}"
+    );
+
+    let no_fn_security = MACRO_CLEAN.replacen("            /// # Security\n            ///\n            /// The source slice is not zeroized.\n            ///\n", "", 1);
+    assert_ne!(no_fn_security, MACRO_CLEAN);
+    let found = macro_findings(&no_fn_security)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.ends_with("make_key!::try_from_slice: missing # Security")),
+        "{found:?}"
+    );
+
+    // A runnable example is required of macro-generated items too.
+    let ignored = MACRO_CLEAN.replacen(
+        "        /// ```\n        /// let _ = 1;\n        /// ```\n        pub struct",
+        "        /// ```ignore\n        /// let _ = 1;\n        /// ```\n        pub struct",
+        1,
+    );
+    assert_ne!(ignored, MACRO_CLEAN);
+    let found = macro_findings(&ignored)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.contains("make_key!::$name: missing a runnable # Examples block")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_invocation_without_a_summary_fails() -> TestResult {
+    let source = MACRO_CLEAN.replacen("    /// A demo key.\n", "", 1);
+    let found = macro_findings(&source)?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.contains("DemoKey (make_key!): missing summary")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_item_macro_the_checker_cannot_read_fails_closed() -> TestResult {
+    let source = format!("{CLEAN}\nexternal::generate_items!(Thing);\n");
+    let at = line(&source, "external::generate_items")?;
+    let found = findings(&source)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found.iter().all(|f| f.starts_with(&format!(
+            "src/lib.rs:{at}: generate_items!: missing a macro the checker can read"
+        ))),
+        "{found:?}"
+    );
+    Ok(())
+}
