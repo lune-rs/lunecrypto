@@ -29,11 +29,16 @@ pub trait Mac {
 
     /// Computes the tag of `data`.
     ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] if the backend refuses the key bytes. Never returns a
+    /// placeholder tag on failure (D39).
+    ///
     /// # Security
     ///
     /// Takes key material. Compare tags only through [`Mac::verify`] or a constant-time
     /// comparison.
-    fn compute(key: &Self::Key, data: &[u8]) -> Self::Tag;
+    fn compute(key: &Self::Key, data: &[u8]) -> Result<Self::Tag, Error>;
 
     /// Checks `tag` against the tag of `data`, in constant time.
     ///

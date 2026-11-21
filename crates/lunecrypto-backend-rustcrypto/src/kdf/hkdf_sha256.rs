@@ -20,10 +20,9 @@ impl HkdfSpi for HkdfSha256 {
         // an empty HMAC key is zero-padded to the same block.
         let salt = if salt.is_empty() { None } else { Some(salt) };
         let (mut prk, _expander) = Hkdf::<Sha256Impl>::extract(salt, ikm);
-        let mut bytes = [0u8; 32];
-        for (dst, src) in bytes.iter_mut().zip(prk.as_slice()) {
-            *dst = *src;
-        }
+        // The conversion is checked at compile time: a vendor output of another size would
+        // not compile, and nothing is padded or truncated.
+        let mut bytes: [u8; 32] = prk.into();
         prk.as_mut_slice().zeroize();
         // Moved into the key, which zeroizes its own copy on drop.
         let out = HkdfSha256Prk::from_bytes(bytes);
@@ -51,34 +50,37 @@ mod tests {
     use lunecrypto_core::Error;
     use lunecrypto_core::kdf::Hkdf as _;
 
-    /// RFC 5869 test case 1.
+    // Known answers for HKDF-SHA-256 come from the vendored Wycheproof vectors (step 5);
+    // these are property tests that need no labelled output.
     const IKM: [u8; 22] = [0x0b; 22];
-    const SALT: [u8; 13] = [
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
-    ];
-    const INFO: [u8; 10] = [0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9];
-    const PRK: [u8; 32] = [
-        0x07, 0x77, 0x09, 0x36, 0x2c, 0x2e, 0x32, 0xdf, 0x0d, 0xdc, 0x3f, 0x0d, 0xc4, 0x7b, 0xba,
-        0x63, 0x90, 0xb6, 0xc7, 0x3b, 0xb5, 0x0f, 0x9c, 0x31, 0x22, 0xec, 0x84, 0x4a, 0xd7, 0xc2,
-        0xb3, 0xe5,
-    ];
-    const OKM: [u8; 42] = [
-        0x3c, 0xb2, 0x5f, 0x25, 0xfa, 0xac, 0xd5, 0x7a, 0x90, 0x43, 0x4f, 0x64, 0xd0, 0x36, 0x2f,
-        0x2a, 0x2d, 0x2d, 0x0a, 0x90, 0xcf, 0x1a, 0x5a, 0x4c, 0x5d, 0xb0, 0x2d, 0x56, 0xec, 0xc4,
-        0xc5, 0xbf, 0x34, 0x00, 0x72, 0x08, 0xd5, 0xb8, 0x87, 0x18, 0x58, 0x65,
-    ];
+    const SALT: [u8; 13] = [0x5a; 13];
+    const INFO: [u8; 10] = [0xf0; 10];
 
     #[test]
-    fn rfc5869_case_1() {
-        let prk = HkdfSha256::extract(&SALT, &IKM);
-        assert_eq!(prk.expose_secret(), &PRK);
-        let okm = HkdfSha256::expand(&prk, &INFO, 42);
-        assert_eq!(okm.map(|o| o.expose_secret().to_vec()), Ok(OKM.to_vec()));
-        let derived = HkdfSha256::derive(&SALT, &IKM, &INFO, 42);
+    fn extract_then_expand_equals_derive() -> Result<(), Error> {
+        for len in [0usize, 1, 32, 33, 42, 255, 8160] {
+            let prk = HkdfSha256::extract(&SALT, &IKM);
+            let expanded = HkdfSha256::expand(&prk, &INFO, len)?;
+            let derived = HkdfSha256::derive(&SALT, &IKM, &INFO, len)?;
+            assert_eq!(expanded.len(), len);
+            assert_eq!(expanded, derived);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn output_depends_on_every_input() -> Result<(), Error> {
+        let base = HkdfSha256::derive(&SALT, &IKM, &INFO, 42)?;
+        assert_ne!(base, HkdfSha256::derive(b"other-salt", &IKM, &INFO, 42)?);
+        assert_ne!(base, HkdfSha256::derive(&SALT, b"other-ikm", &INFO, 42)?);
+        assert_ne!(base, HkdfSha256::derive(&SALT, &IKM, b"other-info", 42)?);
+        // A longer output extends the shorter one (RFC 5869 expand is a prefix stream).
+        let longer = HkdfSha256::derive(&SALT, &IKM, &INFO, 64)?;
         assert_eq!(
-            derived.map(|o| o.expose_secret().to_vec()),
-            Ok(OKM.to_vec())
+            base.expose_secret(),
+            longer.expose_secret().get(..42).unwrap_or_default()
         );
+        Ok(())
     }
 
     #[test]
@@ -90,13 +92,11 @@ mod tests {
     }
 
     #[test]
-    fn length_limits() {
+    fn length_limits() -> Result<(), Error> {
         let prk = HkdfSha256::extract(&SALT, &IKM);
-        assert_eq!(HkdfSha256::expand(&prk, &INFO, 0).map(|o| o.len()), Ok(0));
-        assert_eq!(
-            HkdfSha256::expand(&prk, &INFO, 8160).map(|o| o.len()),
-            Ok(8160)
-        );
+        let empty = HkdfSha256::expand(&prk, &INFO, 0)?;
+        assert!(empty.is_empty());
+        assert_eq!(HkdfSha256::expand(&prk, &INFO, 8160)?.len(), 8160);
         assert_eq!(
             HkdfSha256::expand(&prk, &INFO, 8161).map(|o| o.len()),
             Err(Error::InvalidParameter)
@@ -105,5 +105,6 @@ mod tests {
             HkdfSha256::derive(&SALT, &IKM, &INFO, usize::MAX).map(|o| o.len()),
             Err(Error::InvalidParameter)
         );
+        Ok(())
     }
 }

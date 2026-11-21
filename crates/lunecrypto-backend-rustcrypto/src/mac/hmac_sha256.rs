@@ -15,15 +15,11 @@ impl Mac for HmacSha256 {
     type Key = HmacSha256Key;
     type Tag = [u8; 32];
 
-    fn compute(key: &Self::Key, data: &[u8]) -> Self::Tag {
-        // HMAC accepts every key length: `new_from_slice` is always `Ok`
-        // (hmac-0.13.0/src/block_api.rs:53-69). The zero tag is unreachable and exists
-        // only because `Mac::compute` is infallible and the crate may not panic.
-        let Ok(mut mac) = Hmac::<Sha256Impl>::new_from_slice(key.expose_secret()) else {
-            return [0u8; 32];
-        };
+    fn compute(key: &Self::Key, data: &[u8]) -> Result<Self::Tag, Error> {
+        let mut mac =
+            Hmac::<Sha256Impl>::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
         mac.update(data);
-        mac.finalize().into_bytes().into()
+        Ok(mac.finalize().into_bytes().into())
     }
 
     fn verify(key: &Self::Key, data: &[u8], tag: &[u8]) -> Result<(), Error> {
@@ -41,62 +37,77 @@ mod tests {
     use lunecrypto_core::Error;
     use lunecrypto_core::mac::{HmacSha256Key, Mac as _};
 
-    /// RFC 4231 test case 2.
-    const KEY: &[u8] = b"Jefe";
+    // Known answers for HMAC-SHA-256 come from the vendored Wycheproof vectors (step 5);
+    // these are property tests that need no labelled output.
     const DATA: &[u8] = b"what do ya want for nothing?";
-    const TAG: [u8; 32] = [
-        0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95, 0x75,
-        0xc7, 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9, 0x64, 0xec,
-        0x38, 0x43,
-    ];
 
-    fn key() -> Result<HmacSha256Key, Error> {
-        HmacSha256Key::try_from_slice(KEY)
+    fn key(bytes: &[u8]) -> Result<HmacSha256Key, Error> {
+        HmacSha256Key::try_from_slice(bytes)
     }
 
     #[test]
-    fn rfc4231_case_2() {
-        assert_eq!(key().map(|k| HmacSha256::compute(&k, DATA)), Ok(TAG));
-        assert_eq!(
-            key().and_then(|k| HmacSha256::verify(&k, DATA, &TAG)),
-            Ok(())
-        );
+    fn compute_then_verify_round_trips() -> Result<(), Error> {
+        for key_len in [1usize, 4, 32, 64, 65, 100] {
+            let key = key(&alloc::vec![7u8; key_len])?;
+            let tag = HmacSha256::compute(&key, DATA)?;
+            assert_eq!(HmacSha256::verify(&key, DATA, &tag), Ok(()));
+            assert_eq!(HmacSha256::compute(&key, DATA)?, tag);
+        }
+        Ok(())
     }
 
     #[test]
-    fn long_key_is_hashed() {
-        // A key longer than the 64-byte block works and differs from its prefix.
-        let long = HmacSha256Key::try_from_slice(&[7u8; 100]);
-        let short = HmacSha256Key::try_from_slice(&[7u8; 64]);
+    fn tag_depends_on_key_and_data() -> Result<(), Error> {
+        let a = key(b"key-a")?;
+        let b = key(b"key-b")?;
         assert_ne!(
-            long.map(|k| HmacSha256::compute(&k, DATA)),
-            short.map(|k| HmacSha256::compute(&k, DATA))
+            HmacSha256::compute(&a, DATA)?,
+            HmacSha256::compute(&b, DATA)?
         );
+        assert_ne!(
+            HmacSha256::compute(&a, DATA)?,
+            HmacSha256::compute(&a, b"other")?
+        );
+        // A key longer than the block is hashed, so it differs from its 64-byte prefix.
+        assert_ne!(
+            HmacSha256::compute(&key(&[7u8; 100])?, DATA)?,
+            HmacSha256::compute(&key(&[7u8; 64])?, DATA)?
+        );
+        Ok(())
     }
 
     #[test]
-    fn verify_refuses_every_other_tag() -> Result<(), Error> {
-        let key = key()?;
-        let mut wrong = TAG;
-        wrong[0] ^= 1;
-        assert_eq!(HmacSha256::verify(&key, DATA, &wrong), Err(Error::Rejected));
+    fn verify_refuses_a_flipped_tag_byte() -> Result<(), Error> {
+        let key = key(b"key")?;
+        let tag = HmacSha256::compute(&key, DATA)?;
+        for index in 0..tag.len() {
+            let mut wrong = tag;
+            if let Some(byte) = wrong.get_mut(index) {
+                *byte ^= 1;
+            }
+            assert_eq!(HmacSha256::verify(&key, DATA, &wrong), Err(Error::Rejected));
+        }
         assert_eq!(
-            HmacSha256::verify(&key, b"other", &TAG),
+            HmacSha256::verify(&key, b"other", &tag),
             Err(Error::Rejected)
         );
-        // Truncated and extended tags are refused, never compared as a prefix.
-        for len in [0usize, 1, 16, 31] {
+        Ok(())
+    }
+
+    #[test]
+    fn verify_refuses_every_tag_length_but_32() -> Result<(), Error> {
+        let key = key(b"key")?;
+        let tag = HmacSha256::compute(&key, DATA)?;
+        // Truncated tags are refused, never compared as a prefix; longer ones carry the
+        // right tag as a prefix.
+        for len in (0..=33usize).filter(|len| *len != 32) {
+            let mut candidate = tag.to_vec();
+            candidate.resize(len, 0);
             assert_eq!(
-                HmacSha256::verify(&key, DATA, TAG.get(..len).unwrap_or_default()),
+                HmacSha256::verify(&key, DATA, &candidate),
                 Err(Error::Rejected)
             );
         }
-        let mut longer = TAG.to_vec();
-        longer.push(0);
-        assert_eq!(
-            HmacSha256::verify(&key, DATA, &longer),
-            Err(Error::Rejected)
-        );
         Ok(())
     }
 }
