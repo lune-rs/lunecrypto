@@ -12,6 +12,7 @@
 //! | Hash data | [`hash`] | [`hash::digest`] |
 //! | Authenticate a message with a shared key | [`mac`] | [`mac::compute`] / [`mac::verify`] |
 //! | Derive keys from a secret | [`kdf`] | [`kdf::derive`] |
+//! | Store and check a password | [`password`] | [`password::hash`] / [`password::verify`] |
 //! | Send a shared secret to a public key | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
 //! | Sign data with a key pair | [`sign`] | [`sign::sign`] / [`sign::verify`] |
 //! | Agree a shared secret (raw X25519) | [`kex`] | [`kex::x25519`] |
@@ -58,6 +59,7 @@ pub mod kdf;
 pub mod kem;
 pub mod kex;
 pub mod mac;
+pub mod password;
 pub mod rng;
 pub mod sign;
 

@@ -17,6 +17,7 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [Encrypt and authenticate data](docs/guide/choose.md#encrypt): You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages.
 - [Encrypt with AES-256-GCM](docs/guide/choose.md#encrypt-aes-gcm): A protocol, standard or compliance rule requires AES-256-GCM.
 - [Hash data](docs/guide/choose.md#hash): You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
+- [Store and check a password](docs/guide/choose.md#hash-password): You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it.
 - [Authenticate a message with a shared key](docs/guide/choose.md#authenticate-message): Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
 - [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
 - [Send a shared secret to a public key](docs/guide/choose.md#encapsulate): You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design.
@@ -33,6 +34,7 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [encrypt](examples/encrypt/rust/main.rs): runnable Rust example
 - [encrypt-aes-gcm](examples/encrypt-aes-gcm/rust/main.rs): runnable Rust example
 - [hash](examples/hash/rust/main.rs): runnable Rust example
+- [hash-password](examples/hash-password/rust/main.rs): runnable Rust example
 - [authenticate-message](examples/authenticate-message/rust/main.rs): runnable Rust example
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
 - [encapsulate](examples/encapsulate/rust/main.rs): runnable Rust example

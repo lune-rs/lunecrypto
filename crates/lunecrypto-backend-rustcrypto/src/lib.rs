@@ -39,6 +39,7 @@ mod kdf;
 mod kem;
 mod kex;
 mod mac;
+mod password;
 mod rng;
 mod sign;
 
@@ -52,6 +53,7 @@ pub use kem::mlkem::{MlKem768, MlKem1024};
 pub use kem::xwing::XWing;
 pub use kex::x25519::X25519;
 pub use mac::hmac_sha256::HmacSha256;
+pub use password::argon2id::Argon2id;
 pub use rng::os::OsRng;
 pub use sign::ed25519::Ed25519;
 pub use sign::mldsa::{MlDsa65, MlDsa87};

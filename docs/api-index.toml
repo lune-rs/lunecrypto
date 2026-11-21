@@ -14,7 +14,7 @@
 id = "encrypt"
 title = "Encrypt and authenticate data"
 when = "You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages. This is the default; use it unless a protocol names AES-GCM."
-not_when = "You need a key derived from a password (no password hash exists in this release), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing)."
+not_when = "You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing)."
 rust = [
   "aead::Key",
   "aead::generate_key",
@@ -44,7 +44,7 @@ example_rust = "examples/encrypt-aes-gcm/rust/main.rs"
 id = "hash"
 title = "Hash data"
 when = "You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing. `hash::digest` is SHA-256; `hash::sha3_256::digest` and `hash::blake3::digest` only when a protocol or format names them."
-not_when = "You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password."
+not_when = "You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password (task hash-password: a fast hash is brute-forced quickly)."
 rust = [
   "hash::digest",
   "hash::sha256::digest",
@@ -53,6 +53,19 @@ rust = [
   "hash::blake3::digest",
 ]
 example_rust = "examples/hash/rust/main.rs"
+
+[[task]]
+id = "hash-password"
+title = "Store and check a password"
+when = "You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it. Strings from other Argon2id producers (libsodium, the reference implementation) verify when they fit the bounds: m at most 256 MiB, t and p at most 16, no keyid or data."
+not_when = "You need an encryption key from a password (this returns a string to store, not a key), the secret is high-entropy such as an API key or token (task hash or authenticate-message is enough), or the stored strings are bcrypt, scrypt, PBKDF2, argon2i or argon2d (all refused)."
+rust = [
+  "password::hash",
+  "password::verify",
+  "password::argon2id::hash",
+  "password::argon2id::verify",
+]
+example_rust = "examples/hash-password/rust/main.rs"
 
 [[task]]
 id = "authenticate-message"
@@ -218,6 +231,8 @@ rust = [
   "sign::mldsa87::sign_with_rng",
   "sign::ed25519::generate_key_with_rng",
   "kex::x25519::generate_key_with_rng",
+  "password::hash_with_rng",
+  "password::argon2id::hash_with_rng",
   "kem::generate_key_with_rng",
   "kem::encapsulate_with_rng",
   "kem::xwing::generate_key_with_rng",

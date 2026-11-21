@@ -55,6 +55,10 @@ name = "agree-x25519"
 path = "../../examples/agree-x25519/rust/main.rs"
 
 [[example]]
+name = "hash-password"
+path = "../../examples/hash-password/rust/main.rs"
+
+[[example]]
 name = "authenticate-message"
 path = "../../examples/authenticate-message/rust/main.rs"
 

@@ -19,10 +19,9 @@
 //!
 //! # When not to use
 //!
-//! Not for passwords (hash them with a password hash, which this version does not
-//! offer), not for protecting data with a key derived from a password without a KDF, and
-//! not where the key itself must be bound to the ciphertext: the box is not
-//! key-committing.
+//! Not for passwords (store them with [`password::hash`](crate::password::hash)), not
+//! for protecting data with a key derived from a password without a KDF, and not where
+//! the key itself must be bound to the ciphertext: the box is not key-committing.
 //!
 //! # Examples
 //!

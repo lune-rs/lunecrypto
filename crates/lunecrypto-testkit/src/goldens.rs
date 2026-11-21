@@ -1,10 +1,16 @@
-//! The AEAD box v1 goldens: positive cases for both suites, produced by the library under
-//! [`FixedRng`] (D37).
+//! The goldens: files the library wrote under [`FixedRng`], frozen.
 //!
-//! `cargo run -p lunecrypto-testkit --bin write-goldens` writes
-//! `goldens/aead_box_v1.json` from [`generate`]. The file is **frozen**: a test failure
-//! against it means the format changed, which needs a version bump (hard rule 9), never a
-//! regeneration. `reference/aead_box_v1.py` recomputes every box independently.
+//! - AEAD box v1 (D37): positive cases for both suites, from [`generate`], in
+//!   `goldens/aead_box_v1.json`; `reference/aead_box_v1.py` recomputes every box
+//!   independently.
+//! - Password PHC v1 (D50): the PHC strings `password::hash_with_rng` writes for a few
+//!   passwords, from [`generate_password`], in `goldens/password_phc_v1.json`;
+//!   `reference/password_phc.py` verifies each with libsodium and writes libsodium-made
+//!   strings that the library must accept.
+//!
+//! `cargo run -p lunecrypto-testkit --bin write-goldens` writes both files. They are
+//! **frozen**: a test failure against one means the format changed, which needs a version
+//! bump (hard rule 9), never a regeneration.
 //!
 //! Nothing here is typed by hand: keys and nonces are drawn from `FixedRng` seed `i` (32
 //! bytes of the value `i`), plaintexts and aads are filled by a fixed formula, and boxes
@@ -13,6 +19,7 @@
 use std::path::PathBuf;
 
 use lunecrypto::aead::{aes256gcm, xchacha20poly1305};
+use lunecrypto::password;
 use lunecrypto_core::Error;
 use serde::Deserialize;
 
@@ -142,6 +149,97 @@ pub fn to_text(file: &File) -> Result<String, String> {
             json(&case.plaintext)?,
             json(&case.nonce)?,
             json(&case.sealed)?,
+        ));
+    }
+    Ok(format!(
+        "{{\n  \"format\": {},\n  \"cases\": [\n{}\n  ]\n}}\n",
+        json(&file.format)?,
+        cases.join(",\n")
+    ))
+}
+
+/// One password golden.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PasswordCase {
+    /// A stable name for the password.
+    pub id: String,
+    /// The `FixedRng` seed: the salt is its first 16 bytes.
+    pub seed: String,
+    /// The password, lowercase hex.
+    pub password: String,
+    /// The PHC string the library wrote.
+    pub phc: String,
+}
+
+/// The password goldens file: a format name and the cases.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PasswordFile {
+    /// Always `password_phc_v1`.
+    pub format: String,
+    /// The cases, in generation order.
+    pub cases: Vec<PasswordCase>,
+}
+
+/// Where the password goldens file lives.
+#[must_use]
+pub fn password_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/password_phc_v1.json")
+}
+
+/// The passwords of the goldens: empty, ASCII, non-ASCII UTF-8, and 64 bytes that are not
+/// UTF-8.
+fn golden_passwords() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("empty", Vec::new()),
+        ("ascii", b"correct horse battery staple".to_vec()),
+        ("non-ascii", "pässwörd ✓ 密码".as_bytes().to_vec()),
+        ("binary-64", fill(64, 200)),
+    ]
+}
+
+/// Generates every password golden with the library (default parameters).
+///
+/// # Errors
+///
+/// [`Error`] if the library fails (it must not under [`FixedRng`]).
+pub fn generate_password() -> Result<PasswordFile, Error> {
+    let mut cases = Vec::new();
+    for (index, (id, password)) in golden_passwords().into_iter().enumerate() {
+        let seed = seed_for(index);
+        let phc = password::hash_with_rng(&mut FixedRng::new(seed), &password)?;
+        cases.push(PasswordCase {
+            id: id.to_string(),
+            seed: hex::encode(seed),
+            password: hex::encode(password),
+            phc,
+        });
+    }
+    Ok(PasswordFile {
+        format: "password_phc_v1".to_string(),
+        cases,
+    })
+}
+
+/// The note written on the `password` line: gitleaks flags hex test passwords as keys.
+const PASSWORD_NOTE: &str = "test password, not a secret; gitleaks:allow";
+
+/// The password file text: JSON, one member per line (the password line also carries a
+/// note that marks it as a test password) and a trailing newline. Byte-stable for equal
+/// input.
+///
+/// # Errors
+///
+/// A message if a string cannot be serialized.
+pub fn password_to_text(file: &PasswordFile) -> Result<String, String> {
+    let mut cases = Vec::new();
+    for case in &file.cases {
+        cases.push(format!(
+            "    {{\n      \"id\": {},\n      \"seed\": {},\n      \"password\": {}, \"password_note\": {},\n      \"phc\": {}\n    }}",
+            json(&case.id)?,
+            json(&case.seed)?,
+            json(&case.password)?,
+            json(PASSWORD_NOTE)?,
+            json(&case.phc)?,
         ));
     }
     Ok(format!(

@@ -10,7 +10,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Encrypt and authenticate data
 
 - **Use when:** You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages. This is the default; use it unless a protocol names AES-GCM.
-- **Do not use when:** You need a key derived from a password (no password hash exists in this release), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing).
+- **Do not use when:** You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing).
 - **Items:**
   - `lunecrypto::aead::Key`
   - `lunecrypto::aead::generate_key`
@@ -40,7 +40,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Hash data
 
 - **Use when:** You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing. `hash::digest` is SHA-256; `hash::sha3_256::digest` and `hash::blake3::digest` only when a protocol or format names them.
-- **Do not use when:** You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password.
+- **Do not use when:** You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password (task hash-password: a fast hash is brute-forced quickly).
 - **Items:**
   - `lunecrypto::hash::digest`
   - `lunecrypto::hash::sha256::digest`
@@ -48,6 +48,19 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::hash::sha3_256::digest`
   - `lunecrypto::hash::blake3::digest`
 - **Example:** [`examples/hash/rust/main.rs`](../../examples/hash/rust/main.rs)
+
+<a id="hash-password"></a>
+
+## Store and check a password
+
+- **Use when:** You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it. Strings from other Argon2id producers (libsodium, the reference implementation) verify when they fit the bounds: m at most 256 MiB, t and p at most 16, no keyid or data.
+- **Do not use when:** You need an encryption key from a password (this returns a string to store, not a key), the secret is high-entropy such as an API key or token (task hash or authenticate-message is enough), or the stored strings are bcrypt, scrypt, PBKDF2, argon2i or argon2d (all refused).
+- **Items:**
+  - `lunecrypto::password::hash`
+  - `lunecrypto::password::verify`
+  - `lunecrypto::password::argon2id::hash`
+  - `lunecrypto::password::argon2id::verify`
+- **Example:** [`examples/hash-password/rust/main.rs`](../../examples/hash-password/rust/main.rs)
 
 <a id="authenticate-message"></a>
 
@@ -214,6 +227,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
+  - `lunecrypto::password::hash_with_rng`
+  - `lunecrypto::password::argon2id::hash_with_rng`
   - `lunecrypto::kem::generate_key_with_rng`
   - `lunecrypto::kem::encapsulate_with_rng`
   - `lunecrypto::kem::xwing::generate_key_with_rng`

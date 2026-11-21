@@ -1,7 +1,7 @@
 //! Facade integration tests: the public API as an application sees it.
 
 use lunecrypto::rng::Rng;
-use lunecrypto::{Error, SecretVec, aead, kdf, kem, kex, mac, sign};
+use lunecrypto::{Error, SecretVec, aead, kdf, kem, kex, mac, password, sign};
 
 /// A deterministic `Rng`: counts up from `next`, records how many bytes it handed out.
 struct Counter {
@@ -812,4 +812,69 @@ fn signing_keys_debug_never_prints_seed_bytes() {
     let key = sign::mldsa65::SigningKey::from_bytes([0xabu8; 32]);
     assert!(format!("{key:?}").contains("[redacted]"));
     assert!(!format!("{key:?}").contains("abab"));
+}
+
+#[test]
+fn password_round_trips_with_the_default_parameters() -> Result<(), Error> {
+    let stored = password::hash(b"hunter2")?;
+    assert!(
+        stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+        "{stored}"
+    );
+    assert_eq!(password::verify(b"hunter2", &stored), Ok(()));
+    assert_eq!(password::argon2id::verify(b"hunter2", &stored), Ok(()));
+    assert_eq!(password::verify(b"hunter3", &stored), Err(Error::Rejected));
+    assert_eq!(password::verify(b"", &stored), Err(Error::Rejected));
+    // A fresh salt per call.
+    assert_ne!(stored, password::hash(b"hunter2")?);
+    Ok(())
+}
+
+#[test]
+fn password_hash_draws_exactly_the_salt_and_maps_any_rng_error_to_rng() -> Result<(), Error> {
+    let mut rng = Counter::new(0);
+    let stored = password::hash_with_rng(&mut rng, b"pw")?;
+    assert_eq!(rng.drawn, 16);
+    // Bytes 0..16 in unpadded standard base64.
+    assert_eq!(stored.split('$').nth(4), Some("AAECAwQFBgcICQoLDA0ODw"));
+    let mut again = Counter::new(0);
+    assert_eq!(
+        password::argon2id::hash_with_rng(&mut again, b"pw")?,
+        stored
+    );
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            password::hash_with_rng(&mut FailsWith(error), b"pw"),
+            Err(Error::Rng),
+            "{error:?}"
+        );
+        assert_eq!(
+            password::argon2id::hash_with_rng(&mut FailsWith(error), b"pw"),
+            Err(Error::Rng),
+            "{error:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn password_verify_refuses_other_algorithms_and_hostile_costs() -> Result<(), Error> {
+    let stored = password::hash(b"pw")?;
+    let salt_and_hash = stored.splitn(5, '$').nth(4).unwrap_or_default().to_owned();
+    for hostile in [
+        stored.replacen("$argon2id$", "$argon2i$", 1),
+        stored.replacen("$argon2id$", "$argon2d$", 1),
+        stored.replacen("$v=19$", "$", 1),
+        format!("$argon2id$v=19$m=4294967295,t=2,p=1${salt_and_hash}"),
+        format!("$argon2id$v=19$m=19456,t=4294967295,p=1${salt_and_hash}"),
+        "$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW".to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(
+            password::verify(b"pw", &hostile),
+            Err(Error::Rejected),
+            "{hostile}"
+        );
+    }
+    Ok(())
 }
