@@ -8,6 +8,28 @@
 //!
 //! Each adapter module is the only place that names its vendor crate (module names never
 //! equal a vendor crate name); the boundary checker enforces this.
+//!
+//! # When to use
+//!
+//! When wiring a new backend into the facade, or when testing an adapter against the core
+//! SPI contract.
+//!
+//! # When not to use
+//!
+//! Applications import `lunecrypto`, never this crate: its `Aead::encrypt` takes a
+//! caller-chosen nonce, which is hazmat.
+//!
+//! # Examples
+//!
+//! ```
+//! use lunecrypto::rng::{OsRng, Rng};
+//!
+//! # fn main() -> Result<(), lunecrypto::Error> {
+//! let mut bytes = [0u8; 8];
+//! OsRng.try_fill_bytes(&mut bytes)?;
+//! # Ok(())
+//! # }
+//! ```
 #![no_std]
 extern crate alloc;
 

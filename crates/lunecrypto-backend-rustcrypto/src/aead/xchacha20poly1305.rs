@@ -19,6 +19,29 @@ use zeroize::Zeroize as _;
 /// # Security
 ///
 /// Takes key material. Vendor errors are mapped to core errors without detail.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+/// use lunecrypto_backend_rustcrypto::XChaCha20Poly1305;
+/// use lunecrypto_core::aead::{Aead, XChaCha20Poly1305Key};
+///
+/// # fn main() -> Result<(), Error> {
+/// // Hazmat: a fixed nonce, for illustration only. Applications use `lunecrypto::aead`.
+/// let key = XChaCha20Poly1305Key::from_bytes([7u8; 32]);
+/// let nonce = [1u8; 24];
+/// let sealed = XChaCha20Poly1305::encrypt(&key, &nonce, b"aad", b"hello")?;
+/// assert_eq!(sealed.len(), 5 + 16);
+/// let opened = XChaCha20Poly1305::decrypt(&key, &nonce, b"aad", &sealed)?;
+/// assert_eq!(opened.expose_secret(), b"hello");
+/// assert_eq!(
+///     XChaCha20Poly1305::decrypt(&key, &nonce, b"other", &sealed).map(|_| ()),
+///     Err(Error::Rejected)
+/// );
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct XChaCha20Poly1305;
 

@@ -15,6 +15,18 @@ use lunecrypto_core::{Error, Rng};
 ///
 /// The source of every generated key and nonce. A failure is surfaced, never replaced by
 /// a weaker source.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::rng::{OsRng, Rng};
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let mut seed = [0u8; 32];
+/// OsRng.try_fill_bytes(&mut seed)?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OsRng;
 

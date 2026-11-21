@@ -8,6 +8,28 @@ use lunecrypto_core::mac::{HmacSha256Key, Mac};
 /// HMAC-SHA-256 (RFC 2104): any key length of at least one byte, 32-byte tag.
 ///
 /// Implements the core [`Mac`] SPI.
+///
+/// # Security
+///
+/// Takes key material. `verify` compares in constant time and refuses any tag that is
+/// not exactly 32 bytes. A vendor error is mapped to [`Error::Rejected`], never replaced
+/// by a placeholder tag.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+/// use lunecrypto_backend_rustcrypto::HmacSha256;
+/// use lunecrypto_core::mac::{HmacSha256Key, Mac};
+///
+/// # fn main() -> Result<(), Error> {
+/// let key = HmacSha256Key::try_from_slice(b"key")?;
+/// let tag = HmacSha256::compute(&key, b"data")?;
+/// HmacSha256::verify(&key, b"data", &tag)?;
+/// assert_eq!(HmacSha256::verify(&key, b"other", &tag), Err(Error::Rejected));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct HmacSha256;
 

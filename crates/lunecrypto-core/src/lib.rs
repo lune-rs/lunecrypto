@@ -3,6 +3,25 @@
 //! Owns the error type, secret containers, the randomness trait, typed keys, the
 //! algorithm-family traits (the SPI) and the wire formats. It depends on no other
 //! lunecrypto crate and names no vendor cryptography crate.
+//!
+//! # When to use
+//!
+//! When writing a backend adapter (implement the SPI traits) or a core-only crate that
+//! takes an injected backend.
+//!
+//! # When not to use
+//!
+//! Applications import `lunecrypto`, not this crate: its types are re-exported there, and
+//! its SPI traits are not for application code. Core examples run through the facade
+//! because core has no backend of its own.
+//!
+//! # Examples
+//!
+//! ```
+//! use lunecrypto::Error;
+//!
+//! assert_eq!(Error::from_code(Error::Rejected.code()), Some(Error::Rejected));
+//! ```
 #![no_std]
 extern crate alloc;
 

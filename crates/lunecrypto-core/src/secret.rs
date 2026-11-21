@@ -16,6 +16,16 @@ use crate::{Error, Rng};
 /// there is no `Display`, `Clone` or `Copy`, so the bytes are never copied or printed
 /// by accident. Equality is constant-time. Read the bytes only through
 /// [`Secret::expose_secret`], and do not keep copies of them.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Secret;
+///
+/// let secret = Secret::from_bytes([1u8, 2, 3, 4]);
+/// assert_eq!(format!("{secret:?}"), "[redacted]");
+/// assert_eq!(secret, Secret::from_bytes([1, 2, 3, 4]));
+/// ```
 pub struct Secret<const N: usize>([u8; N]);
 
 impl<const N: usize> Secret<N> {
@@ -24,6 +34,15 @@ impl<const N: usize> Secret<N> {
     /// # Security
     ///
     /// The array is moved in, but a copy the caller still holds is not zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Secret;
+    ///
+    /// let secret = Secret::from_bytes([9u8; 16]);
+    /// assert_eq!(secret.expose_secret(), &[9u8; 16]);
+    /// ```
     #[must_use]
     pub const fn from_bytes(bytes: [u8; N]) -> Self {
         Self(bytes)
@@ -38,6 +57,15 @@ impl<const N: usize> Secret<N> {
     /// # Security
     ///
     /// The source slice is not zeroized; that stays the caller's job.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::{Error, Secret};
+    ///
+    /// assert!(Secret::<4>::try_from_slice(&[1, 2, 3, 4]).is_ok());
+    /// assert_eq!(Secret::<4>::try_from_slice(&[1, 2, 3]), Err(Error::Rejected));
+    /// ```
     pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != N {
             return Err(Error::Rejected);
@@ -54,6 +82,23 @@ impl<const N: usize> Secret<N> {
     /// # Errors
     ///
     /// [`Error::Rng`] if `rng` failed; the partly filled buffer is zeroized.
+    ///
+    /// # Security
+    ///
+    /// The secret is only as good as `rng`; use the backend's `OsRng` outside tests.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Secret;
+    /// use lunecrypto::rng::OsRng;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let secret = Secret::<32>::generate(&mut OsRng)?;
+    /// assert_eq!(secret.expose_secret().len(), 32);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
         let mut secret = Self([0u8; N]);
         rng.try_fill_bytes(&mut secret.0)?;
@@ -66,6 +111,14 @@ impl<const N: usize> Secret<N> {
     ///
     /// Returns the raw secret. Do not log it or copy it into a buffer that is not
     /// zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Secret;
+    ///
+    /// assert_eq!(Secret::from_bytes([5u8; 3]).expose_secret(), &[5u8; 3]);
+    /// ```
     #[must_use]
     pub const fn expose_secret(&self) -> &[u8; N] {
         &self.0
@@ -76,6 +129,16 @@ impl<const N: usize> Secret<N> {
     /// # Security
     ///
     /// Same rules as [`Secret::expose_secret`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Secret;
+    ///
+    /// let mut secret = Secret::from_bytes([0u8; 2]);
+    /// secret.expose_secret_mut()[1] = 7;
+    /// assert_eq!(secret.expose_secret(), &[0, 7]);
+    /// ```
     pub const fn expose_secret_mut(&mut self) -> &mut [u8; N] {
         &mut self.0
     }
@@ -111,11 +174,35 @@ impl<const N: usize> Eq for Secret<N> {}
 /// The whole allocation is zeroized when the value is dropped. `Debug` prints
 /// `[redacted]`; there is no `Display`, `Clone` or `Copy`. Equality is constant-time
 /// for equal lengths (the length itself is not secret).
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::SecretVec;
+///
+/// let plaintext = SecretVec::from_slice(b"hello");
+/// assert_eq!(format!("{plaintext:?}"), "[redacted]");
+/// assert_eq!(plaintext.expose_secret(), b"hello");
+/// ```
 pub struct SecretVec(Vec<u8>);
 
 impl SecretVec {
     /// A secret of `len` zero bytes, to be filled in place through
     /// [`SecretVec::expose_secret_mut`].
+    ///
+    /// # Security
+    ///
+    /// Returns a secret container; fill it only with data that is meant to be secret.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// let mut secret = SecretVec::zeroed(4);
+    /// secret.expose_secret_mut()[0] = 1;
+    /// assert_eq!(secret.expose_secret(), &[1, 0, 0, 0]);
+    /// ```
     #[must_use]
     pub fn zeroed(len: usize) -> Self {
         Self(alloc::vec![0u8; len])
@@ -126,6 +213,15 @@ impl SecretVec {
     /// # Security
     ///
     /// Earlier allocations of `bytes` (before a reallocation) are not zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// let secret = SecretVec::from_vec(vec![1, 2, 3]);
+    /// assert_eq!(secret.len(), 3);
+    /// ```
     #[must_use]
     pub const fn from_vec(bytes: Vec<u8>) -> Self {
         Self(bytes)
@@ -136,6 +232,15 @@ impl SecretVec {
     /// # Security
     ///
     /// The source slice is not zeroized; that stays the caller's job.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// let secret = SecretVec::from_slice(b"abc");
+    /// assert_eq!(secret.expose_secret(), b"abc");
+    /// ```
     #[must_use]
     pub fn from_slice(bytes: &[u8]) -> Self {
         Self(bytes.to_vec())
@@ -147,6 +252,14 @@ impl SecretVec {
     ///
     /// Returns the raw secret. Do not log it or copy it into a buffer that is not
     /// zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// assert_eq!(SecretVec::from_slice(b"xy").expose_secret(), b"xy");
+    /// ```
     #[must_use]
     pub fn expose_secret(&self) -> &[u8] {
         &self.0
@@ -157,17 +270,44 @@ impl SecretVec {
     /// # Security
     ///
     /// Same rules as [`SecretVec::expose_secret`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// let mut secret = SecretVec::zeroed(2);
+    /// secret.expose_secret_mut().copy_from_slice(&[8, 9]);
+    /// assert_eq!(secret.expose_secret(), &[8, 9]);
+    /// ```
     pub fn expose_secret_mut(&mut self) -> &mut [u8] {
         &mut self.0
     }
 
     /// The length in bytes. The length is not secret.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// assert_eq!(SecretVec::from_slice(b"abc").len(), 3);
+    /// ```
     #[must_use]
     pub const fn len(&self) -> usize {
         self.0.len()
     }
 
     /// Whether the secret is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::SecretVec;
+    ///
+    /// assert!(SecretVec::zeroed(0).is_empty());
+    /// assert!(!SecretVec::from_slice(b"a").is_empty());
+    /// ```
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -205,13 +345,23 @@ impl Eq for SecretVec {}
 
 /// Defines a typed key of a fixed length over [`Secret`].
 macro_rules! fixed_key {
-    ($(#[$meta:meta])* $name:ident, $len:literal) => {
+    ($(#[$meta:meta])* $name:ident, $len:literal, $facade:literal) => {
         $(#[$meta])*
         ///
         /// # Security
         ///
         /// Key material: zeroized on drop, `Debug` is redacted, no `Clone`, `Copy` or
         /// `Display`, constant-time equality.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        #[doc = concat!("use ", $facade, " as Key;")]
+        ///
+        #[doc = concat!("let key = Key::from_bytes([7u8; ", stringify!($len), "]);")]
+        #[doc = concat!("assert_eq!(key, Key::from_bytes([7u8; ", stringify!($len), "]));")]
+        #[doc = concat!("assert_eq!(format!(\"{key:?}\"), \"", stringify!($name), "([redacted])\");")]
+        /// ```
         pub struct $name($crate::Secret<$len>);
 
         impl $name {
@@ -220,6 +370,15 @@ macro_rules! fixed_key {
             /// # Security
             ///
             /// The array is moved in, but a copy the caller still holds is not zeroized.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            #[doc = concat!("let key = Key::from_bytes([1u8; ", stringify!($len), "]);")]
+            #[doc = concat!("assert_eq!(key.expose_secret(), &[1u8; ", stringify!($len), "]);")]
+            /// ```
             #[must_use]
             pub const fn from_bytes(bytes: [u8; $len]) -> Self {
                 Self($crate::Secret::from_bytes(bytes))
@@ -234,6 +393,16 @@ macro_rules! fixed_key {
             /// # Security
             ///
             /// The source slice is not zeroized; that stays the caller's job.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use lunecrypto::Error;
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            #[doc = concat!("assert!(Key::try_from_slice(&[0u8; ", stringify!($len), "]).is_ok());")]
+            /// assert_eq!(Key::try_from_slice(&[0u8; 5]).map(|_| ()), Err(Error::Rejected));
+            /// ```
             pub fn try_from_slice(bytes: &[u8]) -> Result<Self, $crate::Error> {
                 $crate::Secret::try_from_slice(bytes).map(Self)
             }
@@ -247,6 +416,19 @@ macro_rules! fixed_key {
             /// # Security
             ///
             /// The key is only as good as `rng`; use the backend's `OsRng` outside tests.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use lunecrypto::rng::OsRng;
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            /// # fn main() -> Result<(), lunecrypto::Error> {
+            /// let key = Key::generate(&mut OsRng)?;
+            #[doc = concat!("assert_eq!(key.expose_secret().len(), ", stringify!($len), ");")]
+            /// # Ok(())
+            /// # }
+            /// ```
             pub fn generate(rng: &mut dyn $crate::Rng) -> Result<Self, $crate::Error> {
                 $crate::Secret::generate(rng).map(Self)
             }
@@ -256,6 +438,15 @@ macro_rules! fixed_key {
             /// # Security
             ///
             /// Exports the raw key. Do not log it or store it unprotected.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            #[doc = concat!("use ", $facade, " as Key;")]
+            ///
+            #[doc = concat!("let key = Key::from_bytes([3u8; ", stringify!($len), "]);")]
+            #[doc = concat!("assert_eq!(key.expose_secret(), &[3u8; ", stringify!($len), "]);")]
+            /// ```
             #[must_use]
             pub const fn expose_secret(&self) -> &[u8; $len] {
                 self.0.expose_secret()

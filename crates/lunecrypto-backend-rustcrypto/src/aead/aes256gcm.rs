@@ -11,14 +11,39 @@ use lunecrypto_core::aead::{Aead, AeadKey as _, Aes256GcmKey};
 use lunecrypto_core::{Error, SecretVec};
 use zeroize::Zeroize as _;
 
-/// XChaCha20-Poly1305 (suite `0x0001`): 32-byte key, 24-byte nonce, 16-byte tag.
+/// AES-256-GCM (suite `0x0002`): 32-byte key, 12-byte nonce, 16-byte tag.
 ///
 /// Implements the core [`Aead`] SPI as associated functions. The caller-nonce
 /// [`Aead::encrypt`] is hazmat; applications use the facade's `lunecrypto::aead`.
 ///
 /// # Security
 ///
-/// Takes key material. Vendor errors are mapped to core errors without detail.
+/// Takes key material. Vendor errors are mapped to core errors without detail. With
+/// random 96-bit nonces (what the facade draws) one key must seal at most 2^32
+/// messages; beyond that a nonce collision becomes likely and breaks the encryption.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+/// use lunecrypto_backend_rustcrypto::Aes256Gcm;
+/// use lunecrypto_core::aead::{Aead, Aes256GcmKey};
+///
+/// # fn main() -> Result<(), Error> {
+/// // Hazmat: a fixed nonce, for illustration only. Applications use `lunecrypto::aead`.
+/// let key = Aes256GcmKey::from_bytes([7u8; 32]);
+/// let nonce = [1u8; 12];
+/// let sealed = Aes256Gcm::encrypt(&key, &nonce, b"aad", b"hello")?;
+/// assert_eq!(sealed.len(), 5 + 16);
+/// let opened = Aes256Gcm::decrypt(&key, &nonce, b"aad", &sealed)?;
+/// assert_eq!(opened.expose_secret(), b"hello");
+/// assert_eq!(
+///     Aes256Gcm::decrypt(&key, &nonce, b"other", &sealed).map(|_| ()),
+///     Err(Error::Rejected)
+/// );
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Aes256Gcm;
 

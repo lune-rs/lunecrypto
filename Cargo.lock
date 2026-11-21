@@ -274,6 +274,7 @@ dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
  "lunecrypto-testkit",
+ "subtle",
 ]
 
 [[package]]

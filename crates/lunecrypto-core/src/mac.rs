@@ -1,4 +1,22 @@
 //! MAC keys and the MAC backend trait (SPI).
+//!
+//! # When to use
+//!
+//! To read the facts of a MAC key type ([`MacKey`]), or to write a backend adapter that
+//! implements [`Mac`].
+//!
+//! # When not to use
+//!
+//! Applications do not call [`Mac`]: use `lunecrypto::mac`. Core examples run through the
+//! facade because core has no backend of its own.
+//!
+//! # Examples
+//!
+//! ```
+//! use lunecrypto_core::mac::{HmacSha256Key, MacKey};
+//!
+//! assert_eq!(HmacSha256Key::TAG_LEN, 32);
+//! ```
 
 use core::fmt;
 
@@ -8,8 +26,24 @@ use crate::{Error, Rng, SecretVec, sealed};
 
 /// The facts of one MAC algorithm, carried by its key type. Sealed: only core defines
 /// MAC key types.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_core::mac::{HmacSha256Key, MacKey};
+///
+/// assert_eq!(HmacSha256Key::TAG_LEN, 32);
+/// ```
 pub trait MacKey: sealed::Sealed {
     /// Tag length in bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::mac::{HmacSha256Key, MacKey};
+    ///
+    /// assert_eq!(HmacSha256Key::TAG_LEN, 32);
+    /// ```
     const TAG_LEN: usize;
 
     /// The raw key bytes.
@@ -17,10 +51,33 @@ pub trait MacKey: sealed::Sealed {
     /// # Security
     ///
     /// Exports the raw key. Meant for backends; do not log it or store it unprotected.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::mac::{HmacSha256Key, MacKey};
+    ///
+    /// let key = HmacSha256Key::from_bytes([1u8; 32]);
+    /// assert_eq!(MacKey::expose_secret(&key).len(), 32);
+    /// ```
     fn expose_secret(&self) -> &[u8];
 }
 
 /// One MAC algorithm implemented by a backend (SPI). Associated functions only.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `mac` functions call this trait on the backend's HMAC type.
+/// use lunecrypto::mac;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = mac::generate_key()?;
+/// let tag = mac::compute(&key, b"message")?;
+/// mac::verify(&key, b"message", tag.as_bytes())?;
+/// # Ok(())
+/// # }
+/// ```
 pub trait Mac {
     /// The core key type, which fixes the algorithm.
     type Key: MacKey;
@@ -38,6 +95,19 @@ pub trait Mac {
     ///
     /// Takes key material. Compare tags only through [`Mac::verify`] or a constant-time
     /// comparison.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = mac::hmac_sha256::Key::try_from_slice(b"key")?;
+    /// let tag = mac::hmac_sha256::compute(&key, b"data")?;
+    /// assert_eq!(tag.as_bytes().len(), 32);
+    /// # Ok(())
+    /// # }
+    /// ```
     fn compute(key: &Self::Key, data: &[u8]) -> Result<Self::Tag, Error>;
 
     /// Checks `tag` against the tag of `data`, in constant time.
@@ -49,6 +119,19 @@ pub trait Mac {
     /// # Security
     ///
     /// Takes key material. A truncated tag is refused, never compared as a prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::{Error, mac};
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let key = mac::generate_key()?;
+    /// let tag = mac::compute(&key, b"data")?;
+    /// assert_eq!(mac::verify(&key, b"data", &tag.as_bytes()[..16]), Err(Error::Rejected));
+    /// # Ok(())
+    /// # }
+    /// ```
     fn verify(key: &Self::Key, data: &[u8], tag: &[u8]) -> Result<(), Error>;
 }
 
@@ -59,10 +142,30 @@ pub trait Mac {
 ///
 /// Key material: zeroized on drop, `Debug` is redacted, no `Clone`, `Copy` or
 /// `Display`, constant-time equality.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::mac::hmac_sha256::Key;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = Key::try_from_slice(b"any length of at least one byte")?;
+/// assert_eq!(format!("{key:?}"), "HmacSha256Key([redacted])");
+/// # Ok(())
+/// # }
+/// ```
 pub struct HmacSha256Key(SecretVec);
 
 impl HmacSha256Key {
     /// Length in bytes of a generated key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha256::Key;
+    ///
+    /// assert_eq!(Key::GENERATED_LEN, 32);
+    /// ```
     pub const GENERATED_LEN: usize = 32;
 
     /// Wraps a 32-byte key.
@@ -70,6 +173,14 @@ impl HmacSha256Key {
     /// # Security
     ///
     /// The array is copied in; the caller's copy is not zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha256::Key;
+    ///
+    /// assert_eq!(Key::from_bytes([1u8; 32]).expose_secret().len(), 32);
+    /// ```
     #[must_use]
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(SecretVec::from_slice(&bytes))
@@ -84,6 +195,16 @@ impl HmacSha256Key {
     /// # Security
     ///
     /// The source slice is not zeroized; that stays the caller's job.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Error;
+    /// use lunecrypto::mac::hmac_sha256::Key;
+    ///
+    /// assert!(Key::try_from_slice(b"k").is_ok());
+    /// assert_eq!(Key::try_from_slice(b"").map(|_| ()), Err(Error::Rejected));
+    /// ```
     pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.is_empty() {
             return Err(Error::Rejected);
@@ -100,6 +221,19 @@ impl HmacSha256Key {
     /// # Security
     ///
     /// The key is only as good as `rng`; use the backend's `OsRng` outside tests.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha256::Key;
+    /// use lunecrypto::rng::OsRng;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = Key::generate(&mut OsRng)?;
+    /// assert_eq!(key.expose_secret().len(), 32);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
         let mut key = SecretVec::zeroed(Self::GENERATED_LEN);
         rng.try_fill_bytes(key.expose_secret_mut())?;
@@ -111,6 +245,18 @@ impl HmacSha256Key {
     /// # Security
     ///
     /// Exports the raw key. Do not log it or store it unprotected.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha256::Key;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = Key::try_from_slice(b"key")?;
+    /// assert_eq!(key.expose_secret(), b"key");
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn expose_secret(&self) -> &[u8] {
         self.0.expose_secret()

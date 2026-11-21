@@ -12,12 +12,30 @@ pub(crate) type Sha512Impl = sha2::Sha512;
 /// SHA-256 (FIPS 180-4): 32-byte digest.
 ///
 /// Implements the core [`Hash`] SPI.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_backend_rustcrypto::Sha256;
+/// use lunecrypto_core::hash::Hash;
+///
+/// assert_eq!(Sha256::digest(b"abc"), lunecrypto::hash::sha256::digest(b"abc"));
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Sha256;
 
 /// SHA-512 (FIPS 180-4): 64-byte digest.
 ///
 /// Implements the core [`Hash`] SPI.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_backend_rustcrypto::Sha512;
+/// use lunecrypto_core::hash::Hash;
+///
+/// assert_eq!(Sha512::digest(b"abc"), lunecrypto::hash::sha512::digest(b"abc"));
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Sha512;
 

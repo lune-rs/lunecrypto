@@ -9,6 +9,27 @@ use zeroize::Zeroize as _;
 /// HKDF with SHA-256: 32-byte PRK, outputs of up to 8160 bytes (255 × 32).
 ///
 /// Implements the core [`HkdfSpi`] SPI.
+///
+/// # Security
+///
+/// Takes secret input keying material and returns key material. `info` must be distinct
+/// for each purpose of the derived key.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+/// use lunecrypto_backend_rustcrypto::HkdfSha256;
+/// use lunecrypto_core::kdf::Hkdf;
+///
+/// # fn main() -> Result<(), Error> {
+/// let prk = HkdfSha256::extract(b"salt", b"input secret");
+/// let okm = HkdfSha256::expand(&prk, b"info", 42)?;
+/// assert_eq!(okm.len(), 42);
+/// assert_eq!(HkdfSha256::expand(&prk, b"info", 8161).map(|_| ()), Err(Error::InvalidParameter));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct HkdfSha256;
 

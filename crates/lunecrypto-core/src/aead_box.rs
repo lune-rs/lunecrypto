@@ -8,6 +8,31 @@
 //! header is authenticated as part of the AAD, so a suite swap fails the tag. The box
 //! is generic over [`Aead`], so a crate that sees only core can use it with an
 //! injected backend.
+//!
+//! # When to use
+//!
+//! In a crate that sees only core (such as a session layer) and needs the box with an
+//! injected [`Aead`] backend.
+//!
+//! # When not to use
+//!
+//! Applications use `lunecrypto::aead`, which fixes the backend. Core examples run
+//! through the facade because core has no backend of its own.
+//!
+//! # Examples
+//!
+//! ```
+//! use lunecrypto::aead;
+//! use lunecrypto_core::aead_box;
+//! use lunecrypto_core::aead::XChaCha20Poly1305Key;
+//!
+//! # fn main() -> Result<(), lunecrypto::Error> {
+//! let key = aead::generate_key()?;
+//! let sealed = aead::seal(&key, b"hello", b"")?;
+//! assert_eq!(sealed.get(..aead_box::HEADER_LEN), Some(&aead_box::header::<XChaCha20Poly1305Key>()[..]));
+//! # Ok(())
+//! # }
+//! ```
 
 use alloc::vec::Vec;
 
@@ -16,9 +41,32 @@ use crate::wire::FORMAT_V1;
 use crate::{Error, Rng, SecretVec};
 
 /// Length of the box header: version byte and suite id.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_core::aead_box::HEADER_LEN;
+///
+/// assert_eq!(HEADER_LEN, 3);
+/// ```
 pub const HEADER_LEN: usize = 3;
 
 /// The box v1 header for key type `K`: `0x01 ‖ suite (u16 BE)`.
+///
+/// # Security
+///
+/// Takes no key material: only the key type's suite id. The header is public and is
+/// authenticated as part of the AAD.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_core::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
+/// use lunecrypto_core::aead_box::header;
+///
+/// assert_eq!(header::<XChaCha20Poly1305Key>(), [0x01, 0x00, 0x01]);
+/// assert_eq!(header::<Aes256GcmKey>(), [0x01, 0x00, 0x02]);
+/// ```
 #[must_use]
 pub const fn header<K: AeadKey>() -> [u8; HEADER_LEN] {
     let [hi, lo] = K::SUITE.to_be_bytes();
@@ -49,6 +97,21 @@ fn box_aad(header: [u8; HEADER_LEN], aad: &[u8]) -> Vec<u8> {
 /// AES-256-GCM's 96-bit nonce). The box is not key-committing: a box can be crafted
 /// that opens under two different keys, so do not use it where the key itself must be
 /// bound to the ciphertext.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `seal` is this function over the backend's XChaCha20-Poly1305.
+/// use lunecrypto::aead;
+/// use lunecrypto::rng::OsRng;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = aead::generate_key()?;
+/// let sealed = aead::seal_with_rng(&mut OsRng, &key, b"hello", b"aad")?;
+/// assert_eq!(sealed.len(), 3 + 24 + 5 + 16);
+/// # Ok(())
+/// # }
+/// ```
 pub fn seal<A: Aead>(
     rng: &mut dyn Rng,
     key: &A::Key,
@@ -82,6 +145,24 @@ pub fn seal<A: Aead>(
 ///
 /// Takes key material and untrusted input. The error never says which check failed.
 /// The box is not key-committing.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `open` is this function over the backend's XChaCha20-Poly1305.
+/// use lunecrypto::{Error, aead};
+///
+/// # fn main() -> Result<(), Error> {
+/// let key = aead::generate_key()?;
+/// let sealed = aead::seal(&key, b"hello", b"aad")?;
+/// assert_eq!(aead::open(&key, &sealed, b"aad")?.expose_secret(), b"hello");
+/// // Trailing bytes fail the tag; the box has no length field.
+/// let mut extended = sealed.clone();
+/// extended.push(0);
+/// assert_eq!(aead::open(&key, &extended, b"aad").map(|_| ()), Err(Error::Rejected));
+/// # Ok(())
+/// # }
+/// ```
 pub fn open<A: Aead>(key: &A::Key, sealed: &[u8], aad: &[u8]) -> Result<SecretVec, Error> {
     let expected = header::<A::Key>();
     let (got, rest) = sealed.split_at_checked(HEADER_LEN).ok_or(Error::Rejected)?;

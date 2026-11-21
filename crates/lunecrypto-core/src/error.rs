@@ -8,6 +8,17 @@ use core::fmt;
 /// the C ABI, and a code is never reused. Every decrypt, verify and parse failure is
 /// [`Error::Rejected`], whatever the cause, so the error never tells a peer which check
 /// failed.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+///
+/// let error = Error::Rejected;
+/// assert_eq!(error.code(), 1);
+/// assert_eq!(error.to_string(), "rejected");
+/// assert_eq!(Error::from_code(error.code()), Some(Error::Rejected));
+/// ```
 #[non_exhaustive]
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,6 +36,16 @@ pub enum Error {
 
 impl Error {
     /// The stable numeric code of this error: 1, 2 or 3. Code 0 means success.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Error;
+    ///
+    /// assert_eq!(Error::Rejected.code(), 1);
+    /// assert_eq!(Error::Rng.code(), 2);
+    /// assert_eq!(Error::InvalidParameter.code(), 3);
+    /// ```
     #[must_use]
     pub const fn code(self) -> i32 {
         self as i32
@@ -32,6 +53,15 @@ impl Error {
 
     /// The error with numeric code `code`, or `None` if no error has that code
     /// (including 0, which means success).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Error;
+    ///
+    /// assert_eq!(Error::from_code(2), Some(Error::Rng));
+    /// assert_eq!(Error::from_code(0), None);
+    /// ```
     #[must_use]
     pub const fn from_code(code: i32) -> Option<Self> {
         match code {

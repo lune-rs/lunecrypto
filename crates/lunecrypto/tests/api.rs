@@ -1,0 +1,431 @@
+//! Facade integration tests: the public API as an application sees it.
+
+use lunecrypto::rng::Rng;
+use lunecrypto::{Error, SecretVec, aead, kdf, mac};
+
+/// A deterministic `Rng`: counts up from `next`, records how many bytes it handed out.
+struct Counter {
+    next: u8,
+    drawn: usize,
+}
+
+impl Counter {
+    fn new(next: u8) -> Self {
+        Self { next, drawn: 0 }
+    }
+}
+
+impl Rng for Counter {
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Error> {
+        for byte in dest {
+            *byte = self.next;
+            self.next = self.next.wrapping_add(1);
+            self.drawn += 1;
+        }
+        Ok(())
+    }
+}
+
+/// An `Rng` that always fails.
+struct Broken;
+
+impl Rng for Broken {
+    fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Error> {
+        Err(Error::Rng)
+    }
+}
+
+/// One AEAD suite behind the facade, so that the same tests run over both.
+trait Suite {
+    type Key;
+    const NAME: &'static str;
+    const HEADER: [u8; 3];
+    const NONCE_LEN: usize;
+    fn generate_key() -> Result<Self::Key, Error>;
+    fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<Self::Key, Error>;
+    fn seal(key: &Self::Key, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, Error>;
+    fn seal_with_rng(
+        rng: &mut dyn Rng,
+        key: &Self::Key,
+        plaintext: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, Error>;
+    fn open(key: &Self::Key, sealed: &[u8], aad: &[u8]) -> Result<SecretVec, Error>;
+}
+
+macro_rules! suite {
+    ($ty:ident, $module:ident, $name:literal, $header:expr, $nonce_len:literal) => {
+        struct $ty;
+        impl Suite for $ty {
+            type Key = lunecrypto::aead::$module::Key;
+            const NAME: &'static str = $name;
+            const HEADER: [u8; 3] = $header;
+            const NONCE_LEN: usize = $nonce_len;
+            fn generate_key() -> Result<Self::Key, Error> {
+                lunecrypto::aead::$module::generate_key()
+            }
+            fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<Self::Key, Error> {
+                lunecrypto::aead::$module::generate_key_with_rng(rng)
+            }
+            fn seal(key: &Self::Key, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, Error> {
+                lunecrypto::aead::$module::seal(key, plaintext, aad)
+            }
+            fn seal_with_rng(
+                rng: &mut dyn Rng,
+                key: &Self::Key,
+                plaintext: &[u8],
+                aad: &[u8],
+            ) -> Result<Vec<u8>, Error> {
+                lunecrypto::aead::$module::seal_with_rng(rng, key, plaintext, aad)
+            }
+            fn open(key: &Self::Key, sealed: &[u8], aad: &[u8]) -> Result<SecretVec, Error> {
+                lunecrypto::aead::$module::open(key, sealed, aad)
+            }
+        }
+    };
+}
+
+suite!(
+    XChaCha,
+    xchacha20poly1305,
+    "xchacha20poly1305",
+    [0x01, 0x00, 0x01],
+    24
+);
+suite!(AesGcm, aes256gcm, "aes256gcm", [0x01, 0x00, 0x02], 12);
+
+fn check_round_trips<S: Suite>() -> Result<(), Error> {
+    let name = S::NAME;
+    let key = S::generate_key()?;
+    // Round trips, including empty plaintext and empty aad.
+    for (plaintext, aad) in [
+        (&b"hello"[..], &b"context"[..]),
+        (b"", b"context"),
+        (b"hello", b""),
+        (b"", b""),
+        (&[0xa5u8; 1000][..], b"aad"),
+    ] {
+        let sealed = S::seal(&key, plaintext, aad)?;
+        assert_eq!(
+            sealed.len(),
+            3 + S::NONCE_LEN + plaintext.len() + 16,
+            "{name}"
+        );
+        assert_eq!(sealed.get(..3), Some(&S::HEADER[..]), "{name}");
+        assert_eq!(
+            S::open(&key, &sealed, aad)?.expose_secret(),
+            plaintext,
+            "{name}"
+        );
+    }
+    // Two seals of the same input differ (fresh random nonce).
+    assert_ne!(
+        S::seal(&key, b"same", b"")?,
+        S::seal(&key, b"same", b"")?,
+        "{name}"
+    );
+    Ok(())
+}
+
+fn check_wrong_inputs<S: Suite>() -> Result<(), Error> {
+    let name = S::NAME;
+    let key = S::generate_key()?;
+    let other_key = S::generate_key()?;
+    let sealed = S::seal(&key, b"hello", b"aad")?;
+    for (what, result) in [
+        ("wrong key", S::open(&other_key, &sealed, b"aad")),
+        ("wrong aad", S::open(&key, &sealed, b"AAD")),
+        ("missing aad", S::open(&key, &sealed, b"")),
+    ] {
+        assert_eq!(result.map(|_| ()), Err(Error::Rejected), "{name}: {what}");
+    }
+    Ok(())
+}
+
+fn check_tampering<S: Suite>() -> Result<(), Error> {
+    let name = S::NAME;
+    let key = S::generate_key()?;
+    let sealed = S::seal(&key, b"hello", b"aad")?;
+    // A flipped bit in each region: version, suite, nonce, ciphertext, tag.
+    let header_end = 3;
+    let nonce_end = header_end + S::NONCE_LEN;
+    let tag_start = sealed.len() - 16;
+    let regions = [
+        ("version", 0),
+        ("suite hi", 1),
+        ("suite lo", 2),
+        ("nonce first", header_end),
+        ("nonce last", nonce_end - 1),
+        ("ciphertext first", nonce_end),
+        ("ciphertext last", tag_start - 1),
+        ("tag first", tag_start),
+        ("tag last", sealed.len() - 1),
+    ];
+    for (region, index) in regions {
+        for bit in 0..8 {
+            let mut tampered = sealed.clone();
+            if let Some(byte) = tampered.get_mut(index) {
+                *byte ^= 1 << bit;
+            }
+            assert_eq!(
+                S::open(&key, &tampered, b"aad").map(|_| ()),
+                Err(Error::Rejected),
+                "{name}: {region} bit {bit}"
+            );
+        }
+    }
+    // Truncations and extension are refused.
+    for len in 0..sealed.len() {
+        let truncated = sealed.get(..len).unwrap_or_default();
+        assert_eq!(
+            S::open(&key, truncated, b"aad").map(|_| ()),
+            Err(Error::Rejected),
+            "{name}: truncated to {len}"
+        );
+    }
+    let mut extended = sealed;
+    extended.push(0);
+    assert_eq!(
+        S::open(&key, &extended, b"aad").map(|_| ()),
+        Err(Error::Rejected),
+        "{name}"
+    );
+    Ok(())
+}
+
+fn check_injected_rng<S: Suite>() -> Result<(), Error> {
+    let name = S::NAME;
+    let key = S::generate_key()?;
+    // A failing Rng gives `Error::Rng` from key generation and from seal.
+    assert_eq!(
+        S::generate_key_with_rng(&mut Broken).map(|_| ()),
+        Err(Error::Rng),
+        "{name}"
+    );
+    assert_eq!(
+        S::seal_with_rng(&mut Broken, &key, b"hello", b"").map(|_| ()),
+        Err(Error::Rng),
+        "{name}"
+    );
+    // The injected Rng supplies exactly the nonce: a fixed stream gives a fixed nonce.
+    let mut rng = Counter::new(0x10);
+    let sealed = S::seal_with_rng(&mut rng, &key, b"hello", b"")?;
+    assert_eq!(rng.drawn, S::NONCE_LEN, "{name}");
+    let expected_nonce: Vec<u8> = (0..S::NONCE_LEN)
+        .map(|i| 0x10 + u8::try_from(i).unwrap_or(0))
+        .collect();
+    assert_eq!(
+        sealed.get(3..3 + S::NONCE_LEN),
+        Some(&expected_nonce[..]),
+        "{name}"
+    );
+    let mut rng = Counter::new(0x10);
+    assert_eq!(
+        S::seal_with_rng(&mut rng, &key, b"hello", b"")?,
+        sealed,
+        "{name}: deterministic under a fixed Rng"
+    );
+    assert_eq!(
+        S::open(&key, &sealed, b"")?.expose_secret(),
+        b"hello",
+        "{name}"
+    );
+    // Key generation draws 32 bytes from the injected Rng.
+    let mut rng = Counter::new(0);
+    let _ = S::generate_key_with_rng(&mut rng)?;
+    assert_eq!(rng.drawn, 32, "{name}");
+    Ok(())
+}
+
+fn check_suite<S: Suite>() -> Result<(), Error> {
+    check_round_trips::<S>()?;
+    check_wrong_inputs::<S>()?;
+    check_tampering::<S>()?;
+    check_injected_rng::<S>()
+}
+
+#[test]
+fn xchacha20poly1305_suite() -> Result<(), Error> {
+    check_suite::<XChaCha>()
+}
+
+#[test]
+fn aes256gcm_suite() -> Result<(), Error> {
+    check_suite::<AesGcm>()
+}
+
+#[test]
+fn default_aead_is_xchacha20poly1305() -> Result<(), Error> {
+    let key = aead::generate_key()?;
+    let sealed = aead::seal(&key, b"hello", b"aad")?;
+    assert_eq!(sealed.get(..3), Some(&[0x01, 0x00, 0x01][..]));
+    // The default module's open and the explicit module's open agree.
+    assert_eq!(
+        aead::xchacha20poly1305::open(&key, &sealed, b"aad")?.expose_secret(),
+        b"hello"
+    );
+    assert_eq!(aead::open(&key, &sealed, b"aad")?.expose_secret(), b"hello");
+    let mut rng = Counter::new(1);
+    let key = aead::generate_key_with_rng(&mut rng)?;
+    assert_eq!(key.expose_secret().get(..2), Some(&[1u8, 2][..]));
+    let sealed = aead::seal_with_rng(&mut rng, &key, b"x", b"")?;
+    assert_eq!(aead::open(&key, &sealed, b"")?.expose_secret(), b"x");
+    Ok(())
+}
+
+#[test]
+fn open_of_the_other_suite_is_rejected() -> Result<(), Error> {
+    // The same 32 key bytes under both suites: only the header (authenticated) differs.
+    let key_bytes = [0x42u8; 32];
+    let x_key = aead::xchacha20poly1305::Key::from_bytes(key_bytes);
+    let a_key = aead::aes256gcm::Key::from_bytes(key_bytes);
+    let x_box = aead::xchacha20poly1305::seal(&x_key, b"hello", b"aad")?;
+    let a_box = aead::aes256gcm::seal(&a_key, b"hello", b"aad")?;
+    assert_eq!(
+        aead::aes256gcm::open(&a_key, &x_box, b"aad").map(|_| ()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        aead::xchacha20poly1305::open(&x_key, &a_box, b"aad").map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // A suite swap that rewrites the header and fixes up the nonce length is still
+    // refused: the header is part of the authenticated data.
+    let mut forged = a_box.clone();
+    if let Some(suite) = forged.get_mut(2) {
+        *suite = 0x01;
+    }
+    assert_eq!(
+        aead::xchacha20poly1305::open(&x_key, &forged, b"aad").map(|_| ()),
+        Err(Error::Rejected)
+    );
+    Ok(())
+}
+
+#[test]
+fn mac_round_trips() -> Result<(), Error> {
+    let key = mac::generate_key()?;
+    let tag = mac::compute(&key, b"message")?;
+    assert_eq!(tag.as_bytes().len(), 32);
+    mac::verify(&key, b"message", tag.as_bytes())?;
+    assert_eq!(tag, mac::compute(&key, b"message")?);
+    assert_ne!(tag, mac::compute(&key, b"other")?);
+    assert_eq!(
+        mac::verify(&key, b"other", tag.as_bytes()),
+        Err(Error::Rejected)
+    );
+    let other_key = mac::generate_key()?;
+    assert_eq!(
+        mac::verify(&other_key, b"message", tag.as_bytes()),
+        Err(Error::Rejected)
+    );
+
+    // The explicit module agrees, and accepts keys of any non-zero length.
+    let key = mac::hmac_sha256::Key::try_from_slice(b"k")?;
+    let tag = mac::hmac_sha256::compute(&key, b"message")?;
+    mac::hmac_sha256::verify(&key, b"message", tag.as_bytes())?;
+    assert_eq!(mac::compute(&key, b"message")?, tag);
+    assert_eq!(
+        mac::hmac_sha256::Key::try_from_slice(b"").map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // Key generation draws 32 bytes from the injected Rng; a failing Rng gives Error::Rng.
+    let mut rng = Counter::new(0);
+    let _ = mac::generate_key_with_rng(&mut rng)?;
+    assert_eq!(rng.drawn, 32);
+    assert_eq!(
+        mac::generate_key_with_rng(&mut Broken).map(|_| ()),
+        Err(Error::Rng)
+    );
+    Ok(())
+}
+
+#[test]
+fn mac_verify_refuses_truncated_and_extended_tags() -> Result<(), Error> {
+    let key = mac::generate_key()?;
+    let tag = mac::compute(&key, b"message")?;
+    for len in (0..=33usize).filter(|len| *len != 32) {
+        let mut candidate = tag.as_bytes().to_vec();
+        candidate.resize(len, 0);
+        assert_eq!(
+            mac::verify(&key, b"message", &candidate),
+            Err(Error::Rejected),
+            "len {len}"
+        );
+    }
+    for index in 0..32 {
+        let mut wrong = *tag.as_bytes();
+        if let Some(byte) = wrong.get_mut(index) {
+            *byte ^= 1;
+        }
+        assert_eq!(
+            mac::verify(&key, b"message", &wrong),
+            Err(Error::Rejected),
+            "byte {index}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn kdf_limits_and_shapes() -> Result<(), Error> {
+    assert_eq!(
+        kdf::derive(b"ikm", b"salt", b"info", 8161).map(|_| ()),
+        Err(Error::InvalidParameter)
+    );
+    assert_eq!(
+        kdf::derive(b"ikm", b"salt", b"info", usize::MAX).map(|_| ()),
+        Err(Error::InvalidParameter)
+    );
+    assert_eq!(kdf::derive(b"ikm", b"salt", b"info", 8160)?.len(), 8160);
+    assert!(kdf::derive(b"ikm", b"salt", b"info", 0)?.is_empty());
+
+    // The one-shot form equals extract then expand, in both argument conventions.
+    let prk = kdf::hkdf_sha256::extract(b"ikm", b"salt");
+    assert_eq!(
+        kdf::hkdf_sha256::expand(&prk, b"info", 42)?,
+        kdf::derive(b"ikm", b"salt", b"info", 42)?
+    );
+    assert_eq!(
+        kdf::hkdf_sha256::derive(b"ikm", b"salt", b"info", 42)?,
+        kdf::derive(b"ikm", b"salt", b"info", 42)?
+    );
+    assert_eq!(
+        kdf::hkdf_sha256::expand(&prk, b"info", 8161).map(|_| ()),
+        Err(Error::InvalidParameter)
+    );
+
+    // `ikm` and `salt` are not interchangeable, and `info` separates outputs.
+    assert_ne!(
+        kdf::derive(b"ikm", b"salt", b"info", 32)?,
+        kdf::derive(b"salt", b"ikm", b"info", 32)?
+    );
+    assert_ne!(
+        kdf::derive(b"ikm", b"salt", b"a", 32)?,
+        kdf::derive(b"ikm", b"salt", b"b", 32)?
+    );
+    // An empty salt is "no salt": the same as a salt of 32 zero bytes (RFC 5869).
+    assert_eq!(
+        kdf::derive(b"ikm", b"", b"info", 32)?,
+        kdf::derive(b"ikm", &[0u8; 32], b"info", 32)?
+    );
+    Ok(())
+}
+
+#[test]
+fn hash_lengths_and_agreement() {
+    use lunecrypto::hash;
+    assert_eq!(hash::digest(b"abc"), hash::sha256::digest(b"abc"));
+    assert_eq!(hash::sha512::digest(b"abc").len(), 64);
+    assert_ne!(hash::digest(b"abc"), hash::digest(b"abd"));
+    assert_ne!(hash::sha512::digest(b"abc"), hash::sha512::digest(b"abd"));
+}
+
+#[test]
+fn error_codes_are_reexported() {
+    assert_eq!(Error::Rejected.code(), 1);
+    assert_eq!(Error::Rng.code(), 2);
+    assert_eq!(Error::InvalidParameter.code(), 3);
+}
