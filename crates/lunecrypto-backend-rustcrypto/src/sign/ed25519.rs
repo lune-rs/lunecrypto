@@ -88,7 +88,6 @@ impl SignatureScheme for Ed25519 {
 #[cfg(test)]
 mod tests {
     use super::Ed25519;
-    use alloc::vec::Vec;
     use lunecrypto_core::sign::{Ed25519SigningKey, SignatureScheme as _};
     use lunecrypto_core::{Error, Rng};
 
@@ -100,43 +99,16 @@ mod tests {
         }
     }
 
-    // Known answers come from the vendored Wycheproof vectors (`tests/wycheproof_ed25519.rs`);
-    // these are property tests that need no labelled output.
+    // Verification known answers come from the vendored Wycheproof vectors
+    // (`tests/wycheproof_ed25519.rs`); these are property tests that need no labelled output.
+    // There is no signing known answer yet: the Wycheproof file is verify-only, and a
+    // hand-typed RFC vector is refused (D20, D49).
     #[test]
     fn signing_is_deterministic_and_never_draws() {
         let key = Ed25519SigningKey::from_bytes([5u8; 32]);
         let first = Ed25519::sign(&key, b"m", b"", &mut Never);
         assert_eq!(first, Ed25519::sign(&key, b"m", b"", &mut Never));
         assert_ne!(first, Ed25519::sign(&key, b"n", b"", &mut Never));
-    }
-
-    /// Decodes a hex string written in this file.
-    fn bytes(text: &str) -> Result<Vec<u8>, &'static str> {
-        text.as_bytes()
-            .chunks(2)
-            .map(|pair| {
-                core::str::from_utf8(pair)
-                    .ok()
-                    .and_then(|digits| u8::from_str_radix(digits, 16).ok())
-                    .ok_or("not hex")
-            })
-            .collect()
-    }
-
-    // RFC 8032 section 7.1, TEST 1 (empty message): a published known answer, not a vendor
-    // output.
-    #[test]
-    fn rfc8032_test_1() -> Result<(), &'static str> {
-        let seed = bytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")?;
-        let public = bytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")?;
-        let expected = bytes(concat!(
-            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155",
-            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
-        ))?;
-        let key = Ed25519SigningKey::try_from_slice(&seed).map_err(|_| "seed length")?;
-        assert_eq!(Ed25519::verifying_key(&key).as_bytes().as_slice(), public);
-        assert_eq!(Ed25519::sign(&key, b"", b"", &mut Never), Ok(expected));
-        Ok(())
     }
 
     #[test]
