@@ -1,0 +1,19 @@
+[package]
+name = "lunecrypto"
+version = "0.0.0"
+description = "Standard cryptography library: encryption, end-to-end, post-quantum, hashing."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+lunecrypto-core.workspace = true
+lunecrypto-backend-rustcrypto.workspace = true
+subtle.workspace = true
+
+[dev-dependencies]
+lunecrypto-testkit.workspace = true
+
+[lints]
+workspace = true

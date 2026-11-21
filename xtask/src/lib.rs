@@ -1,0 +1,5 @@
+//! xtask library: the checkers that have fixture tests (`tests/`).
+//!
+//! The `xtask` binary (`src/main.rs`) wires these to `cargo xtask <subcommand>`.
+
+pub mod boundaries;

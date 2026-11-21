@@ -1,0 +1,21 @@
+[package]
+name = "lunecrypto-core"
+version = "0.0.0"
+description = "lunecrypto core: error type, secrets, Rng, typed keys, algorithm traits and wire formats."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Core depends on no other lunecrypto crate (C1). zeroize and subtle are support
+# crates for `Secret` (zeroize on drop, constant-time equality).
+[dependencies]
+zeroize = { workspace = true, features = ["alloc"] }
+subtle.workspace = true
+
+# Doc examples use `lunecrypto::` paths (D34). A dev-edge does not enter the build graph.
+[dev-dependencies]
+lunecrypto.workspace = true
+
+[lints]
+workspace = true

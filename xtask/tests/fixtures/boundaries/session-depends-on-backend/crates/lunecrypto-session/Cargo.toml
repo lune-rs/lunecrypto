@@ -1,0 +1,10 @@
+[package]
+name = "lunecrypto-session"
+version = "0.0.0"
+
+[dependencies]
+lunecrypto-core.workspace = true
+lunecrypto-backend-rustcrypto.workspace = true
+
+[lints]
+workspace = true

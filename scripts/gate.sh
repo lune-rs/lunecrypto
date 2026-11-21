@@ -11,6 +11,6 @@ cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --target wa
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo +1.91.0 check --workspace                          # MSRV (D8, D36), proven not assumed
 cargo deny check                                         # advisories, bans, licenses, sources (D35)
-if [ -x scripts/check-boundaries.sh ]; then scripts/check-boundaries.sh; fi   # appears with step 7
+scripts/check-boundaries.sh                              # vendor and dependency boundaries (D33); a missing script fails the gate
 # Secret scan on staged changes; CI has no staged diff and no gitleaks, so it is local only.
 if [ -z "${CI:-}" ] && command -v gitleaks >/dev/null; then scripts/check-secrets.sh; fi

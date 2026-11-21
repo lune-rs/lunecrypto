@@ -122,7 +122,7 @@ fn json(text: &str) -> Result<String, String> {
     serde_json::to_string(text).map_err(|e| e.to_string())
 }
 
-/// The file text: JSON, one member per line (the key line also carries [`KEY_NOTE`]) and a
+/// The file text: JSON, one member per line (the key line also carries a note that marks it as a test key) and a
 /// trailing newline. Byte-stable for equal input.
 ///
 /// # Errors
