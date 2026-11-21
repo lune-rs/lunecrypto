@@ -1,7 +1,25 @@
 //! lunecrypto-backend-rustcrypto — the backend adapter over the RustCrypto crates.
 //!
-//! The only crate that names vendor cryptography types; they stay `pub(crate)`.
+//! The only crate that names vendor cryptography crates (C1). Each vendor crate is named
+//! in one module only, and no vendor type appears in a `pub` signature: vendor types
+//! stay `pub(crate)`. The adapters implement the core SPI traits as associated functions
+//! on unit structs (D30); applications use them through the `lunecrypto` facade, not
+//! directly.
 //!
-//! Status: skeleton. The adapters land in a later step.
+//! Each adapter module is the only place that names its vendor crate (module names never
+//! equal a vendor crate name); the boundary checker enforces this.
 #![no_std]
 extern crate alloc;
+
+mod aead;
+mod hash;
+mod kdf;
+mod mac;
+mod rng;
+
+pub use aead::aes256gcm::Aes256Gcm;
+pub use aead::xchacha20poly1305::XChaCha20Poly1305;
+pub use hash::sha2_family::{Sha256, Sha512};
+pub use kdf::hkdf_sha256::HkdfSha256;
+pub use mac::hmac_sha256::HmacSha256;
+pub use rng::os::OsRng;
