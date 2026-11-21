@@ -1,20 +1,26 @@
 //! Argon2id over the `argon2` crate. The only module that names it.
 //!
-//! Hashing writes the standard PHC string through the vendor's own writer. Verification
-//! never lets the stored string choose anything (D43): lunecrypto parses the string itself
+//! Hashing writes the standard PHC string itself (checked against the vendor's writer in
+//! the tests). Verification never lets the stored string choose anything (D43): lunecrypto parses the string itself
 //! ([`parse`], pure, no hashing), refuses every field outside its rules and the caller's
 //! [`VerifyBounds`], builds the vendor `Params` from its own validated integers, runs
 //! `hash_password_into` with the decoded salt, and compares in constant time. The vendor's
 //! PHC verifier and its params-from-string conversion are never called: the first lets
 //! the string pick the algorithm and the memory cost, the second reads the string's own
 //! numbers.
+//!
+//! Both paths hand the vendor a block buffer the adapter owns ([`WipedBlocks`]): the
+//! vendor's own allocation is freed unwiped, and its blocks hold password-derived bytes.
+//! The buffer is reserved fallibly, so an allocation failure is an error, never an abort.
 
-use alloc::string::{String, ToString as _};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use argon2::{Algorithm, Argon2, Params, PasswordHasher as _, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use lunecrypto_core::password::{Argon2Params, PasswordHash, VerifyBounds};
 use lunecrypto_core::{Error, SecretVec};
+use zeroize::Zeroize as _;
 
 /// Argon2id, version 0x13 (RFC 9106), written and read as a PHC string.
 ///
@@ -178,6 +184,45 @@ fn parse(phc: &str, bounds: &VerifyBounds) -> Result<Validated, Error> {
     })
 }
 
+/// Argon2 working memory owned by the adapter and wiped on drop (the vendor's own buffer
+/// is freed unwiped).
+struct WipedBlocks(Vec<Block>);
+
+impl WipedBlocks {
+    /// Reserves exactly `count` zeroed blocks; an allocation failure is
+    /// `argon2::Error::OutOfMemory`, never an abort.
+    fn new(count: usize) -> Result<Self, argon2::Error> {
+        let mut blocks = Vec::new();
+        blocks
+            .try_reserve_exact(count)
+            .map_err(|_| argon2::Error::OutOfMemory)?;
+        blocks.resize(count, Block::new());
+        Ok(Self(blocks))
+    }
+}
+
+impl Drop for WipedBlocks {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// Argon2id over `password` into `out`, with the working memory in a [`WipedBlocks`].
+fn derive(
+    params: Params,
+    password: &[u8],
+    salt: &[u8],
+    out: &mut [u8],
+) -> Result<(), argon2::Error> {
+    let mut memory = WipedBlocks::new(params.block_count())?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into_with_memory(
+        password,
+        salt,
+        out,
+        memory.0.as_mut_slice(),
+    )
+}
+
 /// Runs Argon2id over `password` with lunecrypto's validated numbers, into a wiped buffer
 /// of the expected output's length.
 fn compute(password: &[u8], fields: &Validated) -> Result<SecretVec, Error> {
@@ -189,10 +234,25 @@ fn compute(password: &[u8], fields: &Validated) -> Result<SecretVec, Error> {
     )
     .map_err(|_| Error::Rejected)?;
     let mut out = SecretVec::zeroed(fields.expected.len());
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(password, &fields.salt, out.expose_secret_mut())
-        .map_err(|_| Error::Rejected)?;
+    derive(params, password, &fields.salt, out.expose_secret_mut()).map_err(|_| Error::Rejected)?;
     Ok(out)
+}
+
+/// Standard-alphabet base64 without padding (the PHC "B64").
+fn b64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let mut n = 0u32;
+        for (i, byte) in chunk.iter().enumerate() {
+            n |= u32::from(*byte) << (16 - 8 * i);
+        }
+        for i in 0..=chunk.len() {
+            let index = usize::try_from((n >> (18 - 6 * i)) & 0x3f).unwrap_or(0);
+            out.push(char::from(TABLE.get(index).copied().unwrap_or(b'A')));
+        }
+    }
+    out
 }
 
 /// [`parse`], then `run` (the hashing step, injectable so tests can count it), then the
@@ -221,11 +281,20 @@ impl PasswordHash for Argon2id {
         }
         let vendor = Params::new(params.m_kib, params.t, params.p, Some(OUTPUT_LEN))
             .map_err(|_| Error::InvalidParameter)?;
-        // The only vendor error left is a password longer than 2^32 - 1 bytes.
-        let phc = Argon2::new(Algorithm::Argon2id, Version::V0x13, vendor)
-            .hash_password_with_salt(password, salt)
+        // The hash is public data (it is stored), but the buffer is wiped like the verify path's.
+        let mut out = SecretVec::zeroed(OUTPUT_LEN);
+        // The vendor errors left are a password longer than 2^32 - 1 bytes and an
+        // allocation failure for the working memory.
+        derive(vendor, password, salt, out.expose_secret_mut())
             .map_err(|_| Error::InvalidParameter)?;
-        Ok(phc.to_string())
+        Ok(format!(
+            "${IDENT}${VERSION_FIELD}$m={},t={},p={}${}${}",
+            params.m_kib,
+            params.t,
+            params.p,
+            b64_encode(salt),
+            b64_encode(out.expose_secret())
+        ))
     }
 
     fn verify(password: &[u8], phc: &str, bounds: &VerifyBounds) -> Result<(), Error> {
@@ -236,7 +305,7 @@ impl PasswordHash for Argon2id {
 #[cfg(test)]
 mod tests {
     use alloc::format;
-    use alloc::string::String;
+    use alloc::string::{String, ToString as _};
     use alloc::vec;
     use core::cell::Cell;
 
@@ -322,22 +391,7 @@ mod tests {
         };
         let ok_params = "m=64,t=1,p=1";
         // Base64 of `len` bytes 0x33, canonical.
-        let b64_of = |len: usize| {
-            let bytes = vec![0x33u8; len];
-            let table = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            let mut out = String::new();
-            for chunk in bytes.chunks(3) {
-                let mut n = 0u32;
-                for (i, b) in chunk.iter().enumerate() {
-                    n |= u32::from(*b) << (16 - 8 * i);
-                }
-                for i in 0..=chunk.len() {
-                    let index = usize::try_from((n >> (18 - 6 * i)) & 0x3f).unwrap_or(0);
-                    out.push(char::from(table.get(index).copied().unwrap_or(b'A')));
-                }
-            }
-            out
-        };
+        let b64_of = |len: usize| b64_encode(&vec![0x33u8; len]);
         // Control: the rebuilt string is the sample and verifies.
         assert_eq!(with(IDENT, VERSION_FIELD, ok_params, salt, hash), phc);
 
@@ -573,6 +627,71 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// `hash` writes the string itself; it must be the string the vendor's own writer
+    /// produces (the standard PHC form other verifiers read).
+    #[test]
+    fn the_phc_string_equals_the_vendors_writer() -> TestResult {
+        use argon2::PasswordHasher as _;
+        for (salt, params) in [
+            ([0x5a; 16], CHEAP),
+            (
+                [0xff; 16],
+                Argon2Params {
+                    m_kib: 128,
+                    t: 3,
+                    p: 2,
+                },
+            ),
+            (
+                [0; 16],
+                Argon2Params {
+                    m_kib: 8,
+                    t: 1,
+                    p: 1,
+                },
+            ),
+        ] {
+            let ours = Argon2id::hash(b"pw", &salt, &params).map_err(|e| e.to_string())?;
+            let vendor = Params::new(params.m_kib, params.t, params.p, Some(OUTPUT_LEN))
+                .map_err(|e| e.to_string())?;
+            let theirs = Argon2::new(Algorithm::Argon2id, Version::V0x13, vendor)
+                .hash_password_with_salt(b"pw", &salt)
+                .map_err(|e| e.to_string())?;
+            assert_eq!(ours, theirs.to_string());
+        }
+        Ok(())
+    }
+
+    /// The adapter-owned memory gives the vendor's own answer, and an impossible
+    /// reservation is an error, not an abort.
+    #[test]
+    fn owned_memory_matches_the_vendor_allocation_and_failure_is_an_error() -> TestResult {
+        let params = || Params::new(64, 2, 2, Some(32)).map_err(|e| e.to_string());
+        let (mut owned, mut vendor) = ([0u8; 32], [0u8; 32]);
+        derive(params()?, b"pw", &[3u8; 16], &mut owned).map_err(|e| e.to_string())?;
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params()?)
+            .hash_password_into(b"pw", &[3u8; 16], &mut vendor)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(owned, vendor);
+        assert_eq!(
+            WipedBlocks::new(usize::MAX / Block::SIZE).err(),
+            Some(argon2::Error::OutOfMemory)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn base64_encoding_round_trips_through_the_strict_decoder() {
+        for len in 0..=70 {
+            let bytes: Vec<u8> = (0..len)
+                .map(|i| u8::try_from(i * 7 % 256).unwrap_or(0))
+                .collect();
+            assert_eq!(b64_decode(&b64_encode(&bytes)), Ok(bytes), "{len}");
+        }
+        assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
+        assert_eq!(b64_encode(&[0xfb, 0xff]), "+/8");
     }
 
     #[test]
