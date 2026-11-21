@@ -130,6 +130,42 @@ rust = [
 example_rust = "examples/encapsulate-mlkem/rust/main.rs"
 
 [[task]]
+id = "sign"
+title = "Sign data with a key pair (post-quantum default)"
+when = "A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1."
+not_when = "Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87."
+rust = [
+  "sign::SigningKey",
+  "sign::VerifyingKey",
+  "sign::generate_key",
+  "sign::verifying_key",
+  "sign::sign",
+  "sign::verify",
+  "sign::mldsa65::SigningKey",
+  "sign::mldsa65::VerifyingKey",
+  "sign::mldsa65::generate_key",
+  "sign::mldsa65::verifying_key",
+  "sign::mldsa65::sign",
+  "sign::mldsa65::verify",
+]
+example_rust = "examples/sign/rust/main.rs"
+
+[[task]]
+id = "sign-mldsa87"
+title = "Sign data with ML-DSA-87"
+when = "A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited."
+not_when = "You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message)."
+rust = [
+  "sign::mldsa87::SigningKey",
+  "sign::mldsa87::VerifyingKey",
+  "sign::mldsa87::generate_key",
+  "sign::mldsa87::verifying_key",
+  "sign::mldsa87::sign",
+  "sign::mldsa87::verify",
+]
+example_rust = "examples/sign-mldsa87/rust/main.rs"
+
+[[task]]
 id = "sign-ed25519"
 title = "Sign data with Ed25519"
 when = "A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. Verification is strict."
@@ -174,6 +210,12 @@ rust = [
   "aead::aes256gcm::seal_with_rng",
   "mac::generate_key_with_rng",
   "mac::hmac_sha256::generate_key_with_rng",
+  "sign::generate_key_with_rng",
+  "sign::sign_with_rng",
+  "sign::mldsa65::generate_key_with_rng",
+  "sign::mldsa65::sign_with_rng",
+  "sign::mldsa87::generate_key_with_rng",
+  "sign::mldsa87::sign_with_rng",
   "sign::ed25519::generate_key_with_rng",
   "kex::x25519::generate_key_with_rng",
   "kem::generate_key_with_rng",

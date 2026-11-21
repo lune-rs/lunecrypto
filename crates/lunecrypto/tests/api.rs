@@ -680,3 +680,136 @@ fn kem_secret_debug_never_prints_bytes() -> Result<(), Error> {
     assert_eq!(format!("{secret:?}"), "[redacted]");
     Ok(())
 }
+
+macro_rules! mldsa_tests {
+    ($test:ident, $module:path, $vk:literal, $sig:literal) => {
+        #[test]
+        fn $test() -> Result<(), Error> {
+            use $module as m;
+            let key = m::generate_key()?;
+            let verifying_key = m::verifying_key(&key);
+            assert_eq!(verifying_key.as_bytes().len(), $vk);
+            assert_eq!(key.expose_secret().len(), 32);
+
+            // Round trip for an empty and a long message; sizes.
+            for msg in [&b""[..], &[0xa5u8; 5000][..]] {
+                let signature = m::sign(&key, msg)?;
+                assert_eq!(signature.len(), $sig);
+                assert_eq!(m::verify(&verifying_key, msg, &signature), Ok(()));
+                assert_eq!(
+                    m::verify(&verifying_key, b"other", &signature),
+                    Err(Error::Rejected)
+                );
+                // Wrong lengths and a flipped bit are `Rejected`.
+                for len in [0, 1, $sig - 1, $sig + 1] {
+                    let mut candidate = signature.clone();
+                    candidate.resize(len, 0);
+                    assert_eq!(
+                        m::verify(&verifying_key, msg, &candidate),
+                        Err(Error::Rejected)
+                    );
+                }
+                let mut flipped = signature.clone();
+                if let Some(byte) = flipped.get_mut(0) {
+                    *byte ^= 1;
+                }
+                assert_eq!(
+                    m::verify(&verifying_key, msg, &flipped),
+                    Err(Error::Rejected)
+                );
+            }
+            // Another key refuses it.
+            let other = m::verifying_key(&m::generate_key()?);
+            assert_eq!(
+                m::verify(&other, b"x", &m::sign(&key, b"x")?),
+                Err(Error::Rejected)
+            );
+
+            // Hedged under the operating system: two signatures differ, both verify.
+            let first = m::sign(&key, b"hedged")?;
+            let second = m::sign(&key, b"hedged")?;
+            assert_ne!(first, second);
+            assert_eq!(m::verify(&verifying_key, b"hedged", &first), Ok(()));
+            assert_eq!(m::verify(&verifying_key, b"hedged", &second), Ok(()));
+
+            // Injected randomness: 32 bytes are drawn; the same stream gives the same signature.
+            let mut rng = Counter::new(1);
+            let signed = m::sign_with_rng(&mut rng, &key, b"fixed")?;
+            assert_eq!(rng.drawn, 32);
+            assert_eq!(
+                signed,
+                m::sign_with_rng(&mut Counter::new(1), &key, b"fixed")?
+            );
+            assert_ne!(
+                signed,
+                m::sign_with_rng(&mut Counter::new(2), &key, b"fixed")?
+            );
+            assert_eq!(m::verify(&verifying_key, b"fixed", &signed), Ok(()));
+
+            // Any `Rng` failure is `Error::Rng`, from both functions that draw.
+            for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+                assert_eq!(
+                    m::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+                    Err(Error::Rng)
+                );
+                assert_eq!(
+                    m::sign_with_rng(&mut FailsWith(error), &key, b"m"),
+                    Err(Error::Rng)
+                );
+            }
+            let mut rng = Counter::new(5);
+            m::generate_key_with_rng(&mut rng)?;
+            assert_eq!(rng.drawn, 32);
+
+            // A verifying key of the wrong length is refused when it is built.
+            assert_eq!(
+                m::VerifyingKey::try_from_slice(&[0u8; 31]).map(|_| ()),
+                Err(Error::Rejected)
+            );
+            Ok(())
+        }
+    };
+}
+
+mldsa_tests!(mldsa65_signatures, sign::mldsa65, 1952, 3309);
+mldsa_tests!(mldsa87_signatures, sign::mldsa87, 2592, 4627);
+mldsa_tests!(default_signature_is_mldsa65_sized, sign, 1952, 3309);
+
+#[test]
+fn the_default_signature_is_exactly_mldsa65() -> Result<(), Error> {
+    // Same types: a default key is an `mldsa65` key.
+    let key: sign::mldsa65::SigningKey = sign::generate_key()?;
+    let verifying_key: sign::mldsa65::VerifyingKey = sign::verifying_key(&key);
+    assert_eq!(verifying_key, sign::mldsa65::verifying_key(&key));
+    // Sign with the default, verify with the explicit module, and the reverse.
+    let signature = sign::sign(&key, b"interop")?;
+    assert_eq!(
+        sign::mldsa65::verify(&verifying_key, b"interop", &signature),
+        Ok(())
+    );
+    let signature = sign::mldsa65::sign(&key, b"interop")?;
+    assert_eq!(sign::verify(&verifying_key, b"interop", &signature), Ok(()));
+    // The same stream gives the same signature through either path.
+    assert_eq!(
+        sign::sign_with_rng(&mut Counter::new(7), &key, b"m")?,
+        sign::mldsa65::sign_with_rng(&mut Counter::new(7), &key, b"m")?
+    );
+    // The other sets are different algorithms: a 65 signature is refused by 87 by length.
+    let key87 = sign::mldsa87::generate_key()?;
+    assert_eq!(
+        sign::mldsa87::verify(
+            &sign::mldsa87::verifying_key(&key87),
+            b"interop",
+            &signature
+        ),
+        Err(Error::Rejected)
+    );
+    Ok(())
+}
+
+#[test]
+fn signing_keys_debug_never_prints_seed_bytes() {
+    let key = sign::mldsa65::SigningKey::from_bytes([0xabu8; 32]);
+    assert!(format!("{key:?}").contains("[redacted]"));
+    assert!(!format!("{key:?}").contains("abab"));
+}

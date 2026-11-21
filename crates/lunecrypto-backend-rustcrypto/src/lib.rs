@@ -54,3 +54,4 @@ pub use kex::x25519::X25519;
 pub use mac::hmac_sha256::HmacSha256;
 pub use rng::os::OsRng;
 pub use sign::ed25519::Ed25519;
+pub use sign::mldsa::{MlDsa65, MlDsa87};

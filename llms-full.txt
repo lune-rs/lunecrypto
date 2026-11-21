@@ -191,6 +191,42 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem1024::decapsulate`
 - **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
 
+<a id="sign"></a>
+
+## Sign data with a key pair (post-quantum default)
+
+- **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Items:**
+  - `lunecrypto::sign::SigningKey`
+  - `lunecrypto::sign::VerifyingKey`
+  - `lunecrypto::sign::generate_key`
+  - `lunecrypto::sign::verifying_key`
+  - `lunecrypto::sign::sign`
+  - `lunecrypto::sign::verify`
+  - `lunecrypto::sign::mldsa65::SigningKey`
+  - `lunecrypto::sign::mldsa65::VerifyingKey`
+  - `lunecrypto::sign::mldsa65::generate_key`
+  - `lunecrypto::sign::mldsa65::verifying_key`
+  - `lunecrypto::sign::mldsa65::sign`
+  - `lunecrypto::sign::mldsa65::verify`
+- **Example:** [`examples/sign/rust/main.rs`](../../examples/sign/rust/main.rs)
+
+<a id="sign-mldsa87"></a>
+
+## Sign data with ML-DSA-87
+
+- **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa87::SigningKey`
+  - `lunecrypto::sign::mldsa87::VerifyingKey`
+  - `lunecrypto::sign::mldsa87::generate_key`
+  - `lunecrypto::sign::mldsa87::verifying_key`
+  - `lunecrypto::sign::mldsa87::sign`
+  - `lunecrypto::sign::mldsa87::verify`
+- **Example:** [`examples/sign-mldsa87/rust/main.rs`](../../examples/sign-mldsa87/rust/main.rs)
+
 <a id="sign-ed25519"></a>
 
 ## Sign data with Ed25519
@@ -237,6 +273,12 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::sign::generate_key_with_rng`
+  - `lunecrypto::sign::sign_with_rng`
+  - `lunecrypto::sign::mldsa65::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa87::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::kem::generate_key_with_rng`
@@ -714,6 +756,94 @@ fn main() -> Result<(), Error> {
     }
     assert_ne!(mlkem1024::decapsulate(&key, &modified)?, secret);
     println!("encapsulate-mlkem: ok");
+    Ok(())
+}
+```
+
+## Sign data with a key pair (post-quantum default) (`sign`)
+
+Source: `examples/sign/rust/main.rs`
+
+```rust
+//! Task `sign`: sign a message with the default post-quantum signature (ML-DSA-65).
+
+use lunecrypto::Error;
+use lunecrypto::sign::{self, mldsa65};
+
+fn main() -> Result<(), Error> {
+    // The signer keeps the signing key; the verifier needs only the verifying key.
+    let key = sign::generate_key()?;
+    let verifying_key = sign::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = sign::sign(&key, message)?;
+    // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
+    // Ed25519 (task sign-ed25519).
+    assert_eq!(signature.len(), 3309);
+    assert_eq!(verifying_key.as_bytes().len(), 1952);
+    sign::verify(&verifying_key, message, &signature)?;
+
+    // Signing is hedged: a second signature of the same message differs, and verifies too.
+    let second = sign::sign(&key, message)?;
+    assert_ne!(signature, second);
+    sign::verify(&verifying_key, message, &second)?;
+
+    // A changed message, a changed signature or another key is refused, with no detail.
+    assert_eq!(
+        sign::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    let other = sign::verifying_key(&sign::generate_key()?);
+    assert_eq!(
+        sign::verify(&other, message, &signature),
+        Err(Error::Rejected)
+    );
+
+    // The default is exactly `sign::mldsa65`: the two interoperate.
+    mldsa65::verify(&verifying_key, message, &signature)?;
+    sign::verify(&verifying_key, message, &mldsa65::sign(&key, message)?)?;
+
+    // Keys travel as bytes: rebuild the verifying key on the other side.
+    let received = sign::VerifyingKey::try_from_slice(verifying_key.as_bytes())?;
+    sign::verify(&received, message, &signature)?;
+    println!("sign: ok");
+    Ok(())
+}
+```
+
+## Sign data with ML-DSA-87 (`sign-mldsa87`)
+
+Source: `examples/sign-mldsa87/rust/main.rs`
+
+```rust
+//! Task `sign-mldsa87`: sign a message with ML-DSA-87, for a policy that demands security
+//! category 5 or a protocol that names it.
+
+use lunecrypto::Error;
+use lunecrypto::sign::mldsa87;
+
+fn main() -> Result<(), Error> {
+    let key = mldsa87::generate_key()?;
+    let verifying_key = mldsa87::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = mldsa87::sign(&key, message)?;
+    // An ML-DSA-87 signature is 4627 bytes and a verifying key 2592.
+    assert_eq!(signature.len(), 4627);
+    assert_eq!(verifying_key.as_bytes().len(), 2592);
+    mldsa87::verify(&verifying_key, message, &signature)?;
+
+    // Signing is hedged: a second signature differs, and verifies too.
+    let second = mldsa87::sign(&key, message)?;
+    assert_ne!(signature, second);
+    mldsa87::verify(&verifying_key, message, &second)?;
+
+    // A changed message is refused, with no detail.
+    assert_eq!(
+        mldsa87::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    println!("sign-mldsa87: ok");
     Ok(())
 }
 ```

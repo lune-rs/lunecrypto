@@ -1189,3 +1189,431 @@ pub fn run_mlkem_semi_expanded<K: Kem>(
     }
     Ok(totals)
 }
+
+// ---- ML-DSA (FIPS 204) -----------------------------------------------------------------
+//
+// Three files per parameter set: `verify` (every case runs through the SPI, with the
+// context), `sign_seed` and `sign_noseed`. The parsers return plain byte structs so that the
+// adapter's `#[cfg(test)]` module can run the signing cases that need the vendor's own entry
+// points (the file's `rnd`, a precomputed `mu`, an expanded private key).
+
+#[derive(Deserialize)]
+struct MlDsaFile<G> {
+    algorithm: String,
+    #[serde(rename = "numberOfTests")]
+    number_of_tests: usize,
+    #[serde(rename = "testGroups")]
+    test_groups: Vec<G>,
+}
+
+#[derive(Deserialize)]
+struct MlDsaRawGroup {
+    #[serde(default, rename = "publicKey")]
+    public_key: Option<String>,
+    #[serde(default, rename = "privateSeed")]
+    private_seed: Option<String>,
+    #[serde(default, rename = "privateKey")]
+    private_key: Option<String>,
+    tests: Vec<MlDsaRawCase>,
+}
+
+#[derive(Deserialize)]
+struct MlDsaRawCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    flags: Vec<String>,
+    #[serde(default)]
+    msg: Option<String>,
+    #[serde(default)]
+    mu: Option<String>,
+    #[serde(default)]
+    ctx: Option<String>,
+    #[serde(default)]
+    rnd: Option<String>,
+    sig: String,
+    result: String,
+}
+
+/// One case of an ML-DSA Wycheproof file.
+#[derive(Debug, Clone)]
+pub struct MlDsaCase {
+    /// The message, absent in a case that gives only `mu` (for `Sign_internal`).
+    pub msg: Option<Vec<u8>>,
+    /// The precomputed `mu`, when the file gives one.
+    pub mu: Option<Vec<u8>>,
+    /// The context string (empty when the file gives none; may exceed 255 bytes).
+    pub ctx: Vec<u8>,
+    /// The 32-byte randomness of a hedged signature (absent: the deterministic variant).
+    pub rnd: Option<Vec<u8>>,
+    /// The signature.
+    pub sig: Vec<u8>,
+    /// Whether the file calls the case `valid` (otherwise `invalid`).
+    pub valid: bool,
+    /// The Wycheproof flags.
+    pub flags: Vec<String>,
+    /// The case's id and comment, for messages.
+    pub label: String,
+}
+
+impl MlDsaCase {
+    /// Whether the case carries the flag.
+    #[must_use]
+    pub fn has(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+}
+
+/// One group of an ML-DSA Wycheproof file: a key and the cases under it.
+#[derive(Debug, Clone)]
+pub struct MlDsaGroup {
+    /// `verify` files: the verifying key. `sign_seed`: the private seed. `sign_noseed`: the
+    /// expanded private key. Possibly of the wrong length: the file tests that too.
+    pub key: Vec<u8>,
+    /// The verifying key that goes with a signing key, when the file gives one.
+    pub public_key: Option<Vec<u8>>,
+    /// The cases.
+    pub cases: Vec<MlDsaCase>,
+}
+
+fn mldsa_groups(
+    json: &str,
+    param_set: &str,
+    key_of: fn(&MlDsaRawGroup) -> Option<&String>,
+) -> Result<Vec<MlDsaGroup>, String> {
+    let file: MlDsaFile<MlDsaRawGroup> =
+        serde_json::from_str(json).map_err(|e| format!("cannot parse the vector file: {e}"))?;
+    if file.algorithm != param_set {
+        return Err(format!(
+            "the file is for {}, expected {param_set}",
+            file.algorithm
+        ));
+    }
+    let in_groups: usize = file.test_groups.iter().map(|g| g.tests.len()).sum();
+    check_total(file.number_of_tests, in_groups, in_groups)?;
+    let optional = |text: &Option<String>, label: &str| -> Result<Option<Vec<u8>>, String> {
+        text.as_ref().map(|t| decode(label, t)).transpose()
+    };
+    file.test_groups
+        .iter()
+        .map(|group| {
+            let key = key_of(group).ok_or("a group without its key")?;
+            let cases = group
+                .tests
+                .iter()
+                .map(|case| {
+                    let valid = match case.result.as_str() {
+                        "valid" => true,
+                        "invalid" => false,
+                        other => {
+                            return Err(at(
+                                case.tc_id,
+                                &case.comment,
+                                &format!("result `{other}`: no rule for it"),
+                            ));
+                        }
+                    };
+                    Ok(MlDsaCase {
+                        msg: optional(&case.msg, "msg")?,
+                        mu: optional(&case.mu, "mu")?,
+                        ctx: optional(&case.ctx, "ctx")?.unwrap_or_default(),
+                        rnd: optional(&case.rnd, "rnd")?,
+                        sig: decode("sig", &case.sig)?,
+                        valid,
+                        flags: case.flags.clone(),
+                        label: format!("tcId {} ({})", case.tc_id, case.comment),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(MlDsaGroup {
+                key: decode("key", key)?,
+                public_key: optional(&group.public_key, "publicKey")?,
+                cases,
+            })
+        })
+        .collect()
+}
+
+/// Parses `mldsa_*_verify_test.json`.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mldsa_verify_groups(json: &str, param_set: &str) -> Result<Vec<MlDsaGroup>, String> {
+    mldsa_groups(json, param_set, |g| g.public_key.as_ref())
+}
+
+/// Parses `mldsa_*_sign_seed_test.json`.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mldsa_sign_seed_groups(json: &str, param_set: &str) -> Result<Vec<MlDsaGroup>, String> {
+    mldsa_groups(json, param_set, |g| g.private_seed.as_ref())
+}
+
+/// Parses `mldsa_*_sign_noseed_test.json`.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mldsa_sign_noseed_groups(json: &str, param_set: &str) -> Result<Vec<MlDsaGroup>, String> {
+    mldsa_groups(json, param_set, |g| g.private_key.as_ref())
+}
+
+/// What [`run_mldsa_verify`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlDsaVerifyTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// `valid` cases that verified.
+    pub valid_matched: usize,
+    /// `invalid` cases that were refused by `verify`.
+    pub invalid_refused: usize,
+    /// `invalid` cases whose verifying key has the wrong length, refused when the key is
+    /// built.
+    pub invalid_refused_at_key: usize,
+}
+
+/// Runs an ML-DSA verification file against `S` through the SPI, with the file's context.
+///
+/// - `valid`: `verify` returns `Ok`.
+/// - `invalid`: `verify` returns `Rejected`; a verifying key of the wrong length (flag
+///   `IncorrectPublicKeyLength`) must be `Rejected` when built.
+///
+/// A case that the SPI accepts but the file calls `invalid`, or the reverse, is an error that
+/// stops the run: it is never filtered.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mldsa_verify<S: SignatureScheme>(
+    json: &str,
+    param_set: &str,
+) -> Result<MlDsaVerifyTotals, String> {
+    let groups = mldsa_verify_groups(json, param_set)?;
+    let mut totals = MlDsaVerifyTotals::default();
+    for group in &groups {
+        let key = <S::VerifyingKey as PublicKeyBytes>::try_from_slice(&group.key);
+        for case in &group.cases {
+            let msg = case
+                .msg
+                .as_deref()
+                .ok_or_else(|| format!("{}: no msg", case.label))?;
+            match (&key, case.valid) {
+                (Err(error), false) if case.has("IncorrectPublicKeyLength") => {
+                    if *error != Error::Rejected {
+                        return Err(format!(
+                            "{}: a key of the wrong length gave {error:?}",
+                            case.label
+                        ));
+                    }
+                    totals.invalid_refused_at_key += 1;
+                }
+                (Err(error), _) => {
+                    return Err(format!(
+                        "{}: the verifying key of {} bytes was refused ({error:?}) without the flag",
+                        case.label,
+                        group.key.len()
+                    ));
+                }
+                (Ok(key), true) => {
+                    S::verify(key, msg, &case.ctx, &case.sig).map_err(|e| {
+                        format!("{}: a valid signature was refused: {e}", case.label)
+                    })?;
+                    totals.valid_matched += 1;
+                }
+                (Ok(key), false) => {
+                    let verified = S::verify(key, msg, &case.ctx, &case.sig);
+                    if verified != Err(Error::Rejected) {
+                        return Err(format!(
+                            "{}: an invalid signature must be Rejected, got {verified:?}",
+                            case.label
+                        ));
+                    }
+                    totals.invalid_refused += 1;
+                }
+            }
+            totals.cases += 1;
+        }
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
+}
+
+/// What [`run_mldsa_sign_seed`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlDsaSignSeedTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// Groups whose seed has the wrong length, refused when the key is built.
+    pub groups_refused_at_key: usize,
+    /// Cases under such a group (`IncorrectPrivateKeyLength`).
+    pub cases_refused_at_key: usize,
+    /// Groups whose verifying key, derived from the seed, matched `publicKey`.
+    pub verifying_keys_matched: usize,
+    /// `valid` cases with a message, whose signature verifies through the SPI.
+    pub verified: usize,
+    /// `valid` cases with only a `mu` (for `Sign_internal`): left to the adapter.
+    pub mu_only: usize,
+    /// `invalid` cases with a context over 255 bytes: `sign` is `InvalidParameter` and
+    /// `verify` is `Rejected`.
+    pub invalid_context: usize,
+}
+
+/// Runs an ML-DSA `sign_seed` file against `S` through the SPI.
+///
+/// The key built from `privateSeed` has the verifying key `publicKey`. A seed of the wrong
+/// length is `Rejected` by `make_key`. Every `valid` case with a message has a signature that
+/// `verify` accepts (with the case's context); the exact signature bytes need the vendor's
+/// deterministic or fixed-randomness entry points and are compared by the adapter's
+/// `#[cfg(test)]` module. A context over 255 bytes is `InvalidParameter` when signing.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mldsa_sign_seed<S: SignatureScheme>(
+    json: &str,
+    param_set: &str,
+    make_key: fn(&[u8]) -> Result<S::SigningKey, Error>,
+) -> Result<MlDsaSignSeedTotals, String> {
+    let groups = mldsa_sign_seed_groups(json, param_set)?;
+    let mut totals = MlDsaSignSeedTotals::default();
+    for group in &groups {
+        let key = match make_key(&group.key) {
+            Ok(key) => key,
+            Err(Error::Rejected) => {
+                for case in &group.cases {
+                    if case.valid || !case.has("IncorrectPrivateKeyLength") {
+                        return Err(format!(
+                            "{}: a seed of {} bytes was refused",
+                            case.label,
+                            group.key.len()
+                        ));
+                    }
+                    totals.cases_refused_at_key += 1;
+                    totals.cases += 1;
+                }
+                totals.groups_refused_at_key += 1;
+                continue;
+            }
+            Err(other) => return Err(format!("a seed was refused with {other:?}")),
+        };
+        let verifying_key = S::verifying_key(&key);
+        if let Some(expected) = &group.public_key {
+            if verifying_key.as_bytes() != expected.as_slice() {
+                return Err(
+                    "the verifying key derived from the seed differs from publicKey".into(),
+                );
+            }
+            totals.verifying_keys_matched += 1;
+        }
+        for case in &group.cases {
+            match (case.valid, &case.msg) {
+                (true, Some(msg)) => {
+                    S::verify(&verifying_key, msg, &case.ctx, &case.sig).map_err(|e| {
+                        format!("{}: the file's signature was refused: {e}", case.label)
+                    })?;
+                    totals.verified += 1;
+                }
+                (true, None) if case.mu.is_some() => totals.mu_only += 1,
+                (false, Some(msg)) if case.has("InvalidContext") => {
+                    let mut rng = FixedRng::new([1u8; 32]);
+                    if S::sign(&key, msg, &case.ctx, &mut rng) != Err(Error::InvalidParameter) {
+                        return Err(format!(
+                            "{}: an over-long context must be InvalidParameter",
+                            case.label
+                        ));
+                    }
+                    if S::verify(&verifying_key, msg, &case.ctx, &case.sig) != Err(Error::Rejected)
+                    {
+                        return Err(format!(
+                            "{}: an over-long context must be Rejected",
+                            case.label
+                        ));
+                    }
+                    totals.invalid_context += 1;
+                }
+                _ => return Err(format!("{}: no rule for this case", case.label)),
+            }
+            totals.cases += 1;
+        }
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
+}
+
+/// What [`run_mldsa_sign_noseed`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlDsaSignNoseedTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// Groups whose expanded private key was refused: lunecrypto holds seeds only, so every
+    /// expanded key is out of scope.
+    pub groups_refused: usize,
+    /// `valid` cases with a message and the group's verifying key, whose signature verifies
+    /// through the SPI.
+    pub verified: usize,
+    /// Other `valid` cases (a `mu` only, or no verifying key): left to the adapter.
+    pub valid_left_to_the_adapter: usize,
+    /// `invalid` cases (a key of the wrong length, an out-of-range key, an over-long
+    /// context): about expanded keys or contexts, counted.
+    pub invalid_counted: usize,
+}
+
+/// Runs an ML-DSA `sign_noseed` file (expanded private keys) against `S` through the SPI.
+///
+/// lunecrypto takes a seed only, so each group's expanded key must be refused by `make_key`
+/// (out of scope, counted). The signatures themselves are real: each `valid` case with a
+/// message and a verifying key must verify through the SPI. The adapter's `#[cfg(test)]`
+/// module signs with the vendor's expanded-key constructor.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mldsa_sign_noseed<S: SignatureScheme>(
+    json: &str,
+    param_set: &str,
+    make_key: fn(&[u8]) -> Result<S::SigningKey, Error>,
+) -> Result<MlDsaSignNoseedTotals, String> {
+    let groups = mldsa_sign_noseed_groups(json, param_set)?;
+    let mut totals = MlDsaSignNoseedTotals::default();
+    for group in &groups {
+        if make_key(&group.key).err() != Some(Error::Rejected) {
+            return Err(format!(
+                "an expanded key of {} bytes must be Rejected",
+                group.key.len()
+            ));
+        }
+        totals.groups_refused += 1;
+        let verifying_key = group
+            .public_key
+            .as_deref()
+            .map(<S::VerifyingKey as PublicKeyBytes>::try_from_slice)
+            .transpose()
+            .map_err(|e| format!("publicKey refused: {e}"))?;
+        for case in &group.cases {
+            match (case.valid, &case.msg, &verifying_key) {
+                (true, Some(msg), Some(key)) => {
+                    S::verify(key, msg, &case.ctx, &case.sig).map_err(|e| {
+                        format!("{}: the file's signature was refused: {e}", case.label)
+                    })?;
+                    totals.verified += 1;
+                }
+                (true, _, _) => totals.valid_left_to_the_adapter += 1,
+                (false, _, _) => totals.invalid_counted += 1,
+            }
+            totals.cases += 1;
+        }
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
+}

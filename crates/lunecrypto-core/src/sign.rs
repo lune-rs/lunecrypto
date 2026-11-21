@@ -194,12 +194,12 @@ fixed_key! {
 
 fixed_key! {
     /// An ML-DSA-65 signing key: its 32-byte seed `ξ` (FIPS 204).
-    MlDsa65SigningKey, 32, "lunecrypto_core::sign::MlDsa65SigningKey"
+    MlDsa65SigningKey, 32, "lunecrypto::sign::mldsa65::SigningKey"
 }
 
 fixed_key! {
     /// An ML-DSA-87 signing key: its 32-byte seed `ξ` (FIPS 204).
-    MlDsa87SigningKey, 32, "lunecrypto_core::sign::MlDsa87SigningKey"
+    MlDsa87SigningKey, 32, "lunecrypto::sign::mldsa87::SigningKey"
 }
 
 public_key! {
@@ -209,12 +209,12 @@ public_key! {
 
 public_key! {
     /// An ML-DSA-65 verifying key: its 1952-byte encoding (FIPS 204).
-    MlDsa65VerifyingKey, 1952, "lunecrypto_core::sign::MlDsa65VerifyingKey"
+    MlDsa65VerifyingKey, 1952, "lunecrypto::sign::mldsa65::VerifyingKey"
 }
 
 public_key! {
     /// An ML-DSA-87 verifying key: its 2592-byte encoding (FIPS 204).
-    MlDsa87VerifyingKey, 2592, "lunecrypto_core::sign::MlDsa87VerifyingKey"
+    MlDsa87VerifyingKey, 2592, "lunecrypto::sign::mldsa87::VerifyingKey"
 }
 
 impl sealed::Sealed for Ed25519SigningKey {}

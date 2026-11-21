@@ -13,9 +13,19 @@
 //! | Authenticate a message with a shared key | [`mac`] | [`mac::compute`] / [`mac::verify`] |
 //! | Derive keys from a secret | [`kdf`] | [`kdf::derive`] |
 //! | Send a shared secret to a public key | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
-//! | Sign data with a key pair | [`sign`] | [`sign::ed25519`] |
+//! | Sign data with a key pair | [`sign`] | [`sign::sign`] / [`sign::verify`] |
 //! | Agree a shared secret (raw X25519) | [`kex`] | [`kex::x25519`] |
 //! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
+//!
+//! # The default signature
+//!
+//! [`sign::sign`] is ML-DSA-65 (FIPS 204), a post-quantum signature. The default is
+//! post-quantum; its implementation, the `ml-dsa` crate, has never been independently audited
+//! (see `docs/guide/security.md`); its signatures are 3309 bytes and verifying keys 1952
+//! bytes, against 64 and 32 for Ed25519. Pick [`sign::ed25519`] instead when size matters
+//! (tokens, QR codes, constrained links), when a verifier you do not control accepts only
+//! Ed25519 (interop, existing protocols, classical-only verifiers), or when an audited
+//! classical implementation is required. There is no hybrid signature in this version.
 //!
 //! # When to use
 //!

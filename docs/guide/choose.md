@@ -124,6 +124,42 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem1024::decapsulate`
 - **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
 
+<a id="sign"></a>
+
+## Sign data with a key pair (post-quantum default)
+
+- **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Items:**
+  - `lunecrypto::sign::SigningKey`
+  - `lunecrypto::sign::VerifyingKey`
+  - `lunecrypto::sign::generate_key`
+  - `lunecrypto::sign::verifying_key`
+  - `lunecrypto::sign::sign`
+  - `lunecrypto::sign::verify`
+  - `lunecrypto::sign::mldsa65::SigningKey`
+  - `lunecrypto::sign::mldsa65::VerifyingKey`
+  - `lunecrypto::sign::mldsa65::generate_key`
+  - `lunecrypto::sign::mldsa65::verifying_key`
+  - `lunecrypto::sign::mldsa65::sign`
+  - `lunecrypto::sign::mldsa65::verify`
+- **Example:** [`examples/sign/rust/main.rs`](../../examples/sign/rust/main.rs)
+
+<a id="sign-mldsa87"></a>
+
+## Sign data with ML-DSA-87
+
+- **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa87::SigningKey`
+  - `lunecrypto::sign::mldsa87::VerifyingKey`
+  - `lunecrypto::sign::mldsa87::generate_key`
+  - `lunecrypto::sign::mldsa87::verifying_key`
+  - `lunecrypto::sign::mldsa87::sign`
+  - `lunecrypto::sign::mldsa87::verify`
+- **Example:** [`examples/sign-mldsa87/rust/main.rs`](../../examples/sign-mldsa87/rust/main.rs)
+
 <a id="sign-ed25519"></a>
 
 ## Sign data with Ed25519
@@ -170,6 +206,12 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::sign::generate_key_with_rng`
+  - `lunecrypto::sign::sign_with_rng`
+  - `lunecrypto::sign::mldsa65::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa87::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::kem::generate_key_with_rng`

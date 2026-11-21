@@ -1,8 +1,8 @@
 //! The generic contract suites, instantiated for this backend's types.
 
 use lunecrypto_backend_rustcrypto::{
-    Aes256Gcm, Blake3, Ed25519, HkdfSha256, HmacSha256, MlKem768, MlKem1024, Sha3_256, Sha256,
-    Sha512, X25519, XChaCha20Poly1305, XWing,
+    Aes256Gcm, Blake3, Ed25519, HkdfSha256, HmacSha256, MlDsa65, MlDsa87, MlKem768, MlKem1024,
+    Sha3_256, Sha256, Sha512, X25519, XChaCha20Poly1305, XWing,
 };
 use lunecrypto_core::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
 use lunecrypto_core::kem::{
@@ -10,7 +10,7 @@ use lunecrypto_core::kem::{
 };
 use lunecrypto_core::kex::X25519SecretKey;
 use lunecrypto_core::mac::HmacSha256Key;
-use lunecrypto_core::sign::Ed25519SigningKey;
+use lunecrypto_core::sign::{Ed25519SigningKey, MlDsa65SigningKey, MlDsa87SigningKey};
 use lunecrypto_testkit::contract::{self, SignRandomness};
 
 #[test]
@@ -79,4 +79,20 @@ fn mlkem1024() -> Result<(), String> {
 #[test]
 fn xwing() -> Result<(), String> {
     contract::kem::<XWing>(|b| XWingDecapsulationKey::from_bytes([b; 32]))
+}
+
+#[test]
+fn mldsa65() -> Result<(), String> {
+    contract::sign::<MlDsa65>(
+        |b| MlDsa65SigningKey::from_bytes([b; 32]),
+        SignRandomness::Hedged,
+    )
+}
+
+#[test]
+fn mldsa87() -> Result<(), String> {
+    contract::sign::<MlDsa87>(
+        |b| MlDsa87SigningKey::from_bytes([b; 32]),
+        SignRandomness::Hedged,
+    )
 }
