@@ -48,3 +48,26 @@ goldens, that libsodium verified all of them, and that `lunecrypto::password::ve
 accepts every libsodium string and refuses it with a wrong password.
 
 Versions of the one-time run: Python 3.12.8, PyNaCl 1.5.0.
+
+# Ed25519 signing reference
+
+`ed25519_sign.py` pins Ed25519 key derivation and signing against libsodium, through
+PyNaCl only (the vendored Wycheproof file pins verification only): for fixed seeds
+(all-zero, all-0xff and three from a formula) and four fixed messages, it writes the
+public key from `crypto_sign_seed_keypair` (RFC 8032 §5.1.5) and the 64-byte signature
+from `crypto_sign` (§5.1.6, empty context), each checked by `crypto_sign_open` and refused
+by it after a flipped signature bit.
+
+Run, from the repo root (any directory works):
+
+```
+python3 -I crates/lunecrypto-testkit/reference/ed25519_sign.py
+```
+
+The output, `ed25519_sign.out.json`, is committed and reproduces byte for byte. The Rust
+test `cargo test -p lunecrypto-testkit --test ed25519_reference` rebuilds the seeds and
+messages from the same formulas, and asserts that `lunecrypto::sign::ed25519::verifying_key`
+and `sign` give exactly the file's public keys and signatures and that `verify` accepts
+them. The file is never regenerated to make the test pass.
+
+Versions of the one-time run: Python 3.12.8, PyNaCl 1.5.0.

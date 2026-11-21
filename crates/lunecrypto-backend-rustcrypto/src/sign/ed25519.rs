@@ -101,8 +101,9 @@ mod tests {
 
     // Verification known answers come from the vendored Wycheproof vectors
     // (`tests/wycheproof_ed25519.rs`); these are property tests that need no labelled output.
-    // There is no signing known answer yet: the Wycheproof file is verify-only, and a
-    // hand-typed RFC vector is refused (D20, D49).
+    // Signing and seed -> public key known answers come from libsodium through the testkit
+    // reference (`lunecrypto-testkit/tests/ed25519_reference.rs`); a hand-typed RFC vector
+    // is refused (D20, D49).
     #[test]
     fn signing_is_deterministic_and_never_draws() {
         let key = Ed25519SigningKey::from_bytes([5u8; 32]);
