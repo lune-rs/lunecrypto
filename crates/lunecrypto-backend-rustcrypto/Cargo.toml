@@ -18,6 +18,14 @@ hkdf.workspace = true
 chacha20 = { workspace = true, features = ["rng", "zeroize"] }
 getrandom.workspace = true
 zeroize = { workspace = true, features = ["alloc"] }
+sha3 = { workspace = true, features = ["zeroize"] }
+blake3 = { workspace = true, features = ["pure", "zeroize"] }
+argon2 = { workspace = true, features = ["alloc", "password-hash", "zeroize"] }
+ed25519-dalek = { workspace = true, features = ["fast", "zeroize"] }
+x25519-dalek = { workspace = true, features = ["static_secrets", "zeroize", "precomputed-tables"] }
+ml-kem = { workspace = true, features = ["zeroize"] }
+ml-dsa = { workspace = true, features = ["zeroize", "rand_core"] }
+x-wing = { workspace = true, features = ["zeroize"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }

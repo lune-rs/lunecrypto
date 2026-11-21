@@ -69,3 +69,229 @@ url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039
 commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
 sha256 = "d5a569884ee83bd1c4737042d0a2cc7d68c6950690f75a73ef14f505a9aa3555"
 license = "NIST notice (this file is the notice)"
+
+# ---- M2 vectors (plan D49) ----
+
+[[file]]
+path = "wycheproof/ed25519_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/ed25519_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "ea80ffebac085e21cb9d3e903e7fa2b448d96702da5b31f061d0b83b430b74b3"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_65_sign_noseed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_65_sign_noseed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "a83aa58a50bad259d34e0ad626e7eacd095ee7ae80d9717c4cbe1c765edd7223"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_65_sign_seed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_65_sign_seed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "e26b2bb9ab8d45ed570ba6828c7e40b6fa3e1545bb8bc2c449c77531760133e0"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_65_verify_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_65_verify_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_87_sign_noseed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_87_sign_noseed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "911e90bfc5a40e1ebed21580c079bb5e7233e6bd87a35fa285af5870ecfb79ad"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_87_sign_seed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_87_sign_seed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "6e801c2916fee64e71cd845928513726cdbfe688ef41be4544e472e4d8742c8e"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_87_verify_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_87_verify_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "54adffe10f6dad7941ffd97f77ad4e5c85cb3a54d44cf5ce1c95cb1757b9ba14"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_1024_encaps_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_1024_encaps_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "da41e8daf57e40a6b334a722e3f56067817352f5583fdb2434da1a2cd611358e"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_1024_keygen_seed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_1024_keygen_seed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "cd9241bf5d65a78e005866ea2c660615c17f50caa9afc2b96fd1573cc65617b5"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_1024_semi_expanded_decaps_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_1024_semi_expanded_decaps_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "a4a7c88152df3d8d4b3f33aad584167dfaff67195cfde08aac4b981030b4d05c"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_1024_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_1024_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "17c5b764d78c05522f1980fcb41d82add573f11de5d13004ae0b83bf46d9c43a"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_768_encaps_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_768_encaps_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "9d4381f94c40853bba430245b94968b7390d9175aacd9f1ae4e250a71c78b713"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_768_keygen_seed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_768_keygen_seed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "fde5abe284396f4cb3c4610b90d680f0b57782e94c3365c97aee59e24881ebe4"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_768_semi_expanded_decaps_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_768_semi_expanded_decaps_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "e4438ab7d4dd7b6ace7165e45aeed4403082f981f86300c8369f69d3d071060a"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mlkem_768_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mlkem_768_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "c59c067ae794c343df575dd90f6f7458f51881b11a22d6e9d8677c8d9ee21e90"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/x25519_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/x25519_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d"
+license = "Apache-2.0"
+
+[[file]]
+path = "acvp/ML-DSA-keyGen-FIPS204/internalProjection.json"
+source = "acvp"
+url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/ML-DSA-keyGen-FIPS204/internalProjection.json"
+commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
+sha256 = "e67ee6540d40e11506c3c4e3b1f79fc1cefcd49820db99fc61f87cc8ba463baf"
+license = "NIST notice (see acvp/README.md)"
+
+[[file]]
+path = "acvp/ML-DSA-sigGen-FIPS204/internalProjection.json"
+source = "acvp"
+url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/ML-DSA-sigGen-FIPS204/internalProjection.json"
+commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
+sha256 = "72dcaf5f69853ca267ccd16af9cb40949786aca0fcfbf05d1ebeba132b93af22"
+license = "NIST notice (see acvp/README.md)"
+
+[[file]]
+path = "acvp/ML-DSA-sigVer-FIPS204/internalProjection.json"
+source = "acvp"
+url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json"
+commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
+sha256 = "47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437"
+license = "NIST notice (see acvp/README.md)"
+
+[[file]]
+path = "acvp/ML-KEM-encapDecap-FIPS203/internalProjection.json"
+source = "acvp"
+url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json"
+commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
+sha256 = "a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f"
+license = "NIST notice (see acvp/README.md)"
+
+[[file]]
+path = "acvp/ML-KEM-keyGen-FIPS203/internalProjection.json"
+source = "acvp"
+url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/ML-KEM-keyGen-FIPS203/internalProjection.json"
+commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
+sha256 = "d7a62a2c3476957f56dd8d24f9004ea6776ccfe995ffe71a65bb9506dc9c7b1b"
+license = "NIST notice (see acvp/README.md)"
+
+[[file]]
+path = "acvp/SHA3-256-2.0/internalProjection.json"
+source = "acvp"
+url = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/SHA3-256-2.0/internalProjection.json"
+commit = "975de31eb83d87039ec88934fdc47d8c312b892d"
+sha256 = "dba4689436c7e440e61dc517210def3e8e09e50c0e9eff29ea66d89bdd0f2c63"
+license = "NIST notice (see acvp/README.md)"
+
+[[file]]
+path = "blake3/test_vectors.json"
+source = "blake3"
+url = "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/657284b1fa4c4378aa7422b4450dcb5c2c9052fc/test_vectors/test_vectors.json"
+commit = "657284b1fa4c4378aa7422b4450dcb5c2c9052fc"
+sha256 = "dcb91ea8accc77e6d6e632af7cdc1a99a9f3ae78cf648da595c7d064db32f624"
+license = "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"
+
+[[file]]
+path = "blake3/LICENSE_CC0"
+source = "blake3"
+url = "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/657284b1fa4c4378aa7422b4450dcb5c2c9052fc/LICENSE_CC0"
+commit = "657284b1fa4c4378aa7422b4450dcb5c2c9052fc"
+sha256 = "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+license = "CC0-1.0"
+
+[[file]]
+path = "blake3/LICENSE_A2"
+source = "blake3"
+url = "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/657284b1fa4c4378aa7422b4450dcb5c2c9052fc/LICENSE_A2"
+commit = "657284b1fa4c4378aa7422b4450dcb5c2c9052fc"
+sha256 = "00fcc7a934ddbc9ece2a7cc063ac788e284b703b1d705ccbba72d462aa97921e"
+license = "Apache-2.0 (licence text)"
+
+[[file]]
+path = "blake3/LICENSE_A2LLVM"
+source = "blake3"
+url = "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/657284b1fa4c4378aa7422b4450dcb5c2c9052fc/LICENSE_A2LLVM"
+commit = "657284b1fa4c4378aa7422b4450dcb5c2c9052fc"
+sha256 = "a5695f57ea0c221e0e8b7d784ff774c35e88c3d3270353646a925880bb3492cc"
+license = "Apache-2.0 (licence text)"
+
+[[file]]
+path = "phc-winner-argon2/kats/argon2id"
+source = "phc-winner-argon2"
+url = "https://raw.githubusercontent.com/P-H-C/phc-winner-argon2/f57e61e19229e23c4445b85494dbf7c07de721cb/kats/argon2id"
+commit = "f57e61e19229e23c4445b85494dbf7c07de721cb"
+sha256 = "ba05643e504fc5778dda99e2d9f42ebe7d22ebb3923cc719fd591b1b14a8d28d"
+license = "CC0-1.0 OR Apache-2.0"
+
+[[file]]
+path = "phc-winner-argon2/LICENSE"
+source = "phc-winner-argon2"
+url = "https://raw.githubusercontent.com/P-H-C/phc-winner-argon2/f57e61e19229e23c4445b85494dbf7c07de721cb/LICENSE"
+commit = "f57e61e19229e23c4445b85494dbf7c07de721cb"
+sha256 = "ac36638bcfcedb75441a5daeeaf4ef75b565911712583c272830e9fa7fddb590"
+license = "CC0-1.0 OR Apache-2.0"
