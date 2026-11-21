@@ -43,12 +43,14 @@ example_rust = "examples/encrypt-aes-gcm/rust/main.rs"
 [[task]]
 id = "hash"
 title = "Hash data"
-when = "You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing."
+when = "You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing. `hash::digest` is SHA-256; `hash::sha3_256::digest` and `hash::blake3::digest` only when a protocol or format names them."
 not_when = "You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password."
 rust = [
   "hash::digest",
   "hash::sha256::digest",
   "hash::sha512::digest",
+  "hash::sha3_256::digest",
+  "hash::blake3::digest",
 ]
 example_rust = "examples/hash/rust/main.rs"
 

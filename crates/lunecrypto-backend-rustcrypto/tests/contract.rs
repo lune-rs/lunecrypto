@@ -1,7 +1,7 @@
 //! The generic contract suites, instantiated for this backend's types.
 
 use lunecrypto_backend_rustcrypto::{
-    Aes256Gcm, HkdfSha256, HmacSha256, Sha256, Sha512, XChaCha20Poly1305,
+    Aes256Gcm, Blake3, HkdfSha256, HmacSha256, Sha3_256, Sha256, Sha512, XChaCha20Poly1305,
 };
 use lunecrypto_core::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
 use lunecrypto_core::mac::HmacSha256Key;
@@ -25,6 +25,16 @@ fn sha256() -> Result<(), String> {
 #[test]
 fn sha512() -> Result<(), String> {
     contract::hash::<Sha512>(64)
+}
+
+#[test]
+fn sha3_256() -> Result<(), String> {
+    contract::hash::<Sha3_256>(32)
+}
+
+#[test]
+fn blake3() -> Result<(), String> {
+    contract::hash::<Blake3>(32)
 }
 
 #[test]

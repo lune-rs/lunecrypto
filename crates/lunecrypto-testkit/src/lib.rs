@@ -6,8 +6,8 @@
 //!   [`rng::FailingRng`], [`rng::CountingRng`].
 //! - [`contract`]: suites generic over the core SPI traits. A backend's integration test
 //!   instantiates each suite for its own types.
-//! - [`wycheproof`] and [`acvp`]: runners that consume every case of a vendored vector
-//!   file and end by checking their totals against the file.
+//! - [`wycheproof`], [`acvp`] and [`blake3_vectors`]: runners that consume every case of a
+//!   vendored vector file and end by checking their totals against the file.
 //! - [`vectors`]: where the vendored files live.
 //!
 //! Pattern for M2: a new algorithm adds one `contract` function (or a case in an existing
@@ -15,6 +15,7 @@
 //! calls both.
 
 pub mod acvp;
+pub mod blake3_vectors;
 pub mod contract;
 pub mod goldens;
 pub mod rng;

@@ -39,12 +39,14 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Hash data
 
-- **Use when:** You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
+- **Use when:** You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing. `hash::digest` is SHA-256; `hash::sha3_256::digest` and `hash::blake3::digest` only when a protocol or format names them.
 - **Do not use when:** You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password.
 - **Items:**
   - `lunecrypto::hash::digest`
   - `lunecrypto::hash::sha256::digest`
   - `lunecrypto::hash::sha512::digest`
+  - `lunecrypto::hash::sha3_256::digest`
+  - `lunecrypto::hash::blake3::digest`
 - **Example:** [`examples/hash/rust/main.rs`](../../examples/hash/rust/main.rs)
 
 <a id="authenticate-message"></a>
