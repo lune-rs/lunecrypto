@@ -9,9 +9,9 @@ a row marked `in use` for a crate that is absent, a wrong version).
 lunecrypto is a thin wrapper over these crates. It does not implement a cipher, a hash or a
 signature itself, and the facade (`lunecrypto`) is the only API an application imports.
 Several crates below have no independent audit. The user accepted that with mitigations
-(decision D7): every unaudited crate is listed here, defaults will be hybrid so that a classical
-primitive must also break, test vectors come from upstream, and every wire format carries a
-suite id so that a weak primitive can be replaced.
+(decision D7): every unaudited crate is listed here, the default key encapsulation is a hybrid
+so that a classical primitive must also break, test vectors come from upstream, and every
+lunecrypto wire format carries a suite id so that a weak primitive can be replaced.
 
 ## Dependency table
 
@@ -26,16 +26,16 @@ reported by crates.io for that version.
 | `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
 | `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-21). Not verified elsewhere. | planned (M2/M3) |
+| `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-21). Not verified elsewhere. | planned (M2/M3) |
-| `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-21). Not verified elsewhere. | planned (M2/M3) |
-| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-21). | planned (M2/M3) |
-| `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-21). | planned (M2/M3) |
-| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | planned (M2/M3) |
-| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | planned (M2/M3) |
-| `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | planned (M2/M3) |
+| `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
+| `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
+| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-21). | in use |
+| `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-21). | in use |
+| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | in use |
+| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
+| `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for the sealed box | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-21). | planned (M2/M3) |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
@@ -45,8 +45,10 @@ reported by crates.io for that version.
 
 ## Mitigations
 
-- **Hybrid by default.** Post-quantum key agreement and signatures will default to a hybrid with
-  a classical primitive (X-Wing: X25519 with ML-KEM-768), so both must break.
+- **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
+  ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
+  default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
+  below).
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -57,6 +59,57 @@ reported by crates.io for that version.
   outside its adapter module, so a backend can be swapped behind the core traits.
 - **Supply chain.** `cargo deny check` (advisories, licenses, sources, no duplicate versions)
   is part of the gate.
+
+## Unaudited post-quantum crates
+
+`ml-kem`, `ml-dsa` and `x-wing` state in their READMEs that they have never been independently
+audited (rows above). The defaults of `kem` (X-Wing) and `sign` (ML-DSA-65) run on them. What
+that means for a user of the library:
+
+- **`kem` is hybrid, `sign` is not.** If `ml-kem` has a flaw, X-Wing's X25519 half still
+  protects the shared secret. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
+  choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
+  had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
+  size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+- **X-Wing's specification is an individual Internet-Draft**
+  (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
+  The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
+  them, that is a new algorithm under a new suite id in a later format; the current one is never
+  changed silently. A modified X-Wing or ML-KEM ciphertext of the right length is not an error:
+  decapsulation returns an unrelated secret (implicit rejection), as the standards specify.
+- **Test coverage comes from upstream vectors**, vendored with a pinned commit and hash: NIST
+  ACVP and Wycheproof for ML-KEM and ML-DSA, the X-Wing draft's own vectors, Wycheproof for
+  Ed25519 and X25519, and the Argon2 reference implementation's known answers. That shows the
+  implementation matches the standard on those inputs; it is not an audit.
+
+## Strictness choices
+
+Where a standard leaves a choice, lunecrypto takes the stricter one, so that a weak input fails
+instead of giving a value that looks fine:
+
+- **X25519 refuses a low-order peer key (D46).** `kex::x25519::diffie_hellman` returns
+  `Rejected` when the shared secret would be all zeros (RFC 7748 §6.1 permits the check). The
+  X-Wing decapsulation does not apply this check, because the draft's combiner and test vectors
+  assume it does not.
+- **Ed25519 verification is strict (D47).** `sign::ed25519::verify` refuses a signature whose
+  public key or `R` has small order, and one whose `S` is not canonical, both of which some
+  other implementations accept. A signature that a less strict verifier accepts may therefore be
+  `Rejected` here. Signing is unaffected: signatures made here are standard RFC 8032
+  signatures.
+- **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
+  source gives `Error::Rng` and no signature.
+
+## Argon2id verification bounds (D43)
+
+`password::verify` does not trust the stored PHC string: it parses the string itself and refuses
+it before any Argon2 work unless the algorithm is exactly `argon2id` (version 0x13), the
+parameters are `m`, `t`, `p` only, and 8·p ≤ m ≤ 262144 KiB (256 MiB), t ≤ 16, p ≤ 16, salt 8
+to 48 bytes, hash 16 to 64 bytes, string at most 256 bytes (full table in
+[formats](formats.md)). This closes two attacks that a verifier driven by the string would
+allow: a stored string that asks for gigabytes of memory (a denial of service on the login
+path) and one that names a weaker algorithm (`argon2i`, `argon2d`). The limit has a cost: a
+string made with parameters beyond these bounds, for example m = 1 GiB, is `Rejected`, not
+verified. `password::hash` uses m = 19456 KiB, t = 2, p = 1, always inside the bounds.
 
 ## Scoped exception to the audited-crates rule (D12)
 

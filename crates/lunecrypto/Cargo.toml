@@ -31,6 +31,34 @@ name = "hash"
 path = "../../examples/hash/rust/main.rs"
 
 [[example]]
+name = "encapsulate"
+path = "../../examples/encapsulate/rust/main.rs"
+
+[[example]]
+name = "encapsulate-mlkem"
+path = "../../examples/encapsulate-mlkem/rust/main.rs"
+
+[[example]]
+name = "sign"
+path = "../../examples/sign/rust/main.rs"
+
+[[example]]
+name = "sign-mldsa87"
+path = "../../examples/sign-mldsa87/rust/main.rs"
+
+[[example]]
+name = "sign-ed25519"
+path = "../../examples/sign-ed25519/rust/main.rs"
+
+[[example]]
+name = "agree-x25519"
+path = "../../examples/agree-x25519/rust/main.rs"
+
+[[example]]
+name = "hash-password"
+path = "../../examples/hash-password/rust/main.rs"
+
+[[example]]
 name = "authenticate-message"
 path = "../../examples/authenticate-message/rust/main.rs"
 

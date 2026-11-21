@@ -1,7 +1,7 @@
 //! Facade integration tests: the public API as an application sees it.
 
 use lunecrypto::rng::Rng;
-use lunecrypto::{Error, SecretVec, aead, kdf, mac};
+use lunecrypto::{Error, SecretVec, aead, kdf, kem, kex, mac, password, sign};
 
 /// A deterministic `Rng`: counts up from `next`, records how many bytes it handed out.
 struct Counter {
@@ -473,4 +473,408 @@ fn error_codes_are_reexported() {
     assert_eq!(Error::Rejected.code(), 1);
     assert_eq!(Error::Rng.code(), 2);
     assert_eq!(Error::InvalidParameter.code(), 3);
+}
+
+#[test]
+fn ed25519_round_trips_and_is_deterministic() -> Result<(), Error> {
+    let key = sign::ed25519::generate_key()?;
+    let verifying_key = sign::ed25519::verifying_key(&key);
+    for msg in [&b""[..], b"hello", &[0xa5u8; 1000][..]] {
+        let signature = sign::ed25519::sign(&key, msg)?;
+        assert_eq!(signature.len(), 64);
+        assert_eq!(signature, sign::ed25519::sign(&key, msg)?);
+        assert_eq!(
+            sign::ed25519::verify(&verifying_key, msg, &signature),
+            Ok(())
+        );
+        // Strictness and bounds: nothing but the right signature verifies.
+        assert_eq!(
+            sign::ed25519::verify(&verifying_key, b"other", &signature),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            sign::ed25519::verify(&verifying_key, msg, signature.get(..63).unwrap_or_default()),
+            Err(Error::Rejected)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ed25519_key_generation_uses_exactly_the_seed_and_maps_any_rng_error_to_rng() {
+    let mut rng = Counter::new(9);
+    let key = sign::ed25519::generate_key_with_rng(&mut rng);
+    assert_eq!(rng.drawn, 32);
+    assert_eq!(
+        key.as_ref().map(|key| key.expose_secret().get(..2)),
+        Ok(Some(&[9u8, 10][..]))
+    );
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            sign::ed25519::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng)
+        );
+    }
+}
+
+#[test]
+fn ed25519_refuses_a_malformed_verifying_key() {
+    // 32 bytes that are not a point on the curve are refused at use, not at construction.
+    let bad = sign::ed25519::VerifyingKey::from_bytes([0xffu8; 32]);
+    assert_eq!(
+        sign::ed25519::verify(&bad, b"m", &[0u8; 64]),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        sign::ed25519::VerifyingKey::try_from_slice(&[0u8; 31]).map(|_| ()),
+        Err(Error::Rejected)
+    );
+}
+
+#[test]
+fn x25519_agrees_and_refuses_a_low_order_peer() -> Result<(), Error> {
+    let alice = kex::x25519::generate_key()?;
+    let bob = kex::x25519::generate_key()?;
+    let ab = kex::x25519::diffie_hellman(&alice, &kex::x25519::public_key(&bob))?;
+    let ba = kex::x25519::diffie_hellman(&bob, &kex::x25519::public_key(&alice))?;
+    assert_eq!(ab, ba);
+    assert_eq!(ab.expose_secret().len(), 32);
+    assert_eq!(
+        kex::x25519::diffie_hellman(&alice, &kex::x25519::PublicKey::from_bytes([0u8; 32]))
+            .map(|_| ()),
+        Err(Error::Rejected)
+    );
+    Ok(())
+}
+
+#[test]
+fn x25519_key_generation_uses_exactly_the_seed_and_maps_any_rng_error_to_rng() {
+    let mut rng = Counter::new(3);
+    let key = kex::x25519::generate_key_with_rng(&mut rng);
+    assert_eq!(rng.drawn, 32);
+    assert_eq!(
+        key.as_ref().map(|key| key.expose_secret().get(..2)),
+        Ok(Some(&[3u8, 4][..]))
+    );
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            kex::x25519::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+            Err(Error::Rng)
+        );
+    }
+}
+
+#[test]
+fn signing_and_key_agreement_debug_never_prints_key_bytes() -> Result<(), Error> {
+    let signing = sign::ed25519::SigningKey::from_bytes([0xabu8; 32]);
+    let secret = kex::x25519::SecretKey::from_bytes([0xabu8; 32]);
+    for text in [format!("{signing:?}"), format!("{secret:?}")] {
+        assert!(text.contains("[redacted]"), "{text}");
+        assert!(!text.contains("abab"), "{text}");
+        assert!(!text.contains("171"), "{text}");
+    }
+    let shared = kex::x25519::diffie_hellman(&secret, &kex::x25519::public_key(&secret))?;
+    assert_eq!(format!("{shared:?}"), "[redacted]");
+    Ok(())
+}
+
+macro_rules! kem_tests {
+    ($test:ident, $module:path, $seed:literal, $ek:literal, $ct:literal) => {
+        #[test]
+        fn $test() -> Result<(), Error> {
+            use $module as m;
+            let key = m::generate_key()?;
+            let public = m::encapsulation_key(&key);
+            assert_eq!(public.as_bytes().len(), $ek);
+            assert_eq!(key.expose_secret().len(), $seed);
+
+            // Round trip, and the ciphertext length.
+            let (ciphertext, secret) = m::encapsulate(&public)?;
+            assert_eq!(ciphertext.len(), $ct);
+            assert_eq!(m::decapsulate(&key, &ciphertext)?, secret);
+
+            // Implicit rejection: a flipped bit gives another secret, not an error; another
+            // key gives another secret too.
+            let mut modified = ciphertext.clone();
+            if let Some(byte) = modified.last_mut() {
+                *byte ^= 0x80;
+            }
+            assert_ne!(m::decapsulate(&key, &modified)?, secret);
+            assert_ne!(m::decapsulate(&m::generate_key()?, &ciphertext)?, secret);
+
+            // Every wrong length is `Rejected`.
+            for len in [0, 1, $ct - 1, $ct + 1] {
+                let mut candidate = ciphertext.clone();
+                candidate.resize(len, 0);
+                assert_eq!(
+                    m::decapsulate(&key, &candidate).map(|_| ()),
+                    Err(Error::Rejected)
+                );
+            }
+
+            // Injected randomness: the same stream gives the same output, 32 bytes are
+            // drawn, after the key check.
+            let mut first = Counter::new(1);
+            let (c1, s1) = m::encapsulate_with_rng(&mut first, &public)?;
+            assert_eq!(first.drawn, 32);
+            let (c2, s2) = m::encapsulate_with_rng(&mut Counter::new(1), &public)?;
+            assert_eq!((c1, s1), (c2, s2));
+            let bad = m::EncapsulationKey::from_bytes([0xff; $ek]);
+            let mut untouched = Counter::new(1);
+            assert_eq!(
+                m::encapsulate_with_rng(&mut untouched, &bad).map(|_| ()),
+                Err(Error::Rejected)
+            );
+            assert_eq!(untouched.drawn, 0);
+            assert_eq!(m::encapsulate(&bad).map(|_| ()), Err(Error::Rejected));
+
+            // Any `Rng` failure is `Error::Rng`, from both functions that draw; an invalid
+            // key is still `Rejected`.
+            for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+                assert_eq!(
+                    m::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+                    Err(Error::Rng)
+                );
+                assert_eq!(
+                    m::encapsulate_with_rng(&mut FailsWith(error), &public).map(|_| ()),
+                    Err(Error::Rng)
+                );
+                assert_eq!(
+                    m::encapsulate_with_rng(&mut FailsWith(error), &bad).map(|_| ()),
+                    Err(Error::Rejected)
+                );
+            }
+            let mut rng = Counter::new(5);
+            m::generate_key_with_rng(&mut rng)?;
+            assert_eq!(rng.drawn, $seed);
+            Ok(())
+        }
+    };
+}
+
+kem_tests!(xwing_kem, kem::xwing, 32, 1216, 1120);
+kem_tests!(mlkem768_kem, kem::mlkem768, 64, 1184, 1088);
+kem_tests!(mlkem1024_kem, kem::mlkem1024, 64, 1568, 1568);
+kem_tests!(default_kem_is_xwing_sized, kem, 32, 1216, 1120);
+
+#[test]
+fn default_kem_interoperates_with_xwing() -> Result<(), Error> {
+    let key = kem::generate_key()?;
+    let (ciphertext, secret) = kem::encapsulate(&kem::encapsulation_key(&key))?;
+    assert_eq!(kem::xwing::decapsulate(&key, &ciphertext)?, secret);
+    // The default and the explicit module derive the same key from the same seed.
+    let seed = kem::DecapsulationKey::from_bytes([9u8; 32]);
+    assert_eq!(
+        kem::encapsulation_key(&seed),
+        kem::xwing::encapsulation_key(&seed)
+    );
+    Ok(())
+}
+
+#[test]
+fn kem_secret_debug_never_prints_bytes() -> Result<(), Error> {
+    let key = kem::mlkem768::DecapsulationKey::from_bytes([0xabu8; 64]);
+    assert!(format!("{key:?}").contains("[redacted]"));
+    assert!(!format!("{key:?}").contains("abab"));
+    let (_, secret) = kem::mlkem768::encapsulate(&kem::mlkem768::encapsulation_key(&key))?;
+    assert_eq!(format!("{secret:?}"), "[redacted]");
+    Ok(())
+}
+
+macro_rules! mldsa_tests {
+    ($test:ident, $module:path, $vk:literal, $sig:literal) => {
+        #[test]
+        fn $test() -> Result<(), Error> {
+            use $module as m;
+            let key = m::generate_key()?;
+            let verifying_key = m::verifying_key(&key);
+            assert_eq!(verifying_key.as_bytes().len(), $vk);
+            assert_eq!(key.expose_secret().len(), 32);
+
+            // Round trip for an empty and a long message; sizes.
+            for msg in [&b""[..], &[0xa5u8; 5000][..]] {
+                let signature = m::sign(&key, msg)?;
+                assert_eq!(signature.len(), $sig);
+                assert_eq!(m::verify(&verifying_key, msg, &signature), Ok(()));
+                assert_eq!(
+                    m::verify(&verifying_key, b"other", &signature),
+                    Err(Error::Rejected)
+                );
+                // Wrong lengths and a flipped bit are `Rejected`.
+                for len in [0, 1, $sig - 1, $sig + 1] {
+                    let mut candidate = signature.clone();
+                    candidate.resize(len, 0);
+                    assert_eq!(
+                        m::verify(&verifying_key, msg, &candidate),
+                        Err(Error::Rejected)
+                    );
+                }
+                let mut flipped = signature.clone();
+                if let Some(byte) = flipped.get_mut(0) {
+                    *byte ^= 1;
+                }
+                assert_eq!(
+                    m::verify(&verifying_key, msg, &flipped),
+                    Err(Error::Rejected)
+                );
+            }
+            // Another key refuses it.
+            let other = m::verifying_key(&m::generate_key()?);
+            assert_eq!(
+                m::verify(&other, b"x", &m::sign(&key, b"x")?),
+                Err(Error::Rejected)
+            );
+
+            // Hedged under the operating system: two signatures differ, both verify.
+            let first = m::sign(&key, b"hedged")?;
+            let second = m::sign(&key, b"hedged")?;
+            assert_ne!(first, second);
+            assert_eq!(m::verify(&verifying_key, b"hedged", &first), Ok(()));
+            assert_eq!(m::verify(&verifying_key, b"hedged", &second), Ok(()));
+
+            // Injected randomness: 32 bytes are drawn; the same stream gives the same signature.
+            let mut rng = Counter::new(1);
+            let signed = m::sign_with_rng(&mut rng, &key, b"fixed")?;
+            assert_eq!(rng.drawn, 32);
+            assert_eq!(
+                signed,
+                m::sign_with_rng(&mut Counter::new(1), &key, b"fixed")?
+            );
+            assert_ne!(
+                signed,
+                m::sign_with_rng(&mut Counter::new(2), &key, b"fixed")?
+            );
+            assert_eq!(m::verify(&verifying_key, b"fixed", &signed), Ok(()));
+
+            // Any `Rng` failure is `Error::Rng`, from both functions that draw.
+            for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+                assert_eq!(
+                    m::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+                    Err(Error::Rng)
+                );
+                assert_eq!(
+                    m::sign_with_rng(&mut FailsWith(error), &key, b"m"),
+                    Err(Error::Rng)
+                );
+            }
+            let mut rng = Counter::new(5);
+            m::generate_key_with_rng(&mut rng)?;
+            assert_eq!(rng.drawn, 32);
+
+            // A verifying key of the wrong length is refused when it is built.
+            assert_eq!(
+                m::VerifyingKey::try_from_slice(&[0u8; 31]).map(|_| ()),
+                Err(Error::Rejected)
+            );
+            Ok(())
+        }
+    };
+}
+
+mldsa_tests!(mldsa65_signatures, sign::mldsa65, 1952, 3309);
+mldsa_tests!(mldsa87_signatures, sign::mldsa87, 2592, 4627);
+mldsa_tests!(default_signature_is_mldsa65_sized, sign, 1952, 3309);
+
+#[test]
+fn the_default_signature_is_exactly_mldsa65() -> Result<(), Error> {
+    // Same types: a default key is an `mldsa65` key.
+    let key: sign::mldsa65::SigningKey = sign::generate_key()?;
+    let verifying_key: sign::mldsa65::VerifyingKey = sign::verifying_key(&key);
+    assert_eq!(verifying_key, sign::mldsa65::verifying_key(&key));
+    // Sign with the default, verify with the explicit module, and the reverse.
+    let signature = sign::sign(&key, b"interop")?;
+    assert_eq!(
+        sign::mldsa65::verify(&verifying_key, b"interop", &signature),
+        Ok(())
+    );
+    let signature = sign::mldsa65::sign(&key, b"interop")?;
+    assert_eq!(sign::verify(&verifying_key, b"interop", &signature), Ok(()));
+    // The same stream gives the same signature through either path.
+    assert_eq!(
+        sign::sign_with_rng(&mut Counter::new(7), &key, b"m")?,
+        sign::mldsa65::sign_with_rng(&mut Counter::new(7), &key, b"m")?
+    );
+    // The other sets are different algorithms: a 65 signature is refused by 87 by length.
+    let key87 = sign::mldsa87::generate_key()?;
+    assert_eq!(
+        sign::mldsa87::verify(
+            &sign::mldsa87::verifying_key(&key87),
+            b"interop",
+            &signature
+        ),
+        Err(Error::Rejected)
+    );
+    Ok(())
+}
+
+#[test]
+fn signing_keys_debug_never_prints_seed_bytes() {
+    let key = sign::mldsa65::SigningKey::from_bytes([0xabu8; 32]);
+    assert!(format!("{key:?}").contains("[redacted]"));
+    assert!(!format!("{key:?}").contains("abab"));
+}
+
+#[test]
+fn password_round_trips_with_the_default_parameters() -> Result<(), Error> {
+    let stored = password::hash(b"hunter2")?;
+    assert!(
+        stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+        "{stored}"
+    );
+    assert_eq!(password::verify(b"hunter2", &stored), Ok(()));
+    assert_eq!(password::argon2id::verify(b"hunter2", &stored), Ok(()));
+    assert_eq!(password::verify(b"hunter3", &stored), Err(Error::Rejected));
+    assert_eq!(password::verify(b"", &stored), Err(Error::Rejected));
+    // A fresh salt per call.
+    assert_ne!(stored, password::hash(b"hunter2")?);
+    Ok(())
+}
+
+#[test]
+fn password_hash_draws_exactly_the_salt_and_maps_any_rng_error_to_rng() -> Result<(), Error> {
+    let mut rng = Counter::new(0);
+    let stored = password::hash_with_rng(&mut rng, b"pw")?;
+    assert_eq!(rng.drawn, 16);
+    // Bytes 0..16 in unpadded standard base64.
+    assert_eq!(stored.split('$').nth(4), Some("AAECAwQFBgcICQoLDA0ODw"));
+    let mut again = Counter::new(0);
+    assert_eq!(
+        password::argon2id::hash_with_rng(&mut again, b"pw")?,
+        stored
+    );
+    for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+        assert_eq!(
+            password::hash_with_rng(&mut FailsWith(error), b"pw"),
+            Err(Error::Rng),
+            "{error:?}"
+        );
+        assert_eq!(
+            password::argon2id::hash_with_rng(&mut FailsWith(error), b"pw"),
+            Err(Error::Rng),
+            "{error:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn password_verify_refuses_other_algorithms_and_hostile_costs() -> Result<(), Error> {
+    let stored = password::hash(b"pw")?;
+    let salt_and_hash = stored.splitn(5, '$').nth(4).unwrap_or_default().to_owned();
+    for hostile in [
+        stored.replacen("$argon2id$", "$argon2i$", 1),
+        stored.replacen("$argon2id$", "$argon2d$", 1),
+        stored.replacen("$v=19$", "$", 1),
+        format!("$argon2id$v=19$m=4294967295,t=2,p=1${salt_and_hash}"),
+        format!("$argon2id$v=19$m=19456,t=4294967295,p=1${salt_and_hash}"),
+        "$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW".to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(
+            password::verify(b"pw", &hostile),
+            Err(Error::Rejected),
+            "{hostile}"
+        );
+    }
+    Ok(())
 }

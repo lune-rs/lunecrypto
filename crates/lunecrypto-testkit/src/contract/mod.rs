@@ -12,12 +12,20 @@
 mod aead;
 mod hash;
 mod hkdf;
+mod kem;
+mod kex;
 mod mac;
+mod password;
+mod sign;
 
 pub use aead::aead;
 pub use hash::hash;
 pub use hkdf::hkdf;
+pub use kem::kem;
+pub use kex::kex;
 pub use mac::mac;
+pub use password::password;
+pub use sign::{SignRandomness, sign};
 
 /// Returns `Err(message)` from the enclosing function unless the condition holds.
 macro_rules! ensure {

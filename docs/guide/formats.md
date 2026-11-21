@@ -37,6 +37,81 @@ The format is checked by `crates/lunecrypto-testkit/goldens/aead_box_v1.json`, w
 independent Python implementation (`reference/aead_box_v1.py`) reproduces byte for byte. The
 goldens are frozen: a change to the format needs a new version byte, never a regenerated file.
 
+## Encodings of the asymmetric primitives and passwords (M2)
+
+The signature, key-encapsulation, key-agreement and password modules add **no lunecrypto wire
+format and no suite id**. Every key, signature and ciphertext they read or write is the
+standard encoding of its algorithm, so the bytes interoperate with any implementation of that
+standard, and nothing here is versioned by lunecrypto. (A format that wraps these bytes, such as
+a sealed box, arrives with its own version byte and suite ids in a later milestone.)
+
+| Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
+|---|---|---|---|---|
+| `sign::ed25519` | 32-byte seed | 32 bytes | 64 bytes, `R ‖ S` | RFC 8032 (empty context) |
+| `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
+| `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
+| `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
+| `kem::mlkem1024` | 64-byte seed `d ‖ z` | 1568 bytes | 1568 bytes | FIPS 203, ML-KEM-1024 |
+| `kem::xwing` (default `kem`) | 32-byte seed | 1216 bytes | 1120 bytes | draft-connolly-cfrg-xwing-kem-11 |
+| `kex::x25519` | 32 bytes | 32 bytes | (shared secret, 32 bytes) | RFC 7748 |
+
+- **Secret keys are seeds.** A signing or decapsulation key is the short seed the standard
+  derives the full key from (the FIPS 203 and FIPS 204 seed forms, the RFC 8032 and RFC 7748
+  32-byte secret, the X-Wing 32-byte seed), not the expanded private-key encoding. The library
+  rebuilds the full key from the seed on every call. Keys written in an expanded private-key
+  form are not read.
+- **Public keys, signatures and ciphertexts are the standard byte strings**, with no length
+  prefix or header added. Building a key type checks only the length; the full check runs when
+  the key is used (`verify`, `encapsulate`, `diffie_hellman`) and fails with `Rejected`: the
+  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding.
+- **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
+  per signature, so two signatures of one message differ and both verify). The pure ML-DSA
+  signature is meant; HashML-DSA (a pre-hashed message) is not offered.
+- **Ed25519** is the pure algorithm of RFC 8032 (no context, no pre-hash) and is deterministic.
+  `verify` is strict: it refuses a small-order public key or `R` and a non-canonical `S`.
+- **X-Wing** follows the individual Internet-Draft draft-connolly-cfrg-xwing-kem (latest version
+  -11 when this page was written). Its test vectors are identical to the draft repository's
+  current ones (checked when they were vendored), although the `x-wing` crate's README names an
+  earlier draft number (06): the test vectors are the evidence that the bytes match, not the
+  number. If a later draft changes the bytes, that is a new algorithm and a new suite id, never a
+  silent change.
+- **A KEM ciphertext of the wrong length is `Rejected`; one of the right length that was
+  modified is not**: `decapsulate` returns a different secret (implicit rejection).
+- **X25519**: `diffie_hellman` returns `Rejected` when the result would be all zeros (a
+  low-order peer key, RFC 7748 §6.1).
+
+### Password strings: PHC
+
+`password::hash` writes, and `password::verify` reads, one ASCII string in the PHC format of
+Argon2id (RFC 9106, version 0x13), the same format libsodium and the reference implementation
+use:
+
+```
+$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
+```
+
+`<salt>` (16 random bytes) and `<hash>` (32 bytes) are standard-alphabet base64 without
+padding. The defaults are m = 19456 KiB, t = 2, p = 1.
+
+`verify` treats the string as stored data that an attacker may have changed, so it does not let
+the string choose the algorithm or the cost. It accepts a string only if all of this holds, and
+checks it before any Argon2 work; anything else is `Rejected`:
+
+| Field | Accepted |
+|---|---|
+| whole string | at most 256 bytes; exactly the six `$`-separated fields above (no whitespace, no trailing `$`) |
+| identifier | exactly `argon2id` (`argon2i`, `argon2d` and any other case are refused) |
+| version | `v=19` present |
+| parameters | exactly `m`, `t`, `p`, each once, in any order, as plain decimal digits (no sign, no leading zero); no `keyid`, no `data`, no other key |
+| cost | 8·p ≤ m ≤ 262144 KiB (256 MiB), 1 ≤ t ≤ 16, 1 ≤ p ≤ 16 |
+| salt | 8 to 48 bytes, canonical unpadded base64 |
+| hash | 16 to 64 bytes, canonical unpadded base64 |
+
+A string that fits these rules verifies whichever tool wrote it (the checked-in
+`password_phc.out.json` holds libsodium-made strings the tests verify). The input type is
+`&str`, so non-UTF-8 bytes cannot reach the parser. The defaults of a later release verify as
+long as they fit these bounds; changing a bound is a documented behaviour change.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -53,4 +128,5 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 
-Later milestones add ids here in the same commit that adds the algorithm.
+M2 adds no id: its algorithms have no lunecrypto format. Later milestones add ids here in the
+same commit that adds the algorithm.

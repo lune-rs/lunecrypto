@@ -1,14 +1,14 @@
 //! The bridge from a core [`Rng`] to a vendor `rand_core` generator.
 //!
-//! Vendor APIs that need a `rand_core` generator (ML-KEM and X-Wing key generation in
-//! M2/M3) cannot take a core `&mut dyn Rng`, and core must not name a vendor trait. The
+//! Vendor APIs that need a `rand_core` generator (ML-KEM and X-Wing encapsulation, ML-DSA
+//! hedged signing) cannot take a core `&mut dyn Rng`, and core must not name a vendor trait. The
 //! bridge draws a 32-byte seed from the core `Rng`, once, and seeds a ChaCha20 generator
 //! with it. The core `Rng` is the only entropy source: a failure there is an
 //! [`Error::Rng`] before any vendor call, and a deterministic test `Rng` gives a
 //! reproducible generator.
 //!
-//! Shipped before its first consumer so that the M1 review judges it: the `expect` below
-//! stops compiling once a consumer exists, which forces its removal.
+//! Every vendor call that takes a `rand_core` generator gets a fresh [`BridgeRng`] from
+//! [`seeded`], one per call; no adapter implements a `rand_core` trait over the core `Rng`.
 
 use chacha20::rand_core::SeedableRng as _;
 use lunecrypto_core::{Error, Rng, Secret};
@@ -24,10 +24,6 @@ pub(crate) type BridgeRng = chacha20::ChaCha20Rng;
 /// # Errors
 ///
 /// [`Error::Rng`] if `rng` failed.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first consumer: M2 ml-kem/x-wing")
-)]
 pub(crate) fn seeded(rng: &mut dyn Rng) -> Result<BridgeRng, Error> {
     let seed = Secret::<32>::generate(rng)?;
     // `from_seed` takes the seed by value; the by-value copy is the vendor's to wipe.

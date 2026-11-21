@@ -33,12 +33,80 @@ pub mod aead;
 pub mod aead_box;
 pub mod hash;
 pub mod kdf;
+pub mod kem;
+pub mod kex;
 pub mod mac;
+pub mod password;
+pub mod sign;
 pub mod wire;
 
 pub use error::Error;
 pub use rng::Rng;
 pub use secret::{Secret, SecretVec};
+
+/// A public key held as its standard byte encoding: a verifying key, an encapsulation
+/// key or a key-agreement public key. Sealed: only core defines public key types.
+///
+/// Only the length is checked when one is built. The backend validates the key fully
+/// when it is used and refuses an invalid one with [`Error::Rejected`] (D40).
+///
+/// # Security
+///
+/// Public data, not a secret: safe to share, store and log. Not validated beyond its
+/// length until it is used.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_core::PublicKeyBytes;
+/// use lunecrypto_core::kex::X25519PublicKey;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = <X25519PublicKey as PublicKeyBytes>::try_from_slice(&[9u8; 32])?;
+/// assert_eq!(PublicKeyBytes::as_bytes(&key), &[9u8; 32]);
+/// # Ok(())
+/// # }
+/// ```
+pub trait PublicKeyBytes: sealed::Sealed + Sized + Clone + Eq + core::fmt::Debug {
+    /// Copies a public key from its byte encoding.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] if the slice does not have the key type's length.
+    ///
+    /// # Security
+    ///
+    /// Checks the length only; full validation happens at use.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Error;
+    /// use lunecrypto_core::PublicKeyBytes;
+    /// use lunecrypto_core::sign::Ed25519VerifyingKey;
+    ///
+    /// let short = <Ed25519VerifyingKey as PublicKeyBytes>::try_from_slice(&[1u8; 31]);
+    /// assert_eq!(short.map(|_| ()), Err(Error::Rejected));
+    /// ```
+    fn try_from_slice(bytes: &[u8]) -> Result<Self, Error>;
+
+    /// The key's byte encoding.
+    ///
+    /// # Security
+    ///
+    /// Public data; safe to share.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::PublicKeyBytes;
+    /// use lunecrypto_core::kem::XWingEncapsulationKey;
+    ///
+    /// let key = XWingEncapsulationKey::from_bytes([2u8; 1216]);
+    /// assert_eq!(PublicKeyBytes::as_bytes(&key).len(), 1216);
+    /// ```
+    fn as_bytes(&self) -> &[u8];
+}
 
 /// Seals the key-type traits, so that only core defines algorithm facts (D30).
 mod sealed {
@@ -57,8 +125,35 @@ mod tests {
 
     use crate::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
     use crate::kdf::HkdfSha256Prk;
+    use crate::kem::{
+        MlKem768DecapsulationKey, MlKem768EncapsulationKey, MlKem1024DecapsulationKey,
+        MlKem1024EncapsulationKey, XWingDecapsulationKey, XWingEncapsulationKey,
+    };
+    use crate::kex::{X25519PublicKey, X25519SecretKey};
     use crate::mac::HmacSha256Key;
-    use crate::{Error, Rng, Secret, SecretVec};
+    use crate::sign::{
+        Ed25519SigningKey, Ed25519VerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey,
+        MlDsa87SigningKey, MlDsa87VerifyingKey,
+    };
+    use crate::{Error, PublicKeyBytes, Rng, Secret, SecretVec};
+
+    /// Every M2 secret key type built from bytes that start with the sentinel.
+    fn m2_secret_debugs() -> [String; 7] {
+        let s32 = sentinel32();
+        let mut s64 = [0u8; 64];
+        for (d, s) in s64.iter_mut().zip(SENTINEL) {
+            *d = *s;
+        }
+        [
+            format!("{:?}", Ed25519SigningKey::from_bytes(s32)),
+            format!("{:?}", MlDsa65SigningKey::from_bytes(s32)),
+            format!("{:?}", MlDsa87SigningKey::from_bytes(s32)),
+            format!("{:#?}", X25519SecretKey::from_bytes(s32)),
+            format!("{:?}", XWingDecapsulationKey::from_bytes(s32)),
+            format!("{:?}", MlKem768DecapsulationKey::from_bytes(s64)),
+            format!("{:?}", MlKem1024DecapsulationKey::from_bytes(s64)),
+        ]
+    }
 
     const SENTINEL: &[u8; 18] = b"LUNE-SENTINEL-7f3a";
 
@@ -106,6 +201,9 @@ mod tests {
         assert_redacted(&format!("{:?}", HkdfSha256Prk::from_bytes(sentinel32())));
         let hmac = HmacSha256Key::try_from_slice(SENTINEL);
         assert_redacted(&format!("{hmac:?}"));
+        for debug in m2_secret_debugs() {
+            assert_redacted(&debug);
+        }
     }
 
     #[test]
@@ -118,6 +216,13 @@ mod tests {
         zod::<Aes256GcmKey>();
         zod::<HmacSha256Key>();
         zod::<HkdfSha256Prk>();
+        zod::<Ed25519SigningKey>();
+        zod::<MlDsa65SigningKey>();
+        zod::<MlDsa87SigningKey>();
+        zod::<X25519SecretKey>();
+        zod::<MlKem768DecapsulationKey>();
+        zod::<MlKem1024DecapsulationKey>();
+        zod::<XWingDecapsulationKey>();
     }
 
     /// Compiles only if `$t` implements none of the listed traits: if it implemented
@@ -144,6 +249,102 @@ mod tests {
         assert_not_impl!(Aes256GcmKey: Clone, Copy, core::fmt::Display);
         assert_not_impl!(HmacSha256Key: Clone, Copy, core::fmt::Display);
         assert_not_impl!(HkdfSha256Prk: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(Ed25519SigningKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(MlDsa65SigningKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(MlDsa87SigningKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(X25519SecretKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(MlKem768DecapsulationKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(MlKem1024DecapsulationKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(XWingDecapsulationKey: Clone, Copy, core::fmt::Display);
+        // Public keys are public data, never a `Secret`; no `Display` either.
+        assert_not_impl!(Ed25519VerifyingKey: Copy, core::fmt::Display, ZeroizeOnDrop);
+        assert_not_impl!(X25519PublicKey: Copy, core::fmt::Display, ZeroizeOnDrop);
+        assert_not_impl!(XWingEncapsulationKey: Copy, core::fmt::Display, ZeroizeOnDrop);
+    }
+
+    #[test]
+    fn m2_secret_keys_compare_in_constant_time_and_check_lengths() {
+        assert_eq!(
+            Ed25519SigningKey::from_bytes([1; 32]),
+            Ed25519SigningKey::from_bytes([1; 32])
+        );
+        assert_ne!(
+            MlKem768DecapsulationKey::from_bytes([1; 64]),
+            MlKem768DecapsulationKey::from_bytes([2; 64])
+        );
+        for len in [0usize, 31, 33, 63, 65] {
+            let bytes = alloc::vec![0u8; len];
+            assert_eq!(
+                Ed25519SigningKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                MlDsa65SigningKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                MlDsa87SigningKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                X25519SecretKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                XWingDecapsulationKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                MlKem768DecapsulationKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                MlKem1024DecapsulationKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+        }
+        assert!(MlKem1024DecapsulationKey::try_from_slice(&[0u8; 64]).is_ok());
+    }
+
+    /// Checks one public key type: lengths, round trip through both constructors and the
+    /// trait, and a `Debug` that prints the type name and an 8-byte prefix only.
+    fn check_public_key<K: PublicKeyBytes>(name: &str, len: usize) {
+        let bytes: alloc::vec::Vec<u8> = (0..len)
+            .map(|i| u8::try_from(i % 251).unwrap_or(0) ^ 0xa5)
+            .collect();
+        let key = K::try_from_slice(&bytes).unwrap_or_else(|_| unreachable!());
+        assert_eq!(key.as_bytes(), bytes.as_slice(), "{name}");
+        assert_eq!(key.clone(), key, "{name}");
+        for wrong in [0, 1, len - 1, len + 1] {
+            let other = alloc::vec![0u8; wrong];
+            assert_eq!(
+                K::try_from_slice(&other).map(|_| ()),
+                Err(Error::Rejected),
+                "{name}"
+            );
+        }
+        let debug = format!("{key:?}");
+        let prefix = hex(bytes.get(..8).unwrap_or_default());
+        assert_eq!(debug, format!("{name}({prefix}..)"));
+        assert!(
+            !debug.contains(&hex(bytes.get(..9).unwrap_or_default())),
+            "{debug}"
+        );
+    }
+
+    #[test]
+    fn public_keys_check_length_and_print_a_prefix() {
+        check_public_key::<Ed25519VerifyingKey>("Ed25519VerifyingKey", 32);
+        check_public_key::<MlDsa65VerifyingKey>("MlDsa65VerifyingKey", 1952);
+        check_public_key::<MlDsa87VerifyingKey>("MlDsa87VerifyingKey", 2592);
+        check_public_key::<X25519PublicKey>("X25519PublicKey", 32);
+        check_public_key::<MlKem768EncapsulationKey>("MlKem768EncapsulationKey", 1184);
+        check_public_key::<MlKem1024EncapsulationKey>("MlKem1024EncapsulationKey", 1568);
+        check_public_key::<XWingEncapsulationKey>("XWingEncapsulationKey", 1216);
+        assert_eq!(
+            Ed25519VerifyingKey::from_bytes([4; 32]),
+            Ed25519VerifyingKey::try_from_slice(&[4; 32]).unwrap_or_else(|_| unreachable!())
+        );
     }
 
     #[test]
@@ -232,6 +433,23 @@ mod tests {
             assert_eq!(Aes256GcmKey::generate(&mut rng), Err(Error::Rng));
             assert_eq!(HmacSha256Key::generate(&mut rng), Err(Error::Rng));
             assert_eq!(HkdfSha256Prk::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(Ed25519SigningKey::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(MlDsa65SigningKey::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(MlDsa87SigningKey::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(X25519SecretKey::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(
+                MlKem768DecapsulationKey::generate(&mut rng),
+                Err(Error::Rng)
+            );
+            assert_eq!(
+                MlKem1024DecapsulationKey::generate(&mut rng),
+                Err(Error::Rng)
+            );
+            assert_eq!(XWingDecapsulationKey::generate(&mut rng), Err(Error::Rng));
         }
+        assert_eq!(
+            MlKem768DecapsulationKey::generate(&mut Ones),
+            Ok(MlKem768DecapsulationKey::from_bytes([1; 64]))
+        );
     }
 }

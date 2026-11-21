@@ -1,7 +1,7 @@
 //! Cryptographic hashing: a fixed-size fingerprint of data.
 //!
-//! [`digest`] is SHA-256 (the default). [`sha256`] and [`sha512`] are the explicit
-//! forms. These are one-shot functions over a byte slice: there is no streaming hash in
+//! [`digest`] is SHA-256 (the default). [`sha256`], [`sha512`], [`sha3_256`] and
+//! [`blake3`] are the explicit forms. These are one-shot functions over a byte slice: there is no streaming hash in
 //! this version.
 //!
 //! # When to use
@@ -115,6 +115,89 @@ pub mod sha512 {
     /// ```
     #[must_use]
     pub fn digest(data: &[u8]) -> [u8; 64] {
+        Backend::digest(data)
+    }
+}
+
+pub mod sha3_256 {
+    //! SHA3-256 (FIPS 202), explicitly: a 32-byte digest.
+    //!
+    //! # When to use
+    //!
+    //! When a protocol or format names SHA3-256.
+    //!
+    //! # When not to use
+    //!
+    //! Not for authentication (use [`mac`](crate::mac)) or for keys derived from
+    //! secrets (use [`kdf`](crate::kdf)); prefer [`digest`](crate::hash::digest)
+    //! (SHA-256) when no format names SHA3-256.
+    //!
+    //! # Examples
+    //!
+    //! ```
+    //! use lunecrypto::hash::sha3_256;
+    //!
+    //! assert_eq!(sha3_256::digest(b"abc").len(), 32);
+    //! ```
+
+    use lunecrypto_backend_rustcrypto::Sha3_256 as Backend;
+    use lunecrypto_core::hash::Hash as _;
+
+    /// SHA3-256 of `data`: a 32-byte digest.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::hash::{self, sha3_256};
+    ///
+    /// assert_eq!(sha3_256::digest(b"abc"), sha3_256::digest(b"abc"));
+    /// assert_ne!(sha3_256::digest(b"abc"), sha3_256::digest(b""));
+    /// assert_ne!(sha3_256::digest(b"abc"), hash::digest(b"abc"));
+    /// ```
+    #[must_use]
+    pub fn digest(data: &[u8]) -> [u8; 32] {
+        Backend::digest(data)
+    }
+}
+
+pub mod blake3 {
+    //! BLAKE3, explicitly: a 32-byte digest (the unkeyed hash; the keyed and key-derivation
+    //! modes are not offered).
+    //!
+    //! # When to use
+    //!
+    //! When a protocol or format names BLAKE3.
+    //!
+    //! # When not to use
+    //!
+    //! Not for authentication (use [`mac`](crate::mac)) or for keys derived from
+    //! secrets (use [`kdf`](crate::kdf)); prefer [`digest`](crate::hash::digest)
+    //! (SHA-256) when no format names BLAKE3.
+    //!
+    //! # Examples
+    //!
+    //! ```
+    //! use lunecrypto::hash::blake3;
+    //!
+    //! assert_eq!(blake3::digest(b"abc").len(), 32);
+    //! ```
+
+    use lunecrypto_backend_rustcrypto::Blake3 as Backend;
+    use lunecrypto_core::hash::Hash as _;
+
+    /// BLAKE3 of `data`: a 32-byte digest.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::hash::{self, blake3};
+    ///
+    /// assert_eq!(blake3::digest(b"abc"), blake3::digest(b"abc"));
+    /// assert_ne!(blake3::digest(b"abc"), blake3::digest(b""));
+    /// assert_ne!(blake3::digest(b"abc"), hash::digest(b"abc"));
+    /// ```
+    #[must_use]
+    pub fn digest(data: &[u8]) -> [u8; 32] {
         Backend::digest(data)
     }
 }

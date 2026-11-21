@@ -19,8 +19,11 @@ cover the rest.
   cryptography crate such as `sha2` or `chacha20poly1305`.
 - **Start from the default function.** `aead::seal` and `aead::open` (XChaCha20-Poly1305),
   `hash::digest` (SHA-256), `mac::compute` and `mac::verify` (HMAC-SHA-256), `kdf::derive`
-  (HKDF-SHA-256). They are the recommended algorithms, and the explicit submodules exist only for
-  protocols that name an algorithm.
+  (HKDF-SHA-256), `password::hash` and `password::verify` (Argon2id), `kem::encapsulate` and
+  `kem::decapsulate` (X-Wing, a hybrid of X25519 and ML-KEM-768), `sign::sign` and
+  `sign::verify` (ML-DSA-65). They are the recommended algorithms, and the explicit submodules
+  exist only for protocols that name an algorithm. `kex` has no default function yet: it offers
+  raw X25519 (`kex::x25519`) only.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -41,6 +44,33 @@ cover the rest.
   function, which uses `OsRng`.
 - **Store the box as it is.** The output of `seal` is self-describing (version, suite, nonce,
   ciphertext, tag). Keep and transmit it whole; see [formats](formats.md).
+- **Store a password with `password::hash`, and keep the string it returns as it is.** It is a
+  standard Argon2id PHC string that holds the salt and the costs. Check a login attempt with
+  `password::verify`, which refuses any stored string outside its bounds (see
+  [formats](formats.md)). Do not edit the string or build one by hand.
+- **Use a KEM's shared secret only through a KDF or an AEAD.** `kem::encapsulate` and
+  `kem::decapsulate` give 32 bytes of key material, not a ready key for a protocol. Derive keys
+  with `kdf::derive`, and put your protocol context (for example the ciphertext and both public
+  keys) and one purpose per key in `info`. A modified ciphertext
+  does not make `decapsulate` fail: it gives a different secret (implicit rejection), so the
+  mismatch must show up in the next authenticated step, as `Rejected` from `open`.
+- **Check where a `VerifyingKey` came from before you trust a signature.** `verify` proves that
+  the holder of the matching signing key made the message, not who that holder is. Take the
+  verifying key from a channel you already trust (a pinned key, a certificate chain you check,
+  your own database), never from the message that it verifies. The same goes for an
+  `EncapsulationKey` and an X25519 `PublicKey`.
+- **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
+  signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
+  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Pick
+  `sign::ed25519` (64-byte signatures, 32-byte keys) when size matters (tokens, QR codes,
+  constrained links), when a verifier you do not control accepts only Ed25519, or when an audited
+  classical implementation is required; it is not post-quantum. Use `sign::mldsa87` when a
+  protocol names security category 5. There is no hybrid signature in this release.
+- **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
+  nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
+  (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
+  `diffie_hellman` returns `Rejected` when the peer key is of small order (an all-zero secret);
+  do not retry with another key to get past it.
 
 ## Never
 
@@ -50,10 +80,17 @@ cover the rest.
   exports raw bytes: use it only where bytes must leave the type.
 - **Never compare tags or secrets with `==` on raw bytes.** Use `mac::verify`, `Tag`'s own equality,
   or the equality of `Secret` and `SecretVec`, which is constant-time.
+- **Never use a KEM's shared secret, or the output of `diffie_hellman`, directly as a key.** Both
+  are raw secrets, not keys for a particular use. Pass them through `kdf::derive` with an `info`
+  that names the purpose.
+- **Never assume a signature or a key from the wire is valid because it parsed.** Key types check
+  only length when built; the real check happens in `verify`, `encapsulate` and `diffie_hellman`
+  and fails with `Rejected`. Never skip those calls.
 - **Never use the box as a key commitment.** A box is not key-committing: one box can be crafted to
   open under two keys. Where the key itself must be bound to the data, add a separate commitment.
 - **Never use a hash or a MAC to protect a password, and never derive a key from a password with
-  HKDF.** None of them is a password hash, and this release has none.
+  HKDF.** None of them is a password hash: use `password::hash`. It returns a string to store,
+  not a key; this release has no function that derives an encryption key from a password.
 - **Never use an injected `Rng` outside tests.** A predictable source makes every key and nonce
   drawn from it predictable.
 - **Never use the SPI traits as application API.** The SPI traits in `lunecrypto-core`
@@ -77,7 +114,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Encrypt and authenticate data
 
 - **Use when:** You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages. This is the default; use it unless a protocol names AES-GCM.
-- **Do not use when:** You need a key derived from a password (no password hash exists in this release), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing).
+- **Do not use when:** You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing).
 - **Items:**
   - `lunecrypto::aead::Key`
   - `lunecrypto::aead::generate_key`
@@ -106,13 +143,28 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Hash data
 
-- **Use when:** You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
-- **Do not use when:** You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password.
+- **Use when:** You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing. `hash::digest` is SHA-256; `hash::sha3_256::digest` and `hash::blake3::digest` only when a protocol or format names them.
+- **Do not use when:** You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password (task hash-password: a fast hash is brute-forced quickly).
 - **Items:**
   - `lunecrypto::hash::digest`
   - `lunecrypto::hash::sha256::digest`
   - `lunecrypto::hash::sha512::digest`
+  - `lunecrypto::hash::sha3_256::digest`
+  - `lunecrypto::hash::blake3::digest`
 - **Example:** [`examples/hash/rust/main.rs`](../../examples/hash/rust/main.rs)
+
+<a id="hash-password"></a>
+
+## Store and check a password
+
+- **Use when:** You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it. Strings from other Argon2id producers (libsodium, the reference implementation) verify when they fit the bounds: m at most 256 MiB, t and p at most 16, no keyid or data.
+- **Do not use when:** You need an encryption key from a password (this returns a string to store, not a key), the secret is high-entropy such as an API key or token (task hash or authenticate-message is enough), or the stored strings are bcrypt, scrypt, PBKDF2, argon2i or argon2d (all refused).
+- **Items:**
+  - `lunecrypto::password::hash`
+  - `lunecrypto::password::verify`
+  - `lunecrypto::password::argon2id::hash`
+  - `lunecrypto::password::argon2id::verify`
+- **Example:** [`examples/hash-password/rust/main.rs`](../../examples/hash-password/rust/main.rs)
 
 <a id="authenticate-message"></a>
 
@@ -143,6 +195,117 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kdf::derive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
+<a id="encapsulate"></a>
+
+## Send a shared secret to a public key
+
+- **Use when:** You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design. This is the default (X-Wing, a hybrid of X25519 and ML-KEM-768); its specification is an individual Internet-Draft and the underlying crates are not independently audited. A modified ciphertext gives a different secret, not an error: use the secret through an AEAD or a KDF.
+- **Do not use when:** A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt).
+- **Items:**
+  - `lunecrypto::kem::DecapsulationKey`
+  - `lunecrypto::kem::EncapsulationKey`
+  - `lunecrypto::kem::SharedSecret`
+  - `lunecrypto::kem::generate_key`
+  - `lunecrypto::kem::encapsulation_key`
+  - `lunecrypto::kem::encapsulate`
+  - `lunecrypto::kem::decapsulate`
+  - `lunecrypto::kem::xwing::DecapsulationKey`
+  - `lunecrypto::kem::xwing::EncapsulationKey`
+  - `lunecrypto::kem::xwing::SharedSecret`
+  - `lunecrypto::kem::xwing::generate_key`
+  - `lunecrypto::kem::xwing::encapsulation_key`
+  - `lunecrypto::kem::xwing::encapsulate`
+  - `lunecrypto::kem::xwing::decapsulate`
+- **Example:** [`examples/encapsulate/rust/main.rs`](../../examples/encapsulate/rust/main.rs)
+
+<a id="encapsulate-mlkem"></a>
+
+## Send a shared secret to a public key with ML-KEM
+
+- **Use when:** A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568). Same flow as task encapsulate; the underlying crate is not independently audited.
+- **Do not use when:** You have a free choice (task encapsulate is hybrid, so it also holds if ML-KEM is broken), you need to authenticate the other party, or you want to encrypt data directly.
+- **Items:**
+  - `lunecrypto::kem::mlkem768::DecapsulationKey`
+  - `lunecrypto::kem::mlkem768::EncapsulationKey`
+  - `lunecrypto::kem::mlkem768::SharedSecret`
+  - `lunecrypto::kem::mlkem768::generate_key`
+  - `lunecrypto::kem::mlkem768::encapsulation_key`
+  - `lunecrypto::kem::mlkem768::encapsulate`
+  - `lunecrypto::kem::mlkem768::decapsulate`
+  - `lunecrypto::kem::mlkem1024::DecapsulationKey`
+  - `lunecrypto::kem::mlkem1024::EncapsulationKey`
+  - `lunecrypto::kem::mlkem1024::SharedSecret`
+  - `lunecrypto::kem::mlkem1024::generate_key`
+  - `lunecrypto::kem::mlkem1024::encapsulation_key`
+  - `lunecrypto::kem::mlkem1024::encapsulate`
+  - `lunecrypto::kem::mlkem1024::decapsulate`
+- **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
+
+<a id="sign"></a>
+
+## Sign data with a key pair (post-quantum default)
+
+- **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Items:**
+  - `lunecrypto::sign::SigningKey`
+  - `lunecrypto::sign::VerifyingKey`
+  - `lunecrypto::sign::generate_key`
+  - `lunecrypto::sign::verifying_key`
+  - `lunecrypto::sign::sign`
+  - `lunecrypto::sign::verify`
+  - `lunecrypto::sign::mldsa65::SigningKey`
+  - `lunecrypto::sign::mldsa65::VerifyingKey`
+  - `lunecrypto::sign::mldsa65::generate_key`
+  - `lunecrypto::sign::mldsa65::verifying_key`
+  - `lunecrypto::sign::mldsa65::sign`
+  - `lunecrypto::sign::mldsa65::verify`
+- **Example:** [`examples/sign/rust/main.rs`](../../examples/sign/rust/main.rs)
+
+<a id="sign-mldsa87"></a>
+
+## Sign data with ML-DSA-87
+
+- **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa87::SigningKey`
+  - `lunecrypto::sign::mldsa87::VerifyingKey`
+  - `lunecrypto::sign::mldsa87::generate_key`
+  - `lunecrypto::sign::mldsa87::verifying_key`
+  - `lunecrypto::sign::mldsa87::sign`
+  - `lunecrypto::sign::mldsa87::verify`
+- **Example:** [`examples/sign-mldsa87/rust/main.rs`](../../examples/sign-mldsa87/rust/main.rs)
+
+<a id="sign-ed25519"></a>
+
+## Sign data with Ed25519
+
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. Verification is strict.
+- **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
+- **Items:**
+  - `lunecrypto::sign::ed25519::SigningKey`
+  - `lunecrypto::sign::ed25519::VerifyingKey`
+  - `lunecrypto::sign::ed25519::generate_key`
+  - `lunecrypto::sign::ed25519::verifying_key`
+  - `lunecrypto::sign::ed25519::sign`
+  - `lunecrypto::sign::ed25519::verify`
+- **Example:** [`examples/sign-ed25519/rust/main.rs`](../../examples/sign-ed25519/rust/main.rs)
+
+<a id="agree-x25519"></a>
+
+## Agree a shared secret with X25519
+
+- **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; general key exchange arrives in a later milestone.
+- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer.
+- **Items:**
+  - `lunecrypto::kex::x25519::SecretKey`
+  - `lunecrypto::kex::x25519::PublicKey`
+  - `lunecrypto::kex::x25519::generate_key`
+  - `lunecrypto::kex::x25519::public_key`
+  - `lunecrypto::kex::x25519::diffie_hellman`
+- **Example:** [`examples/agree-x25519/rust/main.rs`](../../examples/agree-x25519/rust/main.rs)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -160,6 +323,24 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::sign::generate_key_with_rng`
+  - `lunecrypto::sign::sign_with_rng`
+  - `lunecrypto::sign::mldsa65::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa87::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa87::sign_with_rng`
+  - `lunecrypto::sign::ed25519::generate_key_with_rng`
+  - `lunecrypto::kex::x25519::generate_key_with_rng`
+  - `lunecrypto::password::hash_with_rng`
+  - `lunecrypto::password::argon2id::hash_with_rng`
+  - `lunecrypto::kem::generate_key_with_rng`
+  - `lunecrypto::kem::encapsulate_with_rng`
+  - `lunecrypto::kem::xwing::generate_key_with_rng`
+  - `lunecrypto::kem::xwing::encapsulate_with_rng`
+  - `lunecrypto::kem::mlkem768::generate_key_with_rng`
+  - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
+  - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
+  - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>
@@ -244,6 +425,81 @@ The format is checked by `crates/lunecrypto-testkit/goldens/aead_box_v1.json`, w
 independent Python implementation (`reference/aead_box_v1.py`) reproduces byte for byte. The
 goldens are frozen: a change to the format needs a new version byte, never a regenerated file.
 
+## Encodings of the asymmetric primitives and passwords (M2)
+
+The signature, key-encapsulation, key-agreement and password modules add **no lunecrypto wire
+format and no suite id**. Every key, signature and ciphertext they read or write is the
+standard encoding of its algorithm, so the bytes interoperate with any implementation of that
+standard, and nothing here is versioned by lunecrypto. (A format that wraps these bytes, such as
+a sealed box, arrives with its own version byte and suite ids in a later milestone.)
+
+| Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
+|---|---|---|---|---|
+| `sign::ed25519` | 32-byte seed | 32 bytes | 64 bytes, `R ‖ S` | RFC 8032 (empty context) |
+| `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
+| `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
+| `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
+| `kem::mlkem1024` | 64-byte seed `d ‖ z` | 1568 bytes | 1568 bytes | FIPS 203, ML-KEM-1024 |
+| `kem::xwing` (default `kem`) | 32-byte seed | 1216 bytes | 1120 bytes | draft-connolly-cfrg-xwing-kem-11 |
+| `kex::x25519` | 32 bytes | 32 bytes | (shared secret, 32 bytes) | RFC 7748 |
+
+- **Secret keys are seeds.** A signing or decapsulation key is the short seed the standard
+  derives the full key from (the FIPS 203 and FIPS 204 seed forms, the RFC 8032 and RFC 7748
+  32-byte secret, the X-Wing 32-byte seed), not the expanded private-key encoding. The library
+  rebuilds the full key from the seed on every call. Keys written in an expanded private-key
+  form are not read.
+- **Public keys, signatures and ciphertexts are the standard byte strings**, with no length
+  prefix or header added. Building a key type checks only the length; the full check runs when
+  the key is used (`verify`, `encapsulate`, `diffie_hellman`) and fails with `Rejected`: the
+  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding.
+- **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
+  per signature, so two signatures of one message differ and both verify). The pure ML-DSA
+  signature is meant; HashML-DSA (a pre-hashed message) is not offered.
+- **Ed25519** is the pure algorithm of RFC 8032 (no context, no pre-hash) and is deterministic.
+  `verify` is strict: it refuses a small-order public key or `R` and a non-canonical `S`.
+- **X-Wing** follows the individual Internet-Draft draft-connolly-cfrg-xwing-kem (latest version
+  -11 when this page was written). Its test vectors are identical to the draft repository's
+  current ones (checked when they were vendored), although the `x-wing` crate's README names an
+  earlier draft number (06): the test vectors are the evidence that the bytes match, not the
+  number. If a later draft changes the bytes, that is a new algorithm and a new suite id, never a
+  silent change.
+- **A KEM ciphertext of the wrong length is `Rejected`; one of the right length that was
+  modified is not**: `decapsulate` returns a different secret (implicit rejection).
+- **X25519**: `diffie_hellman` returns `Rejected` when the result would be all zeros (a
+  low-order peer key, RFC 7748 §6.1).
+
+### Password strings: PHC
+
+`password::hash` writes, and `password::verify` reads, one ASCII string in the PHC format of
+Argon2id (RFC 9106, version 0x13), the same format libsodium and the reference implementation
+use:
+
+```
+$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
+```
+
+`<salt>` (16 random bytes) and `<hash>` (32 bytes) are standard-alphabet base64 without
+padding. The defaults are m = 19456 KiB, t = 2, p = 1.
+
+`verify` treats the string as stored data that an attacker may have changed, so it does not let
+the string choose the algorithm or the cost. It accepts a string only if all of this holds, and
+checks it before any Argon2 work; anything else is `Rejected`:
+
+| Field | Accepted |
+|---|---|
+| whole string | at most 256 bytes; exactly the six `$`-separated fields above (no whitespace, no trailing `$`) |
+| identifier | exactly `argon2id` (`argon2i`, `argon2d` and any other case are refused) |
+| version | `v=19` present |
+| parameters | exactly `m`, `t`, `p`, each once, in any order, as plain decimal digits (no sign, no leading zero); no `keyid`, no `data`, no other key |
+| cost | 8·p ≤ m ≤ 262144 KiB (256 MiB), 1 ≤ t ≤ 16, 1 ≤ p ≤ 16 |
+| salt | 8 to 48 bytes, canonical unpadded base64 |
+| hash | 16 to 64 bytes, canonical unpadded base64 |
+
+A string that fits these rules verifies whichever tool wrote it (the checked-in
+`password_phc.out.json` holds libsodium-made strings the tests verify). The input type is
+`&str`, so non-UTF-8 bytes cannot reach the parser. The defaults of a later release verify as
+long as they fit these bounds; changing a bound is a documented behaviour change.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -260,7 +516,8 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 
-Later milestones add ids here in the same commit that adds the algorithm.
+M2 adds no id: its algorithms have no lunecrypto format. Later milestones add ids here in the
+same commit that adds the algorithm.
 
 ---
 
@@ -277,9 +534,9 @@ a row marked `in use` for a crate that is absent, a wrong version).
 lunecrypto is a thin wrapper over these crates. It does not implement a cipher, a hash or a
 signature itself, and the facade (`lunecrypto`) is the only API an application imports.
 Several crates below have no independent audit. The user accepted that with mitigations
-(decision D7): every unaudited crate is listed here, defaults will be hybrid so that a classical
-primitive must also break, test vectors come from upstream, and every wire format carries a
-suite id so that a weak primitive can be replaced.
+(decision D7): every unaudited crate is listed here, the default key encapsulation is a hybrid
+so that a classical primitive must also break, test vectors come from upstream, and every
+lunecrypto wire format carries a suite id so that a weak primitive can be replaced.
 
 ## Dependency table
 
@@ -294,16 +551,16 @@ reported by crates.io for that version.
 | `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
 | `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-21). Not verified elsewhere. | planned (M2/M3) |
+| `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-21). Not verified elsewhere. | planned (M2/M3) |
-| `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-21). Not verified elsewhere. | planned (M2/M3) |
-| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-21). | planned (M2/M3) |
-| `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-21). | planned (M2/M3) |
-| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | planned (M2/M3) |
-| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | planned (M2/M3) |
-| `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | planned (M2/M3) |
+| `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
+| `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
+| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-21). | in use |
+| `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-21). | in use |
+| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | in use |
+| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
+| `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for the sealed box | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-21). | planned (M2/M3) |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
@@ -313,8 +570,10 @@ reported by crates.io for that version.
 
 ## Mitigations
 
-- **Hybrid by default.** Post-quantum key agreement and signatures will default to a hybrid with
-  a classical primitive (X-Wing: X25519 with ML-KEM-768), so both must break.
+- **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
+  ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
+  default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
+  below).
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -325,6 +584,57 @@ reported by crates.io for that version.
   outside its adapter module, so a backend can be swapped behind the core traits.
 - **Supply chain.** `cargo deny check` (advisories, licenses, sources, no duplicate versions)
   is part of the gate.
+
+## Unaudited post-quantum crates
+
+`ml-kem`, `ml-dsa` and `x-wing` state in their READMEs that they have never been independently
+audited (rows above). The defaults of `kem` (X-Wing) and `sign` (ML-DSA-65) run on them. What
+that means for a user of the library:
+
+- **`kem` is hybrid, `sign` is not.** If `ml-kem` has a flaw, X-Wing's X25519 half still
+  protects the shared secret. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
+  choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
+  had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
+  size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+- **X-Wing's specification is an individual Internet-Draft**
+  (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
+  The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
+  them, that is a new algorithm under a new suite id in a later format; the current one is never
+  changed silently. A modified X-Wing or ML-KEM ciphertext of the right length is not an error:
+  decapsulation returns an unrelated secret (implicit rejection), as the standards specify.
+- **Test coverage comes from upstream vectors**, vendored with a pinned commit and hash: NIST
+  ACVP and Wycheproof for ML-KEM and ML-DSA, the X-Wing draft's own vectors, Wycheproof for
+  Ed25519 and X25519, and the Argon2 reference implementation's known answers. That shows the
+  implementation matches the standard on those inputs; it is not an audit.
+
+## Strictness choices
+
+Where a standard leaves a choice, lunecrypto takes the stricter one, so that a weak input fails
+instead of giving a value that looks fine:
+
+- **X25519 refuses a low-order peer key (D46).** `kex::x25519::diffie_hellman` returns
+  `Rejected` when the shared secret would be all zeros (RFC 7748 §6.1 permits the check). The
+  X-Wing decapsulation does not apply this check, because the draft's combiner and test vectors
+  assume it does not.
+- **Ed25519 verification is strict (D47).** `sign::ed25519::verify` refuses a signature whose
+  public key or `R` has small order, and one whose `S` is not canonical, both of which some
+  other implementations accept. A signature that a less strict verifier accepts may therefore be
+  `Rejected` here. Signing is unaffected: signatures made here are standard RFC 8032
+  signatures.
+- **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
+  source gives `Error::Rng` and no signature.
+
+## Argon2id verification bounds (D43)
+
+`password::verify` does not trust the stored PHC string: it parses the string itself and refuses
+it before any Argon2 work unless the algorithm is exactly `argon2id` (version 0x13), the
+parameters are `m`, `t`, `p` only, and 8·p ≤ m ≤ 262144 KiB (256 MiB), t ≤ 16, p ≤ 16, salt 8
+to 48 bytes, hash 16 to 64 bytes, string at most 256 bytes (full table in
+[formats](formats.md)). This closes two attacks that a verifier driven by the string would
+allow: a stored string that asks for gigabytes of memory (a denial of service on the login
+path) and one that names a weaker algorithm (`argon2i`, `argon2d`). The limit has a cost: a
+string made with parameters beyond these bounds, for example m = 1 GiB, is `Rejected`, not
+verified. `password::hash` uses m = 19456 KiB, t = 2, p = 1, always inside the bounds.
 
 ## Scoped exception to the audited-crates rule (D12)
 
@@ -434,10 +744,50 @@ fn main() -> Result<(), Error> {
     assert_ne!(digest, hash::digest(b"abd"));
     let wide = hash::sha512::digest(b"abc");
     assert_eq!(wide.len(), 64);
+    let sha3 = hash::sha3_256::digest(b"abc");
+    assert_eq!(sha3.len(), 32);
+    assert_ne!(sha3, digest);
+    let blake3 = hash::blake3::digest(b"abc");
+    assert_eq!(blake3.len(), 32);
+    assert_ne!(blake3, digest);
+    assert_ne!(blake3, sha3);
     // A prefix of a digest, for display: the first four bytes.
     let short = digest.get(..4).ok_or(Error::Rejected)?;
     println!("hash: sha-256 starts with {short:02x?}");
     println!("hash: ok");
+    Ok(())
+}
+```
+
+## Store and check a password (`hash-password`)
+
+Source: `examples/hash-password/rust/main.rs`
+
+```rust
+//! Task `hash-password`: store a password, then check login attempts against it.
+
+use lunecrypto::{Error, password};
+
+fn main() -> Result<(), Error> {
+    // At sign-up: hash, and store the returned string (ASCII) with the user record.
+    let stored = password::hash(b"correct horse battery staple")?;
+    assert!(stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+
+    // At login: verify the attempt against the stored string.
+    password::verify(b"correct horse battery staple", &stored)?;
+    assert_eq!(
+        password::verify(b"Correct horse battery staple", &stored),
+        Err(Error::Rejected)
+    );
+
+    // A stored string that is malformed, another algorithm or too costly is refused the
+    // same way, before any hashing.
+    let argon2i = stored.replacen("$argon2id$", "$argon2i$", 1);
+    assert_eq!(
+        password::verify(b"correct horse battery staple", &argon2i),
+        Err(Error::Rejected)
+    );
+    println!("hash-password: ok");
     Ok(())
 }
 ```
@@ -504,6 +854,291 @@ fn main() -> Result<(), Error> {
         Err(Error::InvalidParameter)
     );
     println!("derive-keys: ok");
+    Ok(())
+}
+```
+
+## Send a shared secret to a public key (`encapsulate`)
+
+Source: `examples/encapsulate/rust/main.rs`
+
+```rust
+//! Task `encapsulate`: send a fresh shared secret to the holder of a public key (X-Wing).
+
+use lunecrypto::{Error, aead, kdf, kem};
+
+fn main() -> Result<(), Error> {
+    // The receiver generates a key pair and publishes the encapsulation key (1216 bytes).
+    let key = kem::generate_key()?;
+    let public = kem::encapsulation_key(&key);
+    assert_eq!(public.as_bytes().len(), 1216);
+
+    // The sender gets the public key as bytes, creates a secret and a ciphertext (1120 bytes)
+    // for it, and sends the ciphertext.
+    let received = kem::EncapsulationKey::try_from_slice(public.as_bytes())?;
+    let (ciphertext, sender_secret) = kem::encapsulate(&received)?;
+    assert_eq!(ciphertext.len(), 1120);
+
+    // The receiver recovers the same secret.
+    let receiver_secret = kem::decapsulate(&key, &ciphertext)?;
+    assert_eq!(receiver_secret, sender_secret);
+
+    // The secret is not a key for one use: derive one, then protect data with it.
+    let aead_key = kdf::derive(
+        sender_secret.expose_secret(),
+        b"salt",
+        b"example v1 aead",
+        32,
+    )?;
+    let aead_key = aead::Key::try_from_slice(aead_key.expose_secret())?;
+    let sealed = aead::seal(&aead_key, b"hello", b"")?;
+    let receiver_key = kdf::derive(
+        receiver_secret.expose_secret(),
+        b"salt",
+        b"example v1 aead",
+        32,
+    )?;
+    let receiver_key = aead::Key::try_from_slice(receiver_key.expose_secret())?;
+    assert_eq!(
+        aead::open(&receiver_key, &sealed, b"")?.expose_secret(),
+        b"hello"
+    );
+
+    // A modified ciphertext is not an error here: it gives a different secret, and the
+    // mismatch shows up where the secret is used (`open` is `Rejected`).
+    let mut modified = ciphertext;
+    if let Some(byte) = modified.first_mut() {
+        *byte ^= 1;
+    }
+    let other = kem::decapsulate(&key, &modified)?;
+    assert_ne!(other, sender_secret);
+    let other_key = kdf::derive(other.expose_secret(), b"salt", b"example v1 aead", 32)?;
+    let other_key = aead::Key::try_from_slice(other_key.expose_secret())?;
+    assert_eq!(
+        aead::open(&other_key, &sealed, b"").map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // A ciphertext of the wrong length is refused.
+    assert_eq!(
+        kem::decapsulate(&key, &[0u8; 5]).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("encapsulate: ok");
+    Ok(())
+}
+```
+
+## Send a shared secret to a public key with ML-KEM (`encapsulate-mlkem`)
+
+Source: `examples/encapsulate-mlkem/rust/main.rs`
+
+```rust
+//! Task `encapsulate-mlkem`: key encapsulation with plain ML-KEM, for a protocol that names it.
+
+use lunecrypto::Error;
+use lunecrypto::kem::{mlkem768, mlkem1024};
+
+fn main() -> Result<(), Error> {
+    // ML-KEM-768: 1184-byte encapsulation key, 1088-byte ciphertext.
+    let key = mlkem768::generate_key()?;
+    let public = mlkem768::encapsulation_key(&key);
+    assert_eq!(public.as_bytes().len(), 1184);
+    let (ciphertext, secret) = mlkem768::encapsulate(&public)?;
+    assert_eq!(ciphertext.len(), 1088);
+    assert_eq!(mlkem768::decapsulate(&key, &ciphertext)?, secret);
+
+    // ML-KEM-1024: 1568-byte encapsulation key, 1568-byte ciphertext.
+    let key = mlkem1024::generate_key()?;
+    let public = mlkem1024::encapsulation_key(&key);
+    assert_eq!(public.as_bytes().len(), 1568);
+    let (ciphertext, secret) = mlkem1024::encapsulate(&public)?;
+    assert_eq!(ciphertext.len(), 1568);
+    assert_eq!(mlkem1024::decapsulate(&key, &ciphertext)?, secret);
+
+    // A key that is not valid is refused before anything is drawn.
+    let bad = mlkem1024::EncapsulationKey::from_bytes([0xff; 1568]);
+    assert_eq!(
+        mlkem1024::encapsulate(&bad).map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // A modified ciphertext gives a different secret, not an error (implicit rejection).
+    let mut modified = ciphertext;
+    if let Some(byte) = modified.first_mut() {
+        *byte ^= 1;
+    }
+    assert_ne!(mlkem1024::decapsulate(&key, &modified)?, secret);
+    println!("encapsulate-mlkem: ok");
+    Ok(())
+}
+```
+
+## Sign data with a key pair (post-quantum default) (`sign`)
+
+Source: `examples/sign/rust/main.rs`
+
+```rust
+//! Task `sign`: sign a message with the default post-quantum signature (ML-DSA-65).
+
+use lunecrypto::Error;
+use lunecrypto::sign::{self, mldsa65};
+
+fn main() -> Result<(), Error> {
+    // The signer keeps the signing key; the verifier needs only the verifying key.
+    let key = sign::generate_key()?;
+    let verifying_key = sign::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = sign::sign(&key, message)?;
+    // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
+    // Ed25519 (task sign-ed25519).
+    assert_eq!(signature.len(), 3309);
+    assert_eq!(verifying_key.as_bytes().len(), 1952);
+    sign::verify(&verifying_key, message, &signature)?;
+
+    // Signing is hedged: a second signature of the same message differs, and verifies too.
+    let second = sign::sign(&key, message)?;
+    assert_ne!(signature, second);
+    sign::verify(&verifying_key, message, &second)?;
+
+    // A changed message, a changed signature or another key is refused, with no detail.
+    assert_eq!(
+        sign::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    let other = sign::verifying_key(&sign::generate_key()?);
+    assert_eq!(
+        sign::verify(&other, message, &signature),
+        Err(Error::Rejected)
+    );
+
+    // The default is exactly `sign::mldsa65`: the two interoperate.
+    mldsa65::verify(&verifying_key, message, &signature)?;
+    sign::verify(&verifying_key, message, &mldsa65::sign(&key, message)?)?;
+
+    // Keys travel as bytes: rebuild the verifying key on the other side.
+    let received = sign::VerifyingKey::try_from_slice(verifying_key.as_bytes())?;
+    sign::verify(&received, message, &signature)?;
+    println!("sign: ok");
+    Ok(())
+}
+```
+
+## Sign data with ML-DSA-87 (`sign-mldsa87`)
+
+Source: `examples/sign-mldsa87/rust/main.rs`
+
+```rust
+//! Task `sign-mldsa87`: sign a message with ML-DSA-87, for a policy that demands security
+//! category 5 or a protocol that names it.
+
+use lunecrypto::Error;
+use lunecrypto::sign::mldsa87;
+
+fn main() -> Result<(), Error> {
+    let key = mldsa87::generate_key()?;
+    let verifying_key = mldsa87::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = mldsa87::sign(&key, message)?;
+    // An ML-DSA-87 signature is 4627 bytes and a verifying key 2592.
+    assert_eq!(signature.len(), 4627);
+    assert_eq!(verifying_key.as_bytes().len(), 2592);
+    mldsa87::verify(&verifying_key, message, &signature)?;
+
+    // Signing is hedged: a second signature differs, and verifies too.
+    let second = mldsa87::sign(&key, message)?;
+    assert_ne!(signature, second);
+    mldsa87::verify(&verifying_key, message, &second)?;
+
+    // A changed message is refused, with no detail.
+    assert_eq!(
+        mldsa87::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    println!("sign-mldsa87: ok");
+    Ok(())
+}
+```
+
+## Sign data with Ed25519 (`sign-ed25519`)
+
+Source: `examples/sign-ed25519/rust/main.rs`
+
+```rust
+//! Task `sign-ed25519`: sign a message with Ed25519 and verify it.
+
+use lunecrypto::Error;
+use lunecrypto::sign::ed25519;
+
+fn main() -> Result<(), Error> {
+    // The signer keeps the signing key; the verifier needs only the verifying key.
+    let key = ed25519::generate_key()?;
+    let verifying_key = ed25519::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = ed25519::sign(&key, message)?;
+    // An Ed25519 signature is 64 bytes and a verifying key 32.
+    assert_eq!(signature.len(), 64);
+    assert_eq!(verifying_key.as_bytes().len(), 32);
+    ed25519::verify(&verifying_key, message, &signature)?;
+
+    // A changed message, a changed signature or another key is refused, with no detail.
+    assert_eq!(
+        ed25519::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    let other = ed25519::verifying_key(&ed25519::generate_key()?);
+    assert_eq!(
+        ed25519::verify(&other, message, &signature),
+        Err(Error::Rejected)
+    );
+
+    // Keys travel as bytes: rebuild the verifying key on the other side.
+    let received = ed25519::VerifyingKey::try_from_slice(verifying_key.as_bytes())?;
+    ed25519::verify(&received, message, &signature)?;
+
+    println!("sign-ed25519: ok");
+    Ok(())
+}
+```
+
+## Agree a shared secret with X25519 (`agree-x25519`)
+
+Source: `examples/agree-x25519/rust/main.rs`
+
+```rust
+//! Task `agree-x25519`: two parties compute the same X25519 shared secret.
+
+use lunecrypto::kex::x25519;
+use lunecrypto::{Error, kdf};
+
+fn main() -> Result<(), Error> {
+    // Each side keeps its secret key and sends its public key to the other.
+    let alice = x25519::generate_key()?;
+    let bob = x25519::generate_key()?;
+    let alice_public = x25519::public_key(&alice);
+    let bob_public = x25519::public_key(&bob);
+
+    let alice_shared = x25519::diffie_hellman(&alice, &bob_public)?;
+    let bob_shared = x25519::diffie_hellman(&bob, &alice_public)?;
+    assert_eq!(alice_shared, bob_shared);
+
+    // The raw secret is not a key: derive one, binding both public keys.
+    let mut info = b"example v1 session ".to_vec();
+    info.extend_from_slice(alice_public.as_bytes());
+    info.extend_from_slice(bob_public.as_bytes());
+    let session_key = kdf::derive(alice_shared.expose_secret(), b"salt", &info, 32)?;
+    assert_eq!(session_key.len(), 32);
+
+    // A public key of small order is refused, with no detail.
+    let weak = x25519::PublicKey::from_bytes([0u8; 32]);
+    assert_eq!(
+        x25519::diffie_hellman(&alice, &weak).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("agree-x25519: ok");
     Ok(())
 }
 ```

@@ -17,8 +17,15 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [Encrypt and authenticate data](docs/guide/choose.md#encrypt): You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages.
 - [Encrypt with AES-256-GCM](docs/guide/choose.md#encrypt-aes-gcm): A protocol, standard or compliance rule requires AES-256-GCM.
 - [Hash data](docs/guide/choose.md#hash): You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
+- [Store and check a password](docs/guide/choose.md#hash-password): You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it.
 - [Authenticate a message with a shared key](docs/guide/choose.md#authenticate-message): Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
 - [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
+- [Send a shared secret to a public key](docs/guide/choose.md#encapsulate): You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design.
+- [Send a shared secret to a public key with ML-KEM](docs/guide/choose.md#encapsulate-mlkem): A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568).
+- [Sign data with a key pair (post-quantum default)](docs/guide/choose.md#sign): A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes.
+- [Sign data with ML-DSA-87](docs/guide/choose.md#sign-mldsa87): A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures).
+- [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation.
+- [Agree a shared secret with X25519](docs/guide/choose.md#agree-x25519): A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret.
 - [Inject randomness in tests](docs/guide/choose.md#inject-randomness): A test needs reproducible keys and nonces, or must exercise the randomness-failure path (`Error::Rng`).
 - [Handle secrets and errors](docs/guide/choose.md#secrets-and-errors): You hold key bytes or decrypted data (`Secret`, `SecretVec`: zeroized on drop, never printed) or must act on a failure (`Error`: `Rejected`, `Rng`, `InvalidParameter`, with fixed numeric codes).
 
@@ -27,7 +34,14 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [encrypt](examples/encrypt/rust/main.rs): runnable Rust example
 - [encrypt-aes-gcm](examples/encrypt-aes-gcm/rust/main.rs): runnable Rust example
 - [hash](examples/hash/rust/main.rs): runnable Rust example
+- [hash-password](examples/hash-password/rust/main.rs): runnable Rust example
 - [authenticate-message](examples/authenticate-message/rust/main.rs): runnable Rust example
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
+- [encapsulate](examples/encapsulate/rust/main.rs): runnable Rust example
+- [encapsulate-mlkem](examples/encapsulate-mlkem/rust/main.rs): runnable Rust example
+- [sign](examples/sign/rust/main.rs): runnable Rust example
+- [sign-mldsa87](examples/sign-mldsa87/rust/main.rs): runnable Rust example
+- [sign-ed25519](examples/sign-ed25519/rust/main.rs): runnable Rust example
+- [agree-x25519](examples/agree-x25519/rust/main.rs): runnable Rust example
 - [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
 - [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example

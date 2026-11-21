@@ -1,13 +1,17 @@
-//! The AEAD box v1 goldens (D31, D37).
+//! The AEAD box v1 goldens (D31, D37) and the password PHC v1 goldens (D50).
 //!
-//! Library output = goldens file = independent Python reference output, for every case.
-//! The goldens file is frozen: a failure here means the format changed, which needs a
+//! AEAD: library output = goldens file = independent Python reference output, for every
+//! case. Password: library output = goldens file; libsodium verified every golden (the
+//! reference's `goldens_verified`, which records each verified id, password and string),
+//! and the library accepts every libsodium-made string.
+//! The goldens files are frozen: a failure here means the format changed, which needs a
 //! version bump (hard rule 9). It is never fixed by regenerating the file.
 
 use lunecrypto::Error;
 use lunecrypto::aead::{aes256gcm, xchacha20poly1305};
+use lunecrypto::password;
 use lunecrypto_core::Rng;
-use lunecrypto_testkit::goldens::{self, Case, File};
+use lunecrypto_testkit::goldens::{self, Case, File, PasswordFile};
 use lunecrypto_testkit::rng::FixedRng;
 use serde::Deserialize;
 
@@ -249,4 +253,148 @@ fn every_mutation_of_every_golden_is_rejected() -> TestResult {
     }
     assert!(checked > 10_000, "only {checked} mutations ran");
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct PasswordReference {
+    format: String,
+    reference: String,
+    goldens_verified: Vec<PasswordReferenceCase>,
+    cases: Vec<PasswordReferenceCase>,
+}
+
+#[derive(Deserialize)]
+struct PasswordReferenceCase {
+    id: String,
+    password: String,
+    phc: String,
+}
+
+fn load_password_goldens() -> Result<(String, PasswordFile), String> {
+    let path = goldens::password_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = serde_json::from_str(&text).map_err(|e| format!("password goldens: {e}"))?;
+    Ok((text, file))
+}
+
+#[test]
+fn the_password_file_is_what_the_library_writes() -> TestResult {
+    let (text, file) = load_password_goldens()?;
+    let regenerated = goldens::generate_password().map_err(|e| e.to_string())?;
+    assert_eq!(
+        regenerated, file,
+        "the library no longer produces the password goldens"
+    );
+    assert_eq!(
+        goldens::password_to_text(&regenerated)?,
+        text,
+        "the password file text is not what write-goldens writes"
+    );
+    assert_eq!(file.format, "password_phc_v1");
+    assert_eq!(file.cases.len(), 4);
+    for case in &file.cases {
+        let password = bytes("password", &case.password)?;
+        // The salt is the first 16 bytes of `FixedRng(seed)`, read from the Rng directly.
+        let mut rng = FixedRng::new(
+            bytes("seed", &case.seed)?
+                .try_into()
+                .map_err(|_| format!("{}: the seed is not 32 bytes", case.id))?,
+        );
+        let mut salt = [0u8; 16];
+        rng.try_fill_bytes(&mut salt).map_err(|e| e.to_string())?;
+        let salt_b64 = case.phc.split('$').nth(4).ok_or("no salt field")?;
+        assert_eq!(
+            b64_decode(salt_b64).as_deref(),
+            Some(&salt[..]),
+            "{}: salt",
+            case.id
+        );
+        assert!(
+            case.phc.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{}",
+            case.id
+        );
+        assert_eq!(
+            password::verify(&password, &case.phc),
+            Ok(()),
+            "{}",
+            case.id
+        );
+        let mut wrong = password.clone();
+        wrong.push(b'x');
+        assert_eq!(
+            password::verify(&wrong, &case.phc),
+            Err(Error::Rejected),
+            "{}",
+            case.id
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn libsodium_verified_the_goldens_and_the_library_accepts_libsodium() -> TestResult {
+    let (_, file) = load_password_goldens()?;
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/password_phc.out.json");
+    let reference: PasswordReference = serde_json::from_str(
+        &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+    )
+    .map_err(|e| format!("reference output: {e}"))?;
+    assert_eq!(reference.format, "password_phc_v1");
+    assert_eq!(reference.reference, "password_phc.py");
+    // The strings libsodium verified are the strings in the goldens file, in order: the
+    // reference output records each golden's id, password and PHC string, not a count.
+    let verified: Vec<(&str, &str, &str)> = reference
+        .goldens_verified
+        .iter()
+        .map(|c| (c.id.as_str(), c.password.as_str(), c.phc.as_str()))
+        .collect();
+    let goldens: Vec<(&str, &str, &str)> = file
+        .cases
+        .iter()
+        .map(|c| (c.id.as_str(), c.password.as_str(), c.phc.as_str()))
+        .collect();
+    assert_eq!(
+        verified, goldens,
+        "libsodium verified different strings than the goldens file holds"
+    );
+    assert!(!goldens.is_empty());
+    // 4 passwords at 32 bytes, and the ascii password at 16 and 48.
+    assert_eq!(reference.cases.len(), 6);
+    for case in &reference.cases {
+        let password = bytes("password", &case.password)?;
+        assert_eq!(
+            password::verify(&password, &case.phc),
+            Ok(()),
+            "{}",
+            case.id
+        );
+        let mut wrong = password.clone();
+        wrong.push(b'x');
+        assert_eq!(
+            password::verify(&wrong, &case.phc),
+            Err(Error::Rejected),
+            "{}",
+            case.id
+        );
+    }
+    Ok(())
+}
+
+/// Decodes unpadded standard base64 (the PHC salt field); `None` outside the alphabet.
+fn b64_decode(text: &str) -> Option<Vec<u8>> {
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes() {
+        let value = B64.iter().position(|b| *b == c)?;
+        acc = (acc << 6) | u32::try_from(value).ok()?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((acc >> bits) & 0xff).ok()?);
+        }
+    }
+    Some(out)
 }
