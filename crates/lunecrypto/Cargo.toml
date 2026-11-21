@@ -8,6 +8,11 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+lunecrypto-core.workspace = true
+lunecrypto-backend-rustcrypto.workspace = true
+
+[dev-dependencies]
+lunecrypto-testkit.workspace = true
 
 [lints]
 workspace = true

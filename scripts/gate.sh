@@ -1,11 +1,15 @@
 #!/bin/bash
 # The gate: the same chain locally and in CI. Run from the repo root.
+# Later steps append their own lines (vectors, doc-contract, docs --check, examples).
 set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                   # includes doctests
-cargo build --workspace --target wasm32-unknown-unknown  # the no_std/WASM claim, proven not assumed
+# The no_std/WASM claim, proven not assumed: core, backend and facade (xtask and testkit are std).
+cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --target wasm32-unknown-unknown
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-if [ -x scripts/check-boundaries.sh ]; then scripts/check-boundaries.sh; fi   # appears with the first plan
+cargo +1.91.0 check --workspace                          # MSRV (D8, D36), proven not assumed
+cargo deny check                                         # advisories, bans, licenses, sources (D35)
+if [ -x scripts/check-boundaries.sh ]; then scripts/check-boundaries.sh; fi   # appears with step 7
 # Secret scan on staged changes; CI has no staged diff and no gitleaks, so it is local only.
 if [ -z "${CI:-}" ] && command -v gitleaks >/dev/null; then scripts/check-secrets.sh; fi
