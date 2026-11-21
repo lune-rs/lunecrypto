@@ -14,7 +14,7 @@ use lunecrypto_core::sign::{
     MlDsa65SigningKey, MlDsa65VerifyingKey, MlDsa87SigningKey, MlDsa87VerifyingKey, SignatureScheme,
 };
 use lunecrypto_core::{Error, Rng};
-use ml_dsa::{EncodedVerifyingKey, ExpandedSigningKey, MlDsaParams, Signature, VerifyingKey};
+use ml_dsa::{EncodedVerifyingKey, ExpandedSigningKey, MlDsaParams, Seed, Signature, VerifyingKey};
 use zeroize::Zeroize as _;
 
 use crate::rng::bridge::seeded;
@@ -83,11 +83,12 @@ pub struct MlDsa65;
 #[derive(Debug, Clone, Copy)]
 pub struct MlDsa87;
 
-/// Rebuilds the vendor signing key from the seed, wiping the stack copy.
+/// Rebuilds the vendor signing key from the seed. The vendor seed value is the one copy
+/// made here (the vendor takes it by reference), and it is wiped before returning.
 fn vendor_key<P: MlDsaParams>(seed: &[u8; 32]) -> ExpandedSigningKey<P> {
-    let mut copy = *seed;
-    let key = ExpandedSigningKey::<P>::from_seed(&copy.into());
-    copy.zeroize();
+    let mut vendor_seed = Seed::from(*seed);
+    let key = ExpandedSigningKey::<P>::from_seed(&vendor_seed);
+    vendor_seed.zeroize();
     key
 }
 
@@ -199,7 +200,7 @@ mod tests {
     use lunecrypto_testkit::vectors;
     use lunecrypto_testkit::wycheproof::{self, MlDsaCase};
     use ml_dsa::common::rand_core::{TryCryptoRng, TryRng};
-    use ml_dsa::{EncodedSignature, ExpandedSigningKeyBytes, Seed};
+    use ml_dsa::{EncodedSignature, ExpandedSigningKeyBytes};
 
     use super::*;
 

@@ -148,7 +148,9 @@ impl Kem for MlKem1024 {
     }
 }
 
-/// Rebuilds a vendor decapsulation key from the 64-byte seed, wiping the stack copy.
+/// Rebuilds a vendor decapsulation key from the 64-byte seed, wiping the stack copy. The
+/// vendor takes its seed by value (no by-reference constructor exists), so the moved value
+/// is the vendor's to drop; this function owns and wipes only `copy`.
 fn vendor_key<K: From<ml_kem::Seed>>(seed: &[u8; 64]) -> K {
     let mut copy = *seed;
     let key = K::from(copy.into());
