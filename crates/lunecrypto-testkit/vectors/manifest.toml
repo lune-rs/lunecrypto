@@ -295,3 +295,34 @@ url = "https://raw.githubusercontent.com/P-H-C/phc-winner-argon2/f57e61e19229e23
 commit = "f57e61e19229e23c4445b85494dbf7c07de721cb"
 sha256 = "ac36638bcfcedb75441a5daeeaf4ef75b565911712583c272830e9fa7fddb590"
 license = "CC0-1.0 OR Apache-2.0"
+
+# X-Wing KAT. D49 named the draft repo's spec/test-vectors.json, but that repo's LICENSE.md
+# grants no redistribution right (GitHub: NOASSERTION), so the file is vendored from the
+# x-wing 0.1.1 crate's repository instead (RustCrypto/KEMs, tag x-wing/v0.1.1 = 086c295975026cc9fcecc508f38cdcb9a08d4906,
+# the commit recorded in the crate's .cargo_vcs_info.json). Its 3 vectors are
+# content-identical to draft-connolly-cfrg-xwing-kem @ 984c2f7a93b8f8d8f8073ebb53f9f4ce50b5babd
+# spec/test-vectors.json (compared as sorted JSON; the bytes differ only in formatting).
+
+[[file]]
+path = "xwing/test-vectors.json"
+source = "xwing-rustcrypto"
+url = "https://raw.githubusercontent.com/RustCrypto/KEMs/086c295975026cc9fcecc508f38cdcb9a08d4906/x-wing/tests/test-vectors.json"
+commit = "086c295975026cc9fcecc508f38cdcb9a08d4906"
+sha256 = "a8726596f4c7629590f727b1bbeb483f6932292fbf5fd85c9cbb803190014f00"
+license = "Apache-2.0 OR MIT"
+
+[[file]]
+path = "xwing/LICENSE-APACHE"
+source = "xwing-rustcrypto"
+url = "https://raw.githubusercontent.com/RustCrypto/KEMs/086c295975026cc9fcecc508f38cdcb9a08d4906/x-wing/LICENSE-APACHE"
+commit = "086c295975026cc9fcecc508f38cdcb9a08d4906"
+sha256 = "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+license = "Apache-2.0 (licence text)"
+
+[[file]]
+path = "xwing/LICENSE-MIT"
+source = "xwing-rustcrypto"
+url = "https://raw.githubusercontent.com/RustCrypto/KEMs/086c295975026cc9fcecc508f38cdcb9a08d4906/x-wing/LICENSE-MIT"
+commit = "086c295975026cc9fcecc508f38cdcb9a08d4906"
+sha256 = "d0fb27c23e807f1fc6f506d161984b294a1f05c9888ae31f056d1712685948ad"
+license = "MIT (licence text)"
