@@ -2,7 +2,8 @@
 //!
 //! AEAD: library output = goldens file = independent Python reference output, for every
 //! case. Password: library output = goldens file; libsodium verified every golden (the
-//! reference's `goldens_verified`), and the library accepts every libsodium-made string.
+//! reference's `goldens_verified`, which records each verified id, password and string),
+//! and the library accepts every libsodium-made string.
 //! The goldens files are frozen: a failure here means the format changed, which needs a
 //! version bump (hard rule 9). It is never fixed by regenerating the file.
 
@@ -258,7 +259,7 @@ fn every_mutation_of_every_golden_is_rejected() -> TestResult {
 struct PasswordReference {
     format: String,
     reference: String,
-    goldens_verified: usize,
+    goldens_verified: Vec<PasswordReferenceCase>,
     cases: Vec<PasswordReferenceCase>,
 }
 
@@ -342,7 +343,23 @@ fn libsodium_verified_the_goldens_and_the_library_accepts_libsodium() -> TestRes
     .map_err(|e| format!("reference output: {e}"))?;
     assert_eq!(reference.format, "password_phc_v1");
     assert_eq!(reference.reference, "password_phc.py");
-    assert_eq!(reference.goldens_verified, file.cases.len());
+    // The strings libsodium verified are the strings in the goldens file, in order: the
+    // reference output records each golden's id, password and PHC string, not a count.
+    let verified: Vec<(&str, &str, &str)> = reference
+        .goldens_verified
+        .iter()
+        .map(|c| (c.id.as_str(), c.password.as_str(), c.phc.as_str()))
+        .collect();
+    let goldens: Vec<(&str, &str, &str)> = file
+        .cases
+        .iter()
+        .map(|c| (c.id.as_str(), c.password.as_str(), c.phc.as_str()))
+        .collect();
+    assert_eq!(
+        verified, goldens,
+        "libsodium verified different strings than the goldens file holds"
+    );
+    assert!(!goldens.is_empty());
     // 4 passwords at 32 bytes, and the ascii password at 16 and 48.
     assert_eq!(reference.cases.len(), 6);
     for case in &reference.cases {

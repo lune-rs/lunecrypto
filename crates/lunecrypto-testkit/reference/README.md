@@ -26,8 +26,9 @@ format version (hard rule 9). Do not regenerate them as a fix.
 D50), through PyNaCl only:
 
 - every string of `../goldens/password_phc_v1.json` verifies with libsodium's
-  `crypto_pwhash_str_verify` for its password, and not for a wrong one (the count is
-  written as `goldens_verified`);
+  `crypto_pwhash_str_verify` for its password, and not for a wrong one (each verified
+  golden's id, password and string is written as `goldens_verified`, and the Rust test
+  compares that list with the goldens file);
 - it writes libsodium-made strings for the library to accept: the raw libsodium Argon2id
   output (`crypto_pwhash`, a fixed salt, `OPSLIMIT_INTERACTIVE`/`MEMLIMIT_INTERACTIVE`,
   i.e. m = 65536 KiB, t = 2, p = 1) in the PHC format, each verified by libsodium before
