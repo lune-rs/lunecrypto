@@ -51,7 +51,8 @@ use crate::rng::{OsRng, Rng};
 /// # Errors
 ///
 /// [`Error::Rng`] if the operating system's randomness source failed; nothing is hashed
-/// then. [`Error::InvalidParameter`] only for a password longer than 2^32 − 1 bytes.
+/// then. [`Error::InvalidParameter`] for a password longer than 2^32 − 1 bytes, or if the
+/// working memory (about 19 MiB) cannot be reserved.
 ///
 /// # Security
 ///
@@ -80,7 +81,8 @@ pub fn hash(password: &[u8]) -> Result<String, Error> {
 /// # Errors
 ///
 /// [`Error::Rng`] if `rng` failed, whatever error it returned; nothing is hashed then.
-/// [`Error::InvalidParameter`] only for a password longer than 2^32 − 1 bytes.
+/// [`Error::InvalidParameter`] for a password longer than 2^32 − 1 bytes, or if the working
+/// memory (about 19 MiB) cannot be reserved.
 ///
 /// # Security
 ///

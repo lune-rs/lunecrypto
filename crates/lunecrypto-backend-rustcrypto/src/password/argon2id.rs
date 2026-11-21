@@ -4,7 +4,7 @@
 //! the tests). Verification never lets the stored string choose anything (D43): lunecrypto parses the string itself
 //! ([`parse`], pure, no hashing), refuses every field outside its rules and the caller's
 //! [`VerifyBounds`], builds the vendor `Params` from its own validated integers, runs
-//! `hash_password_into` with the decoded salt, and compares in constant time. The vendor's
+//! `hash_password_into_with_memory` with the decoded salt, and compares in constant time. The vendor's
 //! PHC verifier and its params-from-string conversion are never called: the first lets
 //! the string pick the algorithm and the memory cost, the second reads the string's own
 //! numbers.
