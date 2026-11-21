@@ -1,0 +1,14 @@
+/target
+**/*.rs.bk
+.DS_Store
+# Agent docs live in the private store, linked in as .agent/
+.agent
+AGENTS.md
+CLAUDE.md
+.claude/
+# local agent/config state - never commit
+CLAUDE.local.md
+.claude/settings.local.json
+# secrets - keep the example, ignore the rest
+.env*
+!.env.example

@@ -1,0 +1,15 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install   # installs what rust-toolchain.toml names (components + wasm target)
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/gate.sh

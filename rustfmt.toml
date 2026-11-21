@@ -1,0 +1,3 @@
+# Default rustfmt style. That is the convention; stating it here stops it being
+# re-litigated per crate.
+edition = "2024"
