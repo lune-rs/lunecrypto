@@ -11,8 +11,11 @@ cover the rest.
   cryptography crate such as `sha2` or `chacha20poly1305`.
 - **Start from the default function.** `aead::seal` and `aead::open` (XChaCha20-Poly1305),
   `hash::digest` (SHA-256), `mac::compute` and `mac::verify` (HMAC-SHA-256), `kdf::derive`
-  (HKDF-SHA-256). They are the recommended algorithms, and the explicit submodules exist only for
-  protocols that name an algorithm.
+  (HKDF-SHA-256), `password::hash` and `password::verify` (Argon2id), `kem::encapsulate` and
+  `kem::decapsulate` (X-Wing, a hybrid of X25519 and ML-KEM-768), `sign::sign` and
+  `sign::verify` (ML-DSA-65). They are the recommended algorithms, and the explicit submodules
+  exist only for protocols that name an algorithm. `kex` has no default function yet: it offers
+  raw X25519 (`kex::x25519`) only.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -33,6 +36,33 @@ cover the rest.
   function, which uses `OsRng`.
 - **Store the box as it is.** The output of `seal` is self-describing (version, suite, nonce,
   ciphertext, tag). Keep and transmit it whole; see [formats](formats.md).
+- **Store a password with `password::hash`, and keep the string it returns as it is.** It is a
+  standard Argon2id PHC string that holds the salt and the costs. Check a login attempt with
+  `password::verify`, which refuses any stored string outside its bounds (see
+  [formats](formats.md)). Do not edit the string or build one by hand.
+- **Use a KEM's shared secret only through a KDF or an AEAD.** `kem::encapsulate` and
+  `kem::decapsulate` give 32 bytes of key material, not a ready key for a protocol. Derive keys
+  with `kdf::derive`, and put your protocol context (for example the ciphertext and both public
+  keys) and one purpose per key in `info`. A modified ciphertext
+  does not make `decapsulate` fail: it gives a different secret (implicit rejection), so the
+  mismatch must show up in the next authenticated step, as `Rejected` from `open`.
+- **Check where a `VerifyingKey` came from before you trust a signature.** `verify` proves that
+  the holder of the matching signing key made the message, not who that holder is. Take the
+  verifying key from a channel you already trust (a pinned key, a certificate chain you check,
+  your own database), never from the message that it verifies. The same goes for an
+  `EncapsulationKey` and an X25519 `PublicKey`.
+- **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
+  signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
+  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Pick
+  `sign::ed25519` (64-byte signatures, 32-byte keys) when size matters (tokens, QR codes,
+  constrained links), when a verifier you do not control accepts only Ed25519, or when an audited
+  classical implementation is required; it is not post-quantum. Use `sign::mldsa87` when a
+  protocol names security category 5. There is no hybrid signature in this release.
+- **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
+  nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
+  (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
+  `diffie_hellman` returns `Rejected` when the peer key is of small order (an all-zero secret);
+  do not retry with another key to get past it.
 
 ## Never
 
@@ -42,10 +72,17 @@ cover the rest.
   exports raw bytes: use it only where bytes must leave the type.
 - **Never compare tags or secrets with `==` on raw bytes.** Use `mac::verify`, `Tag`'s own equality,
   or the equality of `Secret` and `SecretVec`, which is constant-time.
+- **Never use a KEM's shared secret, or the output of `diffie_hellman`, directly as a key.** Both
+  are raw secrets, not keys for a particular use. Pass them through `kdf::derive` with an `info`
+  that names the purpose.
+- **Never assume a signature or a key from the wire is valid because it parsed.** Key types check
+  only length when built; the real check happens in `verify`, `encapsulate` and `diffie_hellman`
+  and fails with `Rejected`. Never skip those calls.
 - **Never use the box as a key commitment.** A box is not key-committing: one box can be crafted to
   open under two keys. Where the key itself must be bound to the data, add a separate commitment.
 - **Never use a hash or a MAC to protect a password, and never derive a key from a password with
-  HKDF.** None of them is a password hash, and this release has none.
+  HKDF.** None of them is a password hash: use `password::hash`. It returns a string to store,
+  not a key; this release has no function that derives an encryption key from a password.
 - **Never use an injected `Rng` outside tests.** A predictable source makes every key and nonce
   drawn from it predictable.
 - **Never use the SPI traits as application API.** The SPI traits in `lunecrypto-core`

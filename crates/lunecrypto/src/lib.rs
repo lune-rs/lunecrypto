@@ -12,10 +12,10 @@
 //! | Hash data | [`hash`] | [`hash::digest`] |
 //! | Authenticate a message with a shared key | [`mac`] | [`mac::compute`] / [`mac::verify`] |
 //! | Derive keys from a secret | [`kdf`] | [`kdf::derive`] |
-//! | Store and check a password | [`password`] | [`password::hash`] / [`password::verify`] |
-//! | Send a shared secret to a public key | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
-//! | Sign data with a key pair | [`sign`] | [`sign::sign`] / [`sign::verify`] |
-//! | Agree a shared secret (raw X25519) | [`kex`] | [`kex::x25519`] |
+//! | Store and check a password (Argon2id) | [`password`] | [`password::hash`] / [`password::verify`] |
+//! | Send a shared secret to a public key (X-Wing, hybrid post-quantum) | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
+//! | Sign data with a key pair (ML-DSA-65; Ed25519 in [`sign::ed25519`]) | [`sign`] | [`sign::sign`] / [`sign::verify`] |
+//! | Agree a shared secret (raw X25519, no default yet) | [`kex`] | [`kex::x25519`] |
 //! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
 //!
 //! # The default signature

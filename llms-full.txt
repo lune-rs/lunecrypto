@@ -19,8 +19,11 @@ cover the rest.
   cryptography crate such as `sha2` or `chacha20poly1305`.
 - **Start from the default function.** `aead::seal` and `aead::open` (XChaCha20-Poly1305),
   `hash::digest` (SHA-256), `mac::compute` and `mac::verify` (HMAC-SHA-256), `kdf::derive`
-  (HKDF-SHA-256). They are the recommended algorithms, and the explicit submodules exist only for
-  protocols that name an algorithm.
+  (HKDF-SHA-256), `password::hash` and `password::verify` (Argon2id), `kem::encapsulate` and
+  `kem::decapsulate` (X-Wing, a hybrid of X25519 and ML-KEM-768), `sign::sign` and
+  `sign::verify` (ML-DSA-65). They are the recommended algorithms, and the explicit submodules
+  exist only for protocols that name an algorithm. `kex` has no default function yet: it offers
+  raw X25519 (`kex::x25519`) only.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -41,6 +44,33 @@ cover the rest.
   function, which uses `OsRng`.
 - **Store the box as it is.** The output of `seal` is self-describing (version, suite, nonce,
   ciphertext, tag). Keep and transmit it whole; see [formats](formats.md).
+- **Store a password with `password::hash`, and keep the string it returns as it is.** It is a
+  standard Argon2id PHC string that holds the salt and the costs. Check a login attempt with
+  `password::verify`, which refuses any stored string outside its bounds (see
+  [formats](formats.md)). Do not edit the string or build one by hand.
+- **Use a KEM's shared secret only through a KDF or an AEAD.** `kem::encapsulate` and
+  `kem::decapsulate` give 32 bytes of key material, not a ready key for a protocol. Derive keys
+  with `kdf::derive`, and put your protocol context (for example the ciphertext and both public
+  keys) and one purpose per key in `info`. A modified ciphertext
+  does not make `decapsulate` fail: it gives a different secret (implicit rejection), so the
+  mismatch must show up in the next authenticated step, as `Rejected` from `open`.
+- **Check where a `VerifyingKey` came from before you trust a signature.** `verify` proves that
+  the holder of the matching signing key made the message, not who that holder is. Take the
+  verifying key from a channel you already trust (a pinned key, a certificate chain you check,
+  your own database), never from the message that it verifies. The same goes for an
+  `EncapsulationKey` and an X25519 `PublicKey`.
+- **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
+  signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
+  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Pick
+  `sign::ed25519` (64-byte signatures, 32-byte keys) when size matters (tokens, QR codes,
+  constrained links), when a verifier you do not control accepts only Ed25519, or when an audited
+  classical implementation is required; it is not post-quantum. Use `sign::mldsa87` when a
+  protocol names security category 5. There is no hybrid signature in this release.
+- **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
+  nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
+  (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
+  `diffie_hellman` returns `Rejected` when the peer key is of small order (an all-zero secret);
+  do not retry with another key to get past it.
 
 ## Never
 
@@ -50,10 +80,17 @@ cover the rest.
   exports raw bytes: use it only where bytes must leave the type.
 - **Never compare tags or secrets with `==` on raw bytes.** Use `mac::verify`, `Tag`'s own equality,
   or the equality of `Secret` and `SecretVec`, which is constant-time.
+- **Never use a KEM's shared secret, or the output of `diffie_hellman`, directly as a key.** Both
+  are raw secrets, not keys for a particular use. Pass them through `kdf::derive` with an `info`
+  that names the purpose.
+- **Never assume a signature or a key from the wire is valid because it parsed.** Key types check
+  only length when built; the real check happens in `verify`, `encapsulate` and `diffie_hellman`
+  and fails with `Rejected`. Never skip those calls.
 - **Never use the box as a key commitment.** A box is not key-committing: one box can be crafted to
   open under two keys. Where the key itself must be bound to the data, add a separate commitment.
 - **Never use a hash or a MAC to protect a password, and never derive a key from a password with
-  HKDF.** None of them is a password hash, and this release has none.
+  HKDF.** None of them is a password hash: use `password::hash`. It returns a string to store,
+  not a key; this release has no function that derives an encryption key from a password.
 - **Never use an injected `Rng` outside tests.** A predictable source makes every key and nonce
   drawn from it predictable.
 - **Never use the SPI traits as application API.** The SPI traits in `lunecrypto-core`
@@ -388,6 +425,81 @@ The format is checked by `crates/lunecrypto-testkit/goldens/aead_box_v1.json`, w
 independent Python implementation (`reference/aead_box_v1.py`) reproduces byte for byte. The
 goldens are frozen: a change to the format needs a new version byte, never a regenerated file.
 
+## Encodings of the asymmetric primitives and passwords (M2)
+
+The signature, key-encapsulation, key-agreement and password modules add **no lunecrypto wire
+format and no suite id**. Every key, signature and ciphertext they read or write is the
+standard encoding of its algorithm, so the bytes interoperate with any implementation of that
+standard, and nothing here is versioned by lunecrypto. (A format that wraps these bytes, such as
+a sealed box, arrives with its own version byte and suite ids in a later milestone.)
+
+| Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
+|---|---|---|---|---|
+| `sign::ed25519` | 32-byte seed | 32 bytes | 64 bytes, `R ‖ S` | RFC 8032 (empty context) |
+| `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
+| `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
+| `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
+| `kem::mlkem1024` | 64-byte seed `d ‖ z` | 1568 bytes | 1568 bytes | FIPS 203, ML-KEM-1024 |
+| `kem::xwing` (default `kem`) | 32-byte seed | 1216 bytes | 1120 bytes | draft-connolly-cfrg-xwing-kem-11 |
+| `kex::x25519` | 32 bytes | 32 bytes | (shared secret, 32 bytes) | RFC 7748 |
+
+- **Secret keys are seeds.** A signing or decapsulation key is the short seed the standard
+  derives the full key from (the FIPS 203 and FIPS 204 seed forms, the RFC 8032 and RFC 7748
+  32-byte secret, the X-Wing 32-byte seed), not the expanded private-key encoding. The library
+  rebuilds the full key from the seed on every call. Keys written in an expanded private-key
+  form are not read.
+- **Public keys, signatures and ciphertexts are the standard byte strings**, with no length
+  prefix or header added. Building a key type checks only the length; the full check runs when
+  the key is used (`verify`, `encapsulate`, `diffie_hellman`) and fails with `Rejected`: the
+  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding.
+- **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
+  per signature, so two signatures of one message differ and both verify). The pure ML-DSA
+  signature is meant; HashML-DSA (a pre-hashed message) is not offered.
+- **Ed25519** is the pure algorithm of RFC 8032 (no context, no pre-hash) and is deterministic.
+  `verify` is strict: it refuses a small-order public key or `R` and a non-canonical `S`.
+- **X-Wing** follows the individual Internet-Draft draft-connolly-cfrg-xwing-kem (latest version
+  -11 when this page was written). Its test vectors are identical to the draft repository's
+  current ones (checked when they were vendored), although the `x-wing` crate's README names an
+  earlier draft number (06): the test vectors are the evidence that the bytes match, not the
+  number. If a later draft changes the bytes, that is a new algorithm and a new suite id, never a
+  silent change.
+- **A KEM ciphertext of the wrong length is `Rejected`; one of the right length that was
+  modified is not**: `decapsulate` returns a different secret (implicit rejection).
+- **X25519**: `diffie_hellman` returns `Rejected` when the result would be all zeros (a
+  low-order peer key, RFC 7748 §6.1).
+
+### Password strings: PHC
+
+`password::hash` writes, and `password::verify` reads, one ASCII string in the PHC format of
+Argon2id (RFC 9106, version 0x13), the same format libsodium and the reference implementation
+use:
+
+```
+$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
+```
+
+`<salt>` (16 random bytes) and `<hash>` (32 bytes) are standard-alphabet base64 without
+padding. The defaults are m = 19456 KiB, t = 2, p = 1.
+
+`verify` treats the string as stored data that an attacker may have changed, so it does not let
+the string choose the algorithm or the cost. It accepts a string only if all of this holds, and
+checks it before any Argon2 work; anything else is `Rejected`:
+
+| Field | Accepted |
+|---|---|
+| whole string | at most 256 bytes; exactly the six `$`-separated fields above (no whitespace, no trailing `$`) |
+| identifier | exactly `argon2id` (`argon2i`, `argon2d` and any other case are refused) |
+| version | `v=19` present |
+| parameters | exactly `m`, `t`, `p`, each once, in any order, as plain decimal digits (no sign, no leading zero); no `keyid`, no `data`, no other key |
+| cost | 8·p ≤ m ≤ 262144 KiB (256 MiB), 1 ≤ t ≤ 16, 1 ≤ p ≤ 16 |
+| salt | 8 to 48 bytes, canonical unpadded base64 |
+| hash | 16 to 64 bytes, canonical unpadded base64 |
+
+A string that fits these rules verifies whichever tool wrote it (the checked-in
+`password_phc.out.json` holds libsodium-made strings the tests verify). The input type is
+`&str`, so non-UTF-8 bytes cannot reach the parser. The defaults of a later release verify as
+long as they fit these bounds; changing a bound is a documented behaviour change.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -404,7 +516,8 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 
-Later milestones add ids here in the same commit that adds the algorithm.
+M2 adds no id: its algorithms have no lunecrypto format. Later milestones add ids here in the
+same commit that adds the algorithm.
 
 ---
 
@@ -421,9 +534,9 @@ a row marked `in use` for a crate that is absent, a wrong version).
 lunecrypto is a thin wrapper over these crates. It does not implement a cipher, a hash or a
 signature itself, and the facade (`lunecrypto`) is the only API an application imports.
 Several crates below have no independent audit. The user accepted that with mitigations
-(decision D7): every unaudited crate is listed here, defaults will be hybrid so that a classical
-primitive must also break, test vectors come from upstream, and every wire format carries a
-suite id so that a weak primitive can be replaced.
+(decision D7): every unaudited crate is listed here, the default key encapsulation is a hybrid
+so that a classical primitive must also break, test vectors come from upstream, and every
+lunecrypto wire format carries a suite id so that a weak primitive can be replaced.
 
 ## Dependency table
 
@@ -457,8 +570,10 @@ reported by crates.io for that version.
 
 ## Mitigations
 
-- **Hybrid by default.** Post-quantum key agreement and signatures will default to a hybrid with
-  a classical primitive (X-Wing: X25519 with ML-KEM-768), so both must break.
+- **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
+  ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
+  default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
+  below).
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -469,6 +584,57 @@ reported by crates.io for that version.
   outside its adapter module, so a backend can be swapped behind the core traits.
 - **Supply chain.** `cargo deny check` (advisories, licenses, sources, no duplicate versions)
   is part of the gate.
+
+## Unaudited post-quantum crates
+
+`ml-kem`, `ml-dsa` and `x-wing` state in their READMEs that they have never been independently
+audited (rows above). The defaults of `kem` (X-Wing) and `sign` (ML-DSA-65) run on them. What
+that means for a user of the library:
+
+- **`kem` is hybrid, `sign` is not.** If `ml-kem` has a flaw, X-Wing's X25519 half still
+  protects the shared secret. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
+  choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
+  had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
+  size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+- **X-Wing's specification is an individual Internet-Draft**
+  (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
+  The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
+  them, that is a new algorithm under a new suite id in a later format; the current one is never
+  changed silently. A modified X-Wing or ML-KEM ciphertext of the right length is not an error:
+  decapsulation returns an unrelated secret (implicit rejection), as the standards specify.
+- **Test coverage comes from upstream vectors**, vendored with a pinned commit and hash: NIST
+  ACVP and Wycheproof for ML-KEM and ML-DSA, the X-Wing draft's own vectors, Wycheproof for
+  Ed25519 and X25519, and the Argon2 reference implementation's known answers. That shows the
+  implementation matches the standard on those inputs; it is not an audit.
+
+## Strictness choices
+
+Where a standard leaves a choice, lunecrypto takes the stricter one, so that a weak input fails
+instead of giving a value that looks fine:
+
+- **X25519 refuses a low-order peer key (D46).** `kex::x25519::diffie_hellman` returns
+  `Rejected` when the shared secret would be all zeros (RFC 7748 §6.1 permits the check). The
+  X-Wing decapsulation does not apply this check, because the draft's combiner and test vectors
+  assume it does not.
+- **Ed25519 verification is strict (D47).** `sign::ed25519::verify` refuses a signature whose
+  public key or `R` has small order, and one whose `S` is not canonical, both of which some
+  other implementations accept. A signature that a less strict verifier accepts may therefore be
+  `Rejected` here. Signing is unaffected: signatures made here are standard RFC 8032
+  signatures.
+- **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
+  source gives `Error::Rng` and no signature.
+
+## Argon2id verification bounds (D43)
+
+`password::verify` does not trust the stored PHC string: it parses the string itself and refuses
+it before any Argon2 work unless the algorithm is exactly `argon2id` (version 0x13), the
+parameters are `m`, `t`, `p` only, and 8·p ≤ m ≤ 262144 KiB (256 MiB), t ≤ 16, p ≤ 16, salt 8
+to 48 bytes, hash 16 to 64 bytes, string at most 256 bytes (full table in
+[formats](formats.md)). This closes two attacks that a verifier driven by the string would
+allow: a stored string that asks for gigabytes of memory (a denial of service on the login
+path) and one that names a weaker algorithm (`argon2i`, `argon2d`). The limit has a cost: a
+string made with parameters beyond these bounds, for example m = 1 GiB, is `Rejected`, not
+verified. `password::hash` uses m = 19456 KiB, t = 2, p = 1, always inside the bounds.
 
 ## Scoped exception to the audited-crates rule (D12)
 
