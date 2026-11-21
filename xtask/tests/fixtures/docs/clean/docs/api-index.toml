@@ -1,0 +1,10 @@
+[[task]]
+id = "hello"
+title = "Say hello"
+when = "You want a greeting. Really."
+not_when = "You want a farewell."
+rust = ["greet::hello", "Thing"]
+example_rust = "examples/hello/rust/main.rs"
+
+[advanced]
+items = ["greet::bye"]

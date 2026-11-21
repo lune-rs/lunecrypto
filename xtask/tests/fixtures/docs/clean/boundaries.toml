@@ -1,0 +1,18 @@
+[[member]]
+name = "lunecrypto"
+deps = []
+dev_deps = []
+
+[[vendor]]
+crate = "sha2"
+owner = "backend"
+module = "hash"
+
+[[vendor]]
+crate = "sha3"
+owner = "backend"
+module = "hash3"
+
+[[support]]
+crate = "zeroize"
+owners = ["backend"]

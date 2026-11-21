@@ -1,0 +1,123 @@
+# The task index: one row per task, the single source for llms.txt, llms-full.txt and
+# docs/guide/choose.md (plan D34, roadmap D18). `cargo xtask docs` generates them;
+# `cargo xtask docs --check` fails when a generated file is stale, when a public facade item is
+# in no task and not under [advanced], when a path here is not a public facade item, or when an
+# example is missing or not registered as an [[example]] of the facade.
+#
+# `rust` lists facade paths relative to the crate root (`aead::seal` is `lunecrypto::aead::seal`).
+# `example_rust` is a repo-relative path; M4 adds the Go, TypeScript and C examples beside it.
+
+# PATTERN FOR M2: later algorithm families copy this row: a default task whose paths are the
+# facade's default functions, an explicit-algorithm task if a standard names one, and an example
+# that `cargo xtask examples` runs.
+[[task]]
+id = "encrypt"
+title = "Encrypt and authenticate data"
+when = "You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages. This is the default; use it unless a protocol names AES-GCM."
+not_when = "You need a key derived from a password (no password hash exists in this release), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing)."
+rust = [
+  "aead::Key",
+  "aead::generate_key",
+  "aead::seal",
+  "aead::open",
+  "aead::xchacha20poly1305::Key",
+  "aead::xchacha20poly1305::generate_key",
+  "aead::xchacha20poly1305::seal",
+  "aead::xchacha20poly1305::open",
+]
+example_rust = "examples/encrypt/rust/main.rs"
+
+[[task]]
+id = "encrypt-aes-gcm"
+title = "Encrypt with AES-256-GCM"
+when = "A protocol, standard or compliance rule requires AES-256-GCM."
+not_when = "You have a free choice: use the default suite (task encrypt). AES-GCM random 96-bit nonces limit a key to 2^32 messages."
+rust = [
+  "aead::aes256gcm::Key",
+  "aead::aes256gcm::generate_key",
+  "aead::aes256gcm::seal",
+  "aead::aes256gcm::open",
+]
+example_rust = "examples/encrypt-aes-gcm/rust/main.rs"
+
+[[task]]
+id = "hash"
+title = "Hash data"
+when = "You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing."
+not_when = "You need to authenticate a message (task authenticate-message), derive keys (task derive-keys), or store a password."
+rust = [
+  "hash::digest",
+  "hash::sha256::digest",
+  "hash::sha512::digest",
+]
+example_rust = "examples/hash/rust/main.rs"
+
+[[task]]
+id = "authenticate-message"
+title = "Authenticate a message with a shared key"
+when = "Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret."
+not_when = "The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify."
+rust = [
+  "mac::Key",
+  "mac::Tag",
+  "mac::generate_key",
+  "mac::compute",
+  "mac::verify",
+  "mac::hmac_sha256::Key",
+  "mac::hmac_sha256::Tag",
+  "mac::hmac_sha256::generate_key",
+  "mac::hmac_sha256::compute",
+  "mac::hmac_sha256::verify",
+]
+example_rust = "examples/authenticate-message/rust/main.rs"
+
+[[task]]
+id = "derive-keys"
+title = "Derive keys from a secret"
+when = "You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose."
+not_when = "The input is a low-entropy password (HKDF is not a password hash), or you need to authenticate data (task authenticate-message)."
+rust = [
+  "kdf::derive",
+]
+example_rust = "examples/derive-keys/rust/main.rs"
+
+[[task]]
+id = "inject-randomness"
+title = "Inject randomness in tests"
+when = "A test needs reproducible keys and nonces, or must exercise the randomness-failure path (`Error::Rng`). Every function that draws randomness has a `_with_rng` twin."
+not_when = "Production code. The plain functions use the operating system's generator; a predictable source makes every key and nonce predictable."
+rust = [
+  "rng::Rng",
+  "rng::OsRng",
+  "aead::generate_key_with_rng",
+  "aead::seal_with_rng",
+  "aead::xchacha20poly1305::generate_key_with_rng",
+  "aead::xchacha20poly1305::seal_with_rng",
+  "aead::aes256gcm::generate_key_with_rng",
+  "aead::aes256gcm::seal_with_rng",
+  "mac::generate_key_with_rng",
+  "mac::hmac_sha256::generate_key_with_rng",
+]
+example_rust = "examples/inject-randomness/rust/main.rs"
+
+[[task]]
+id = "secrets-and-errors"
+title = "Handle secrets and errors"
+when = "You hold key bytes or decrypted data (`Secret`, `SecretVec`: zeroized on drop, never printed) or must act on a failure (`Error`: `Rejected`, `Rng`, `InvalidParameter`, with fixed numeric codes)."
+not_when = "You are tempted to tell failure causes apart: `Rejected` deliberately says nothing about why."
+rust = [
+  "Error",
+  "Secret",
+  "SecretVec",
+]
+example_rust = "examples/secrets-and-errors/rust/main.rs"
+
+# Items for people who need more control than a task offers. Every public facade item is in a
+# task or here, or `docs --check` fails.
+[advanced]
+items = [
+  "kdf::hkdf_sha256::Prk",
+  "kdf::hkdf_sha256::extract",
+  "kdf::hkdf_sha256::expand",
+  "kdf::hkdf_sha256::derive",
+]

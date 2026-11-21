@@ -1,0 +1,19 @@
+[package]
+name = "lunecrypto-testkit"
+version = "0.0.0"
+description = "lunecrypto test support: vector manifest, test Rngs and contract suites. Not published."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+lunecrypto-core.workspace = true
+lunecrypto-backend-rustcrypto.workspace = true
+lunecrypto.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true

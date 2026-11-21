@@ -1,8 +1,48 @@
 //! lunecrypto — the standard cryptography library for all our projects.
 //!
-//! A thin, opinionated wrapper over audited, stable cryptography crates:
-//! symmetric and end-to-end encryption, post-quantum primitives (native, not
-//! bolted on), hashing, and key derivation.
+//! A thin, opinionated wrapper over audited, stable cryptography crates. This crate is
+//! the only one an application imports: it re-exports the error and secret types and
+//! offers one safe function per task. Every function that draws randomness has a
+//! `_with_rng` twin that takes an injected [`rng::Rng`] (for tests); the plain form
+//! uses the operating system's [`rng::OsRng`].
 //!
-//! Status: scaffold only. No primitives are exposed yet.
+//! | Task | Module | Start with |
+//! |---|---|---|
+//! | Encrypt and authenticate data | [`aead`] | [`aead::seal`] / [`aead::open`] |
+//! | Hash data | [`hash`] | [`hash::digest`] |
+//! | Authenticate a message with a shared key | [`mac`] | [`mac::compute`] / [`mac::verify`] |
+//! | Derive keys from a secret | [`kdf`] | [`kdf::derive`] |
+//! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
+//!
+//! # When to use
+//!
+//! Always, for application code: import only from `lunecrypto`. The defaults are the
+//! recommended algorithms; the explicit submodules (`aead::aes256gcm`, `hash::sha512`,
+//! …) exist for protocols that name an algorithm.
+//!
+//! # When not to use
+//!
+//! Do not reach into `lunecrypto-core` or the backend crate from application code, and
+//! do not pick nonces yourself: the facade has no caller-chosen nonce anywhere.
+//!
+//! # Examples
+//!
+//! ```
+//! # fn main() -> Result<(), lunecrypto::Error> {
+//! let key = lunecrypto::aead::generate_key()?;
+//! let sealed = lunecrypto::aead::seal(&key, b"attack at dawn", b"context")?;
+//! let opened = lunecrypto::aead::open(&key, &sealed, b"context")?;
+//! assert_eq!(opened.expose_secret(), b"attack at dawn");
+//! # Ok(())
+//! # }
+//! ```
 #![no_std]
+extern crate alloc;
+
+pub mod aead;
+pub mod hash;
+pub mod kdf;
+pub mod mac;
+pub mod rng;
+
+pub use lunecrypto_core::{Error, Secret, SecretVec};

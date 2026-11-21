@@ -1,0 +1,8 @@
+[package]
+name = "lunecrypto"
+version = "0.0.0"
+edition = "2024"
+
+[[example]]
+name = "hello"
+path = "../../examples/hello/rust/main.rs"

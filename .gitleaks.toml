@@ -1,0 +1,13 @@
+# gitleaks configuration: the default rules, plus one path allowlist.
+title = "lunecrypto gitleaks config"
+
+[extend]
+useDefault = true
+
+# The vendored upstream test vectors (plan D32) are full of hex keys, IVs and tags that
+# the generic-secret rules flag. The files are committed byte-for-byte and pinned by
+# SHA-256 in vectors/manifest.toml (`cargo xtask vectors verify`), so they cannot carry
+# a `gitleaks:allow` marker and must not be edited. Nothing else is allowlisted.
+[[allowlists]]
+description = "vendored upstream test vectors (hash-pinned by vectors/manifest.toml)"
+paths = ['''crates/lunecrypto-testkit/vectors/''']

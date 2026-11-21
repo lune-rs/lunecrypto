@@ -1,0 +1,32 @@
+# cargo-deny policy (D19, D35). Run by scripts/gate.sh and CI: `cargo deny check`.
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+# POLICY: `ignore` stays empty. An advisory entry for a cryptographic crate needs a
+# user-approved row in the repository DECISIONS before it is added; never add one to
+# make the gate pass.
+ignore = []
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Workspace path dependencies carry no version and would count as wildcards otherwise.
+allow-wildcard-paths = true
+# POLICY: `skip` stays empty. A skip for a cryptographic crate needs a user-approved
+# row in the repository DECISIONS. Planned exception: D23's `hpke@0.14.1` skip in M5,
+# which is then exactly one line here, e.g. `skip = [{ crate = "hpke@0.14.1" }]`.
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# crates.io is the only source: no allow-git, no extra registries.
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

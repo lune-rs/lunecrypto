@@ -4,8 +4,15 @@ set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                   # includes doctests
-cargo build --workspace --target wasm32-unknown-unknown  # the no_std/WASM claim, proven not assumed
+cargo xtask vectors verify                               # vendored vectors match the manifest (D32), offline
+# The no_std/WASM claim, proven not assumed: core, backend and facade (xtask and testkit are std).
+cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --target wasm32-unknown-unknown
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-if [ -x scripts/check-boundaries.sh ]; then scripts/check-boundaries.sh; fi   # appears with the first plan
+cargo +1.91.0 check --workspace                          # MSRV (D8, D36), proven not assumed
+cargo deny check                                         # advisories, bans, licenses, sources (D35)
+scripts/check-boundaries.sh                              # vendor and dependency boundaries (D33); a missing script fails the gate
+cargo xtask doc-contract                                 # rustdoc contract of core, backend and facade (D34)
+cargo xtask docs --check                                 # generated llms.txt, choose, errors fresh; index and security page agree (D34)
+cargo xtask examples                                     # every task's example compiles and runs (D34)
 # Secret scan on staged changes; CI has no staged diff and no gitleaks, so it is local only.
 if [ -z "${CI:-}" ] && command -v gitleaks >/dev/null; then scripts/check-secrets.sh; fi

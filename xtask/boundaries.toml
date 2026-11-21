@@ -1,0 +1,165 @@
+# The boundary table (plan D33; roadmap C1 Revision 1). `cargo xtask boundaries` checks the
+# workspace against it, using `cargo metadata --format-version 1 --locked` and a scan of
+# the sources of each vendor's owner crate.
+#
+# Fail closed: every workspace member needs a `[[member]]` row, and every dependency of a
+# member must match a row below. A row for a crate that is absent from the workspace is
+# vacuous (session, mls, ffi and wasm do not exist yet). M5 and M6 add rows only; the
+# checker's logic does not change for them.
+#
+# Names are package names (`aes-gcm`, not `aes_gcm`). A trailing `*` matches any suffix.
+
+# Lint exceptions: members that need not inherit the workspace lints. `lunecrypto-ffi` is
+# the only one (it needs `unsafe`; its own table is checked in M4).
+lint_exceptions = ["lunecrypto-ffi"]
+
+# ---- Allowed lunecrypto-to-lunecrypto edges ------------------------------------------
+# `deps` covers normal and build dependencies; `dev_deps` covers [dev-dependencies].
+# Roadmap C1: core depends on no lunecrypto crate; backends -> core only; session and mls
+# -> core only; the facade -> core, backends, session, mls; ffi and wasm -> facade only;
+# testkit -> core, backend, facade, and elsewhere only as a dev-dependency; xtask may use
+# the facade. The dev edges are those of plan step 1 (doc examples use `lunecrypto::`).
+
+[[member]]
+name = "lunecrypto-core"
+deps = []
+dev_deps = ["lunecrypto"]
+
+[[member]]
+name = "lunecrypto-backend-*"
+deps = ["lunecrypto-core"]
+dev_deps = ["lunecrypto", "lunecrypto-testkit"]
+
+[[member]]
+name = "lunecrypto-session"
+deps = ["lunecrypto-core"]
+dev_deps = ["lunecrypto-testkit"]
+
+[[member]]
+name = "lunecrypto-mls"
+deps = ["lunecrypto-core"]
+dev_deps = ["lunecrypto-testkit"]
+
+[[member]]
+name = "lunecrypto"
+deps = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto-session", "lunecrypto-mls"]
+dev_deps = ["lunecrypto-testkit"]
+
+[[member]]
+name = "lunecrypto-ffi"
+deps = ["lunecrypto"]
+dev_deps = ["lunecrypto-testkit"]
+
+[[member]]
+name = "lunecrypto-wasm"
+deps = ["lunecrypto"]
+dev_deps = ["lunecrypto-testkit"]
+
+[[member]]
+name = "lunecrypto-testkit"
+deps = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto"]
+dev_deps = []
+
+[[member]]
+name = "xtask"
+deps = ["lunecrypto"]
+dev_deps = []
+
+# ---- Vendor crates: named in exactly one module tree of exactly one crate ------------
+# `crate` is the package name, `owner` the only member that may depend on it (as a normal
+# dependency), `module` the module path (relative to the owner's `src/`) that is the only
+# place its identifier may appear. Module names never equal a vendor identifier, so that a
+# module cannot shadow the extern crate. The one exception (orchestrator ruling, F3) is a
+# vendor's own declared module in its owner crate: a row whose single-segment `module`
+# equals its identifier, as `openmls` below, allowed only in that row's owner
+# (`lunecrypto-mls`). In any other crate `mod openmls` is rejected like any `mod <vendor>`.
+
+[[vendor]]
+crate = "chacha20poly1305"
+owner = "lunecrypto-backend-rustcrypto"
+module = "aead::xchacha20poly1305"
+
+[[vendor]]
+crate = "aes-gcm"
+owner = "lunecrypto-backend-rustcrypto"
+module = "aead::aes256gcm"
+
+[[vendor]]
+crate = "sha2"
+owner = "lunecrypto-backend-rustcrypto"
+module = "hash::sha2_family"
+
+[[vendor]]
+crate = "hmac"
+owner = "lunecrypto-backend-rustcrypto"
+module = "mac::hmac_sha256"
+
+[[vendor]]
+crate = "hkdf"
+owner = "lunecrypto-backend-rustcrypto"
+module = "kdf::hkdf_sha256"
+
+[[vendor]]
+crate = "chacha20"
+owner = "lunecrypto-backend-rustcrypto"
+module = "rng::bridge"
+
+[[vendor]]
+crate = "getrandom"
+owner = "lunecrypto-backend-rustcrypto"
+module = "rng::os"
+
+# Rows for crates that do not exist yet (M5, M6): vacuous until the owner appears.
+
+[[vendor]]
+crate = "vodozemac"
+owner = "lunecrypto-session"
+module = "olm"
+
+# openmls and openmls_traits share one module tree: openmls's group API is generic over
+# openmls_traits's provider trait.
+[[vendor]]
+crate = "openmls"
+owner = "lunecrypto-mls"
+module = "openmls"
+
+[[vendor]]
+crate = "openmls_traits"
+owner = "lunecrypto-mls"
+module = "openmls"
+
+# ---- Support crates (not cryptographic algorithms; used by the cores and the facade) -----
+
+[[support]]
+crate = "zeroize"
+owners = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto-session", "lunecrypto-mls", "lunecrypto"]
+
+[[support]]
+crate = "subtle"
+owners = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto-session", "lunecrypto-mls", "lunecrypto"]
+
+# ---- Tooling crates (non-cryptographic; xtask and the testkit only) ---------------------
+
+[[tooling]]
+crate = "syn"
+owners = ["xtask"]
+
+[[tooling]]
+crate = "proc-macro2"
+owners = ["xtask"]
+
+[[tooling]]
+crate = "toml"
+owners = ["xtask"]
+
+[[tooling]]
+crate = "serde"
+owners = ["xtask", "lunecrypto-testkit"]
+
+[[tooling]]
+crate = "serde_json"
+owners = ["xtask", "lunecrypto-testkit"]
+
+[[tooling]]
+crate = "hex"
+owners = ["lunecrypto-testkit"]

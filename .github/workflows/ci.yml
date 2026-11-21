@@ -11,5 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install   # installs what rust-toolchain.toml names (components + wasm target)
+      - run: rustup toolchain install 1.91.0 --profile minimal   # MSRV check (D36)
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2
       - uses: Swatinem/rust-cache@v2
       - run: scripts/gate.sh
