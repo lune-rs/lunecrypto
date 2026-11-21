@@ -78,6 +78,52 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kdf::derive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
+<a id="encapsulate"></a>
+
+## Send a shared secret to a public key
+
+- **Use when:** You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design. This is the default (X-Wing, a hybrid of X25519 and ML-KEM-768); its specification is an individual Internet-Draft and the underlying crates are not independently audited. A modified ciphertext gives a different secret, not an error: use the secret through an AEAD or a KDF.
+- **Do not use when:** A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt).
+- **Items:**
+  - `lunecrypto::kem::DecapsulationKey`
+  - `lunecrypto::kem::EncapsulationKey`
+  - `lunecrypto::kem::SharedSecret`
+  - `lunecrypto::kem::generate_key`
+  - `lunecrypto::kem::encapsulation_key`
+  - `lunecrypto::kem::encapsulate`
+  - `lunecrypto::kem::decapsulate`
+  - `lunecrypto::kem::xwing::DecapsulationKey`
+  - `lunecrypto::kem::xwing::EncapsulationKey`
+  - `lunecrypto::kem::xwing::SharedSecret`
+  - `lunecrypto::kem::xwing::generate_key`
+  - `lunecrypto::kem::xwing::encapsulation_key`
+  - `lunecrypto::kem::xwing::encapsulate`
+  - `lunecrypto::kem::xwing::decapsulate`
+- **Example:** [`examples/encapsulate/rust/main.rs`](../../examples/encapsulate/rust/main.rs)
+
+<a id="encapsulate-mlkem"></a>
+
+## Send a shared secret to a public key with ML-KEM
+
+- **Use when:** A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568). Same flow as task encapsulate; the underlying crate is not independently audited.
+- **Do not use when:** You have a free choice (task encapsulate is hybrid, so it also holds if ML-KEM is broken), you need to authenticate the other party, or you want to encrypt data directly.
+- **Items:**
+  - `lunecrypto::kem::mlkem768::DecapsulationKey`
+  - `lunecrypto::kem::mlkem768::EncapsulationKey`
+  - `lunecrypto::kem::mlkem768::SharedSecret`
+  - `lunecrypto::kem::mlkem768::generate_key`
+  - `lunecrypto::kem::mlkem768::encapsulation_key`
+  - `lunecrypto::kem::mlkem768::encapsulate`
+  - `lunecrypto::kem::mlkem768::decapsulate`
+  - `lunecrypto::kem::mlkem1024::DecapsulationKey`
+  - `lunecrypto::kem::mlkem1024::EncapsulationKey`
+  - `lunecrypto::kem::mlkem1024::SharedSecret`
+  - `lunecrypto::kem::mlkem1024::generate_key`
+  - `lunecrypto::kem::mlkem1024::encapsulation_key`
+  - `lunecrypto::kem::mlkem1024::encapsulate`
+  - `lunecrypto::kem::mlkem1024::decapsulate`
+- **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
+
 <a id="sign-ed25519"></a>
 
 ## Sign data with Ed25519
@@ -126,6 +172,14 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
+  - `lunecrypto::kem::generate_key_with_rng`
+  - `lunecrypto::kem::encapsulate_with_rng`
+  - `lunecrypto::kem::xwing::generate_key_with_rng`
+  - `lunecrypto::kem::xwing::encapsulate_with_rng`
+  - `lunecrypto::kem::mlkem768::generate_key_with_rng`
+  - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
+  - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
+  - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>

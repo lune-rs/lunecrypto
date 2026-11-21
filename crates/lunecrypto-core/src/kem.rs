@@ -182,33 +182,33 @@ pub trait Kem {
 
 fixed_key! {
     /// An ML-KEM-768 decapsulation key: its 64-byte seed `d ‖ z` (FIPS 203).
-    MlKem768DecapsulationKey, 64, "lunecrypto_core::kem::MlKem768DecapsulationKey"
+    MlKem768DecapsulationKey, 64, "lunecrypto::kem::mlkem768::DecapsulationKey"
 }
 
 fixed_key! {
     /// An ML-KEM-1024 decapsulation key: its 64-byte seed `d ‖ z` (FIPS 203).
-    MlKem1024DecapsulationKey, 64, "lunecrypto_core::kem::MlKem1024DecapsulationKey"
+    MlKem1024DecapsulationKey, 64, "lunecrypto::kem::mlkem1024::DecapsulationKey"
 }
 
 fixed_key! {
     /// An X-Wing decapsulation key: its 32-byte seed (X-Wing draft).
-    XWingDecapsulationKey, 32, "lunecrypto_core::kem::XWingDecapsulationKey"
+    XWingDecapsulationKey, 32, "lunecrypto::kem::xwing::DecapsulationKey"
 }
 
 public_key! {
     /// An ML-KEM-768 encapsulation key: its 1184-byte encoding (FIPS 203).
-    MlKem768EncapsulationKey, 1184, "lunecrypto_core::kem::MlKem768EncapsulationKey"
+    MlKem768EncapsulationKey, 1184, "lunecrypto::kem::mlkem768::EncapsulationKey"
 }
 
 public_key! {
     /// An ML-KEM-1024 encapsulation key: its 1568-byte encoding (FIPS 203).
-    MlKem1024EncapsulationKey, 1568, "lunecrypto_core::kem::MlKem1024EncapsulationKey"
+    MlKem1024EncapsulationKey, 1568, "lunecrypto::kem::mlkem1024::EncapsulationKey"
 }
 
 public_key! {
     /// An X-Wing encapsulation key: its 1216-byte encoding (ML-KEM-768 ‖ X25519, X-Wing
     /// draft).
-    XWingEncapsulationKey, 1216, "lunecrypto_core::kem::XWingEncapsulationKey"
+    XWingEncapsulationKey, 1216, "lunecrypto::kem::xwing::EncapsulationKey"
 }
 
 impl sealed::Sealed for MlKem768DecapsulationKey {}

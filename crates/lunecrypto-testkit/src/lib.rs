@@ -6,7 +6,7 @@
 //!   [`rng::FailingRng`], [`rng::CountingRng`].
 //! - [`contract`]: suites generic over the core SPI traits. A backend's integration test
 //!   instantiates each suite for its own types.
-//! - [`wycheproof`], [`acvp`] and [`blake3_vectors`]: runners that consume every case of a
+//! - [`wycheproof`], [`acvp`], [`blake3_vectors`] and [`xwing`]: runners that consume every case of a
 //!   vendored vector file and end by checking their totals against the file.
 //! - [`vectors`]: where the vendored files live.
 //!
@@ -21,3 +21,4 @@ pub mod goldens;
 pub mod rng;
 pub mod vectors;
 pub mod wycheproof;
+pub mod xwing;

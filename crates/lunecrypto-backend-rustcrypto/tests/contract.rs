@@ -1,10 +1,13 @@
 //! The generic contract suites, instantiated for this backend's types.
 
 use lunecrypto_backend_rustcrypto::{
-    Aes256Gcm, Blake3, Ed25519, HkdfSha256, HmacSha256, Sha3_256, Sha256, Sha512, X25519,
-    XChaCha20Poly1305,
+    Aes256Gcm, Blake3, Ed25519, HkdfSha256, HmacSha256, MlKem768, MlKem1024, Sha3_256, Sha256,
+    Sha512, X25519, XChaCha20Poly1305, XWing,
 };
 use lunecrypto_core::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
+use lunecrypto_core::kem::{
+    MlKem768DecapsulationKey, MlKem1024DecapsulationKey, XWingDecapsulationKey,
+};
 use lunecrypto_core::kex::X25519SecretKey;
 use lunecrypto_core::mac::HmacSha256Key;
 use lunecrypto_core::sign::Ed25519SigningKey;
@@ -61,4 +64,19 @@ fn ed25519() -> Result<(), String> {
 #[test]
 fn x25519() -> Result<(), String> {
     contract::kex::<X25519>(|b| X25519SecretKey::from_bytes([b; 32]))
+}
+
+#[test]
+fn mlkem768() -> Result<(), String> {
+    contract::kem::<MlKem768>(|b| MlKem768DecapsulationKey::from_bytes([b; 64]))
+}
+
+#[test]
+fn mlkem1024() -> Result<(), String> {
+    contract::kem::<MlKem1024>(|b| MlKem1024DecapsulationKey::from_bytes([b; 64]))
+}
+
+#[test]
+fn xwing() -> Result<(), String> {
+    contract::kem::<XWing>(|b| XWingDecapsulationKey::from_bytes([b; 32]))
 }

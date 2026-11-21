@@ -84,6 +84,52 @@ rust = [
 example_rust = "examples/derive-keys/rust/main.rs"
 
 [[task]]
+id = "encapsulate"
+title = "Send a shared secret to a public key"
+when = "You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design. This is the default (X-Wing, a hybrid of X25519 and ML-KEM-768); its specification is an individual Internet-Draft and the underlying crates are not independently audited. A modified ciphertext gives a different secret, not an error: use the secret through an AEAD or a KDF."
+not_when = "A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt)."
+rust = [
+  "kem::DecapsulationKey",
+  "kem::EncapsulationKey",
+  "kem::SharedSecret",
+  "kem::generate_key",
+  "kem::encapsulation_key",
+  "kem::encapsulate",
+  "kem::decapsulate",
+  "kem::xwing::DecapsulationKey",
+  "kem::xwing::EncapsulationKey",
+  "kem::xwing::SharedSecret",
+  "kem::xwing::generate_key",
+  "kem::xwing::encapsulation_key",
+  "kem::xwing::encapsulate",
+  "kem::xwing::decapsulate",
+]
+example_rust = "examples/encapsulate/rust/main.rs"
+
+[[task]]
+id = "encapsulate-mlkem"
+title = "Send a shared secret to a public key with ML-KEM"
+when = "A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568). Same flow as task encapsulate; the underlying crate is not independently audited."
+not_when = "You have a free choice (task encapsulate is hybrid, so it also holds if ML-KEM is broken), you need to authenticate the other party, or you want to encrypt data directly."
+rust = [
+  "kem::mlkem768::DecapsulationKey",
+  "kem::mlkem768::EncapsulationKey",
+  "kem::mlkem768::SharedSecret",
+  "kem::mlkem768::generate_key",
+  "kem::mlkem768::encapsulation_key",
+  "kem::mlkem768::encapsulate",
+  "kem::mlkem768::decapsulate",
+  "kem::mlkem1024::DecapsulationKey",
+  "kem::mlkem1024::EncapsulationKey",
+  "kem::mlkem1024::SharedSecret",
+  "kem::mlkem1024::generate_key",
+  "kem::mlkem1024::encapsulation_key",
+  "kem::mlkem1024::encapsulate",
+  "kem::mlkem1024::decapsulate",
+]
+example_rust = "examples/encapsulate-mlkem/rust/main.rs"
+
+[[task]]
 id = "sign-ed25519"
 title = "Sign data with Ed25519"
 when = "A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. Verification is strict."
@@ -130,6 +176,14 @@ rust = [
   "mac::hmac_sha256::generate_key_with_rng",
   "sign::ed25519::generate_key_with_rng",
   "kex::x25519::generate_key_with_rng",
+  "kem::generate_key_with_rng",
+  "kem::encapsulate_with_rng",
+  "kem::xwing::generate_key_with_rng",
+  "kem::xwing::encapsulate_with_rng",
+  "kem::mlkem768::generate_key_with_rng",
+  "kem::mlkem768::encapsulate_with_rng",
+  "kem::mlkem1024::generate_key_with_rng",
+  "kem::mlkem1024::encapsulate_with_rng",
 ]
 example_rust = "examples/inject-randomness/rust/main.rs"
 

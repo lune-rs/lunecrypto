@@ -1,7 +1,7 @@
 //! Facade integration tests: the public API as an application sees it.
 
 use lunecrypto::rng::Rng;
-use lunecrypto::{Error, SecretVec, aead, kdf, kex, mac, sign};
+use lunecrypto::{Error, SecretVec, aead, kdf, kem, kex, mac, sign};
 
 /// A deterministic `Rng`: counts up from `next`, records how many bytes it handed out.
 struct Counter {
@@ -575,5 +575,108 @@ fn signing_and_key_agreement_debug_never_prints_key_bytes() -> Result<(), Error>
     }
     let shared = kex::x25519::diffie_hellman(&secret, &kex::x25519::public_key(&secret))?;
     assert_eq!(format!("{shared:?}"), "[redacted]");
+    Ok(())
+}
+
+macro_rules! kem_tests {
+    ($test:ident, $module:path, $seed:literal, $ek:literal, $ct:literal) => {
+        #[test]
+        fn $test() -> Result<(), Error> {
+            use $module as m;
+            let key = m::generate_key()?;
+            let public = m::encapsulation_key(&key);
+            assert_eq!(public.as_bytes().len(), $ek);
+            assert_eq!(key.expose_secret().len(), $seed);
+
+            // Round trip, and the ciphertext length.
+            let (ciphertext, secret) = m::encapsulate(&public)?;
+            assert_eq!(ciphertext.len(), $ct);
+            assert_eq!(m::decapsulate(&key, &ciphertext)?, secret);
+
+            // Implicit rejection: a flipped bit gives another secret, not an error; another
+            // key gives another secret too.
+            let mut modified = ciphertext.clone();
+            if let Some(byte) = modified.last_mut() {
+                *byte ^= 0x80;
+            }
+            assert_ne!(m::decapsulate(&key, &modified)?, secret);
+            assert_ne!(m::decapsulate(&m::generate_key()?, &ciphertext)?, secret);
+
+            // Every wrong length is `Rejected`.
+            for len in [0, 1, $ct - 1, $ct + 1] {
+                let mut candidate = ciphertext.clone();
+                candidate.resize(len, 0);
+                assert_eq!(
+                    m::decapsulate(&key, &candidate).map(|_| ()),
+                    Err(Error::Rejected)
+                );
+            }
+
+            // Injected randomness: the same stream gives the same output, 32 bytes are
+            // drawn, after the key check.
+            let mut first = Counter::new(1);
+            let (c1, s1) = m::encapsulate_with_rng(&mut first, &public)?;
+            assert_eq!(first.drawn, 32);
+            let (c2, s2) = m::encapsulate_with_rng(&mut Counter::new(1), &public)?;
+            assert_eq!((c1, s1), (c2, s2));
+            let bad = m::EncapsulationKey::from_bytes([0xff; $ek]);
+            let mut untouched = Counter::new(1);
+            assert_eq!(
+                m::encapsulate_with_rng(&mut untouched, &bad).map(|_| ()),
+                Err(Error::Rejected)
+            );
+            assert_eq!(untouched.drawn, 0);
+            assert_eq!(m::encapsulate(&bad).map(|_| ()), Err(Error::Rejected));
+
+            // Any `Rng` failure is `Error::Rng`, from both functions that draw; an invalid
+            // key is still `Rejected`.
+            for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+                assert_eq!(
+                    m::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+                    Err(Error::Rng)
+                );
+                assert_eq!(
+                    m::encapsulate_with_rng(&mut FailsWith(error), &public).map(|_| ()),
+                    Err(Error::Rng)
+                );
+                assert_eq!(
+                    m::encapsulate_with_rng(&mut FailsWith(error), &bad).map(|_| ()),
+                    Err(Error::Rejected)
+                );
+            }
+            let mut rng = Counter::new(5);
+            m::generate_key_with_rng(&mut rng)?;
+            assert_eq!(rng.drawn, $seed);
+            Ok(())
+        }
+    };
+}
+
+kem_tests!(xwing_kem, kem::xwing, 32, 1216, 1120);
+kem_tests!(mlkem768_kem, kem::mlkem768, 64, 1184, 1088);
+kem_tests!(mlkem1024_kem, kem::mlkem1024, 64, 1568, 1568);
+kem_tests!(default_kem_is_xwing_sized, kem, 32, 1216, 1120);
+
+#[test]
+fn default_kem_interoperates_with_xwing() -> Result<(), Error> {
+    let key = kem::generate_key()?;
+    let (ciphertext, secret) = kem::encapsulate(&kem::encapsulation_key(&key))?;
+    assert_eq!(kem::xwing::decapsulate(&key, &ciphertext)?, secret);
+    // The default and the explicit module derive the same key from the same seed.
+    let seed = kem::DecapsulationKey::from_bytes([9u8; 32]);
+    assert_eq!(
+        kem::encapsulation_key(&seed),
+        kem::xwing::encapsulation_key(&seed)
+    );
+    Ok(())
+}
+
+#[test]
+fn kem_secret_debug_never_prints_bytes() -> Result<(), Error> {
+    let key = kem::mlkem768::DecapsulationKey::from_bytes([0xabu8; 64]);
+    assert!(format!("{key:?}").contains("[redacted]"));
+    assert!(!format!("{key:?}").contains("abab"));
+    let (_, secret) = kem::mlkem768::encapsulate(&kem::mlkem768::encapsulation_key(&key))?;
+    assert_eq!(format!("{secret:?}"), "[redacted]");
     Ok(())
 }

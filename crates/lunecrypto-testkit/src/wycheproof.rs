@@ -19,11 +19,14 @@
 
 use lunecrypto_core::aead::{Aead, AeadKey};
 use lunecrypto_core::kdf::{Hkdf, HkdfPrk};
+use lunecrypto_core::kem::{Kem, KemKey};
 use lunecrypto_core::kex::KeyAgreement;
 use lunecrypto_core::mac::{Mac, MacKey};
 use lunecrypto_core::sign::SignatureScheme;
 use lunecrypto_core::{Error, PublicKeyBytes, SecretVec};
 use serde::Deserialize;
+
+use crate::rng::{CountingRng, FixedRng};
 
 /// What a runner did, for the integration test to assert against the file's numbers.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -709,4 +712,480 @@ fn run_xdh_case<X: KeyAgreement>(
 
 fn secret_matches(secret: &lunecrypto_core::Secret<32>, expected: &[u8]) -> bool {
     secret.expose_secret().as_slice() == expected
+}
+
+// ---- ML-KEM (FIPS 203) -----------------------------------------------------------------
+//
+// Five files per parameter set. The parsers return plain byte structs so that the adapter's
+// `#[cfg(test)]` module can run the cases that need the vendor's own entry points (expanded
+// keys, caller-chosen encapsulation randomness) without a JSON dependency; the runners here
+// push every case that fits the SPI through it.
+
+#[derive(Deserialize)]
+struct MlKemGroup<C> {
+    #[serde(rename = "parameterSet")]
+    parameter_set: String,
+    tests: Vec<C>,
+}
+
+fn mlkem_groups<C: for<'de> Deserialize<'de>>(
+    json: &str,
+    param_set: &str,
+) -> Result<Vec<C>, String> {
+    let file: File<MlKemGroup<C>> = parse(json)?;
+    let in_groups: usize = file.test_groups.iter().map(|g| g.tests.len()).sum();
+    check_total(file.number_of_tests, in_groups, in_groups)?;
+    let mut cases = Vec::new();
+    for group in file.test_groups {
+        if group.parameter_set != param_set {
+            return Err(format!(
+                "a group is for {}, expected {param_set}",
+                group.parameter_set
+            ));
+        }
+        cases.extend(group.tests);
+    }
+    Ok(cases)
+}
+
+#[derive(Deserialize)]
+struct MlKemCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    #[serde(default)]
+    comment: String,
+    seed: String,
+    #[serde(default)]
+    ek: Option<String>,
+    c: String,
+    #[serde(rename = "K")]
+    k: String,
+    result: String,
+}
+
+/// What [`run_mlkem`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// `valid` cases: the encapsulation key derived from `seed` and the decapsulated `K`
+    /// both matched.
+    pub valid_matched: usize,
+    /// `invalid` cases refused when the key is built (a seed of the wrong length).
+    pub invalid_refused_at_key: usize,
+    /// `invalid` cases refused when the ciphertext is decapsulated (the wrong length).
+    pub invalid_refused_at_ciphertext: usize,
+}
+
+/// Runs an ML-KEM Wycheproof file (`mlkem_test_schema`) against `K` through the SPI.
+///
+/// `make_key` builds `K`'s decapsulation key from a seed (for example
+/// `MlKem768DecapsulationKey::try_from_slice`).
+///
+/// - `valid`: the encapsulation key of the key built from `seed` equals `ek`, and
+///   `decapsulate(c)` equals `K` (for a modified ciphertext, the implicit-rejection secret).
+/// - `invalid`: the file's comment names the stage. `Private key too short/long` (a seed of
+///   the wrong length) must be refused by `make_key`; `Ciphertext too short/long` must be
+///   refused by `decapsulate`, with the key built. Any other comment is an error.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mlkem<K: Kem>(
+    json: &str,
+    param_set: &str,
+    make_key: fn(&[u8]) -> Result<K::DecapsulationKey, Error>,
+) -> Result<MlKemTotals, String> {
+    let cases: Vec<MlKemCase> = mlkem_groups(json, param_set)?;
+    let mut totals = MlKemTotals::default();
+    for case in &cases {
+        run_mlkem_case::<K>(case, make_key, &mut totals)
+            .map_err(|m| at(case.tc_id, &case.comment, &m))?;
+        totals.cases += 1;
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
+}
+
+fn run_mlkem_case<K: Kem>(
+    case: &MlKemCase,
+    make_key: fn(&[u8]) -> Result<K::DecapsulationKey, Error>,
+    totals: &mut MlKemTotals,
+) -> Result<(), String> {
+    let seed = decode("seed", &case.seed)?;
+    let ct = decode("c", &case.c)?;
+    match case.result.as_str() {
+        "valid" => {
+            let key = make_key(&seed).map_err(|e| format!("a valid seed was refused: {e}"))?;
+            let expected_ek = decode("ek", case.ek.as_deref().ok_or("a valid case without ek")?)?;
+            if K::encapsulation_key(&key).as_bytes() != expected_ek.as_slice() {
+                return Err("the encapsulation key differs from ek".into());
+            }
+            let secret = K::decapsulate(&key, &ct).map_err(|e| format!("decapsulate: {e}"))?;
+            if secret.expose_secret().as_slice() != decode("K", &case.k)?.as_slice() {
+                return Err("the decapsulated secret differs from K".into());
+            }
+            totals.valid_matched += 1;
+        }
+        "invalid" if case.comment.starts_with("Private key too") => {
+            if make_key(&seed).err() != Some(Error::Rejected) {
+                return Err("a seed of the wrong length must be Rejected".into());
+            }
+            totals.invalid_refused_at_key += 1;
+        }
+        "invalid" if case.comment.starts_with("Ciphertext too") => {
+            let key = make_key(&seed).map_err(|e| format!("the seed was refused: {e}"))?;
+            if K::decapsulate(&key, &ct).err() != Some(Error::Rejected) {
+                return Err("a ciphertext of the wrong length must be Rejected".into());
+            }
+            totals.invalid_refused_at_ciphertext += 1;
+        }
+        other => {
+            return Err(format!(
+                "result `{other}` with comment `{}`: no rule for it",
+                case.comment
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct MlKemKeygenCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    #[serde(default)]
+    comment: String,
+    seed: String,
+    ek: String,
+    dk: String,
+    result: String,
+}
+
+/// One case of an ML-KEM key-generation file: the 64-byte seed `d ‖ z`, the encapsulation key
+/// and the expanded decapsulation key it must produce.
+#[derive(Debug, Clone)]
+pub struct MlKemKeygenVector {
+    /// The 64-byte seed `d ‖ z`.
+    pub seed: Vec<u8>,
+    /// The encapsulation key.
+    pub ek: Vec<u8>,
+    /// The expanded (FIPS 203) decapsulation key. lunecrypto stores seeds only: this one is
+    /// compared by the adapter's `#[cfg(test)]` module through the vendor.
+    pub dk: Vec<u8>,
+}
+
+/// Parses `mlkem_*_keygen_seed_test.json` (every case must be `valid`).
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mlkem_keygen_vectors(json: &str, param_set: &str) -> Result<Vec<MlKemKeygenVector>, String> {
+    let cases: Vec<MlKemKeygenCase> = mlkem_groups(json, param_set)?;
+    cases
+        .iter()
+        .map(|case| {
+            if case.result != "valid" {
+                return Err(at(
+                    case.tc_id,
+                    &case.comment,
+                    "a keygen case that is not valid",
+                ));
+            }
+            Ok(MlKemKeygenVector {
+                seed: decode("seed", &case.seed)?,
+                ek: decode("ek", &case.ek)?,
+                dk: decode("dk", &case.dk)?,
+            })
+        })
+        .collect()
+}
+
+/// What [`run_mlkem_keygen`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemKeygenTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// Cases whose encapsulation key matched.
+    pub ek_matched: usize,
+}
+
+/// Runs an ML-KEM key-generation file against `K` through the SPI: the encapsulation key
+/// derived from `seed` must equal `ek`. The expanded `dk` is left to the adapter's
+/// `#[cfg(test)]` module.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mlkem_keygen<K: Kem>(
+    json: &str,
+    param_set: &str,
+    make_key: fn(&[u8]) -> Result<K::DecapsulationKey, Error>,
+) -> Result<MlKemKeygenTotals, String> {
+    let vectors = mlkem_keygen_vectors(json, param_set)?;
+    let mut totals = MlKemKeygenTotals::default();
+    for (index, vector) in vectors.iter().enumerate() {
+        let key = make_key(&vector.seed).map_err(|e| format!("case {index}: seed refused: {e}"))?;
+        if K::encapsulation_key(&key).as_bytes() != vector.ek.as_slice() {
+            return Err(format!(
+                "case {index}: the encapsulation key differs from ek"
+            ));
+        }
+        totals.ek_matched += 1;
+        totals.cases += 1;
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
+}
+
+#[derive(Deserialize)]
+struct MlKemEncapsCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    #[serde(default)]
+    comment: String,
+    m: String,
+    ek: String,
+    c: String,
+    #[serde(rename = "K")]
+    k: String,
+    result: String,
+}
+
+/// A `valid` case of an ML-KEM encapsulation file: encapsulating under `ek` with the message
+/// `m` must give `c` and `k`.
+#[derive(Debug, Clone)]
+pub struct MlKemEncapsVector {
+    /// The 32-byte message (the encapsulation randomness).
+    pub m: Vec<u8>,
+    /// The encapsulation key.
+    pub ek: Vec<u8>,
+    /// The ciphertext.
+    pub c: Vec<u8>,
+    /// The shared secret.
+    pub k: Vec<u8>,
+}
+
+/// An `invalid` case of an ML-KEM encapsulation file: `ek` must be refused.
+#[derive(Debug, Clone)]
+pub struct MlKemInvalidEncaps {
+    /// The bad encapsulation key bytes (too long, too short, or not reduced).
+    pub ek: Vec<u8>,
+}
+
+/// The parsed `mlkem_*_encaps_test.json`.
+#[derive(Debug, Clone, Default)]
+pub struct MlKemEncapsVectors {
+    /// `valid` cases: run through the vendor's deterministic entry point by the adapter.
+    pub valid: Vec<MlKemEncapsVector>,
+    /// `invalid` cases: run through the SPI by [`run_mlkem_encaps`].
+    pub invalid: Vec<MlKemInvalidEncaps>,
+}
+
+/// Parses `mlkem_*_encaps_test.json`.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mlkem_encaps_vectors(json: &str, param_set: &str) -> Result<MlKemEncapsVectors, String> {
+    let cases: Vec<MlKemEncapsCase> = mlkem_groups(json, param_set)?;
+    let mut vectors = MlKemEncapsVectors::default();
+    for case in &cases {
+        match case.result.as_str() {
+            "valid" => vectors.valid.push(MlKemEncapsVector {
+                m: decode("m", &case.m)?,
+                ek: decode("ek", &case.ek)?,
+                c: decode("c", &case.c)?,
+                k: decode("K", &case.k)?,
+            }),
+            "invalid" => vectors.invalid.push(MlKemInvalidEncaps {
+                ek: decode("ek", &case.ek)?,
+            }),
+            other => {
+                return Err(at(
+                    case.tc_id,
+                    &case.comment,
+                    &format!("result `{other}`: no rule for it"),
+                ));
+            }
+        }
+    }
+    Ok(vectors)
+}
+
+/// What [`run_mlkem_encaps`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemEncapsTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// `invalid` cases of the wrong length, refused when the key is built.
+    pub invalid_refused_at_parse: usize,
+    /// `invalid` cases of the right length (not reduced, `ModulusOverflow`), refused by
+    /// `encapsulate` before it drew any randomness.
+    pub invalid_refused_at_check: usize,
+    /// `valid` cases that `encapsulate` accepted (their known answers need the vendor's
+    /// deterministic entry point and run in the adapter).
+    pub valid_accepted: usize,
+}
+
+/// Runs an ML-KEM encapsulation file against `K` through the SPI.
+///
+/// - `invalid`: an encapsulation key of the wrong length is `Rejected` when built; one of
+///   the right length is `Rejected` by `encapsulate`, which must not draw any randomness.
+/// - `valid`: `encapsulate` accepts the key and returns a ciphertext of `CIPHERTEXT_LEN`
+///   bytes. The file's `c` and `K` are checked by the adapter's `#[cfg(test)]` module.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mlkem_encaps<K: Kem>(json: &str, param_set: &str) -> Result<MlKemEncapsTotals, String> {
+    let vectors = mlkem_encaps_vectors(json, param_set)?;
+    let ek_len = <K::DecapsulationKey as KemKey>::ENCAPSULATION_KEY_LEN;
+    let ct_len = <K::DecapsulationKey as KemKey>::CIPHERTEXT_LEN;
+    let mut totals = MlKemEncapsTotals::default();
+    for (index, vector) in vectors.invalid.iter().enumerate() {
+        let parsed = <K::EncapsulationKey as PublicKeyBytes>::try_from_slice(&vector.ek);
+        if vector.ek.len() == ek_len {
+            let key = parsed.map_err(|e| format!("invalid {index}: length refused: {e}"))?;
+            let mut rng = CountingRng::new(FixedRng::new([7u8; 32]));
+            if K::encapsulate(&key, &mut rng).err() != Some(Error::Rejected) {
+                return Err(format!("invalid {index}: encapsulate must be Rejected"));
+            }
+            if rng.delivered() != 0 {
+                return Err(format!(
+                    "invalid {index}: encapsulate drew randomness before the key check"
+                ));
+            }
+            totals.invalid_refused_at_check += 1;
+        } else {
+            if parsed.err() != Some(Error::Rejected) {
+                return Err(format!(
+                    "invalid {index}: a key of {} bytes must be Rejected",
+                    vector.ek.len()
+                ));
+            }
+            totals.invalid_refused_at_parse += 1;
+        }
+        totals.cases += 1;
+    }
+    for (index, vector) in vectors.valid.iter().enumerate() {
+        let key = <K::EncapsulationKey as PublicKeyBytes>::try_from_slice(&vector.ek)
+            .map_err(|e| format!("valid {index}: key refused: {e}"))?;
+        let (ct, _) = K::encapsulate(&key, &mut FixedRng::new([9u8; 32]))
+            .map_err(|e| format!("valid {index}: encapsulate: {e}"))?;
+        if ct.len() != ct_len {
+            return Err(format!("valid {index}: ciphertext of {} bytes", ct.len()));
+        }
+        totals.valid_accepted += 1;
+        totals.cases += 1;
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
+}
+
+#[derive(Deserialize)]
+struct MlKemSemiCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    flags: Vec<String>,
+    dk: String,
+    c: String,
+    #[serde(default, rename = "K")]
+    k: String,
+    result: String,
+}
+
+/// One case of an ML-KEM semi-expanded decapsulation file: an expanded (FIPS 203)
+/// decapsulation key, a ciphertext, and the expected shared secret for a `valid` case.
+#[derive(Debug, Clone)]
+pub struct MlKemSemiExpandedVector {
+    /// The expanded decapsulation key (2400 or 3168 bytes when well-formed).
+    pub dk: Vec<u8>,
+    /// The ciphertext.
+    pub c: Vec<u8>,
+    /// The expected secret of a `valid` case.
+    pub k: Option<Vec<u8>>,
+    /// The Wycheproof flags (`IncorrectCiphertextLength`, `IncorrectDecapsulationKeyLength`,
+    /// `InvalidDecapsulationKey`, `MalleableCiphertext`).
+    pub flags: Vec<String>,
+}
+
+/// Parses `mlkem_*_semi_expanded_decaps_test.json`.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mlkem_semi_expanded_vectors(
+    json: &str,
+    param_set: &str,
+) -> Result<Vec<MlKemSemiExpandedVector>, String> {
+    let cases: Vec<MlKemSemiCase> = mlkem_groups(json, param_set)?;
+    cases
+        .iter()
+        .map(|case| {
+            let k = match case.result.as_str() {
+                "valid" => Some(decode("K", &case.k)?),
+                "invalid" => None,
+                other => {
+                    return Err(at(
+                        case.tc_id,
+                        &case.comment,
+                        &format!("result `{other}`: no rule for it"),
+                    ));
+                }
+            };
+            Ok(MlKemSemiExpandedVector {
+                dk: decode("dk", &case.dk)?,
+                c: decode("c", &case.c)?,
+                k,
+                flags: case.flags.clone(),
+            })
+        })
+        .collect()
+}
+
+/// What [`run_mlkem_semi_expanded`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemSemiExpandedTotals {
+    /// Every case of the file.
+    pub cases: usize,
+    /// Cases whose expanded `dk` was refused: lunecrypto takes no expanded key (out of
+    /// scope), so every case is.
+    pub refused: usize,
+}
+
+/// Runs an ML-KEM semi-expanded file against `K`: lunecrypto holds seeds only, so every
+/// expanded `dk` (valid or not) must be refused by `make_key`. The adapter's `#[cfg(test)]`
+/// module runs the same cases through the vendor's expanded-key entry points.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mlkem_semi_expanded<K: Kem>(
+    json: &str,
+    param_set: &str,
+    make_key: fn(&[u8]) -> Result<K::DecapsulationKey, Error>,
+) -> Result<MlKemSemiExpandedTotals, String> {
+    let vectors = mlkem_semi_expanded_vectors(json, param_set)?;
+    let mut totals = MlKemSemiExpandedTotals::default();
+    for (index, vector) in vectors.iter().enumerate() {
+        if make_key(&vector.dk).err() != Some(Error::Rejected) {
+            return Err(format!("case {index}: an expanded key must be Rejected"));
+        }
+        totals.refused += 1;
+        totals.cases += 1;
+    }
+    if totals.cases == 0 {
+        return Err("the file has no cases".into());
+    }
+    Ok(totals)
 }

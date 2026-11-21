@@ -145,6 +145,52 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kdf::derive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
+<a id="encapsulate"></a>
+
+## Send a shared secret to a public key
+
+- **Use when:** You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design. This is the default (X-Wing, a hybrid of X25519 and ML-KEM-768); its specification is an individual Internet-Draft and the underlying crates are not independently audited. A modified ciphertext gives a different secret, not an error: use the secret through an AEAD or a KDF.
+- **Do not use when:** A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt).
+- **Items:**
+  - `lunecrypto::kem::DecapsulationKey`
+  - `lunecrypto::kem::EncapsulationKey`
+  - `lunecrypto::kem::SharedSecret`
+  - `lunecrypto::kem::generate_key`
+  - `lunecrypto::kem::encapsulation_key`
+  - `lunecrypto::kem::encapsulate`
+  - `lunecrypto::kem::decapsulate`
+  - `lunecrypto::kem::xwing::DecapsulationKey`
+  - `lunecrypto::kem::xwing::EncapsulationKey`
+  - `lunecrypto::kem::xwing::SharedSecret`
+  - `lunecrypto::kem::xwing::generate_key`
+  - `lunecrypto::kem::xwing::encapsulation_key`
+  - `lunecrypto::kem::xwing::encapsulate`
+  - `lunecrypto::kem::xwing::decapsulate`
+- **Example:** [`examples/encapsulate/rust/main.rs`](../../examples/encapsulate/rust/main.rs)
+
+<a id="encapsulate-mlkem"></a>
+
+## Send a shared secret to a public key with ML-KEM
+
+- **Use when:** A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568). Same flow as task encapsulate; the underlying crate is not independently audited.
+- **Do not use when:** You have a free choice (task encapsulate is hybrid, so it also holds if ML-KEM is broken), you need to authenticate the other party, or you want to encrypt data directly.
+- **Items:**
+  - `lunecrypto::kem::mlkem768::DecapsulationKey`
+  - `lunecrypto::kem::mlkem768::EncapsulationKey`
+  - `lunecrypto::kem::mlkem768::SharedSecret`
+  - `lunecrypto::kem::mlkem768::generate_key`
+  - `lunecrypto::kem::mlkem768::encapsulation_key`
+  - `lunecrypto::kem::mlkem768::encapsulate`
+  - `lunecrypto::kem::mlkem768::decapsulate`
+  - `lunecrypto::kem::mlkem1024::DecapsulationKey`
+  - `lunecrypto::kem::mlkem1024::EncapsulationKey`
+  - `lunecrypto::kem::mlkem1024::SharedSecret`
+  - `lunecrypto::kem::mlkem1024::generate_key`
+  - `lunecrypto::kem::mlkem1024::encapsulation_key`
+  - `lunecrypto::kem::mlkem1024::encapsulate`
+  - `lunecrypto::kem::mlkem1024::decapsulate`
+- **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
+
 <a id="sign-ed25519"></a>
 
 ## Sign data with Ed25519
@@ -193,6 +239,14 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
+  - `lunecrypto::kem::generate_key_with_rng`
+  - `lunecrypto::kem::encapsulate_with_rng`
+  - `lunecrypto::kem::xwing::generate_key_with_rng`
+  - `lunecrypto::kem::xwing::encapsulate_with_rng`
+  - `lunecrypto::kem::mlkem768::generate_key_with_rng`
+  - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
+  - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
+  - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>
@@ -544,6 +598,122 @@ fn main() -> Result<(), Error> {
         Err(Error::InvalidParameter)
     );
     println!("derive-keys: ok");
+    Ok(())
+}
+```
+
+## Send a shared secret to a public key (`encapsulate`)
+
+Source: `examples/encapsulate/rust/main.rs`
+
+```rust
+//! Task `encapsulate`: send a fresh shared secret to the holder of a public key (X-Wing).
+
+use lunecrypto::{Error, aead, kdf, kem};
+
+fn main() -> Result<(), Error> {
+    // The receiver generates a key pair and publishes the encapsulation key (1216 bytes).
+    let key = kem::generate_key()?;
+    let public = kem::encapsulation_key(&key);
+    assert_eq!(public.as_bytes().len(), 1216);
+
+    // The sender gets the public key as bytes, creates a secret and a ciphertext (1120 bytes)
+    // for it, and sends the ciphertext.
+    let received = kem::EncapsulationKey::try_from_slice(public.as_bytes())?;
+    let (ciphertext, sender_secret) = kem::encapsulate(&received)?;
+    assert_eq!(ciphertext.len(), 1120);
+
+    // The receiver recovers the same secret.
+    let receiver_secret = kem::decapsulate(&key, &ciphertext)?;
+    assert_eq!(receiver_secret, sender_secret);
+
+    // The secret is not a key for one use: derive one, then protect data with it.
+    let aead_key = kdf::derive(
+        sender_secret.expose_secret(),
+        b"salt",
+        b"example v1 aead",
+        32,
+    )?;
+    let aead_key = aead::Key::try_from_slice(aead_key.expose_secret())?;
+    let sealed = aead::seal(&aead_key, b"hello", b"")?;
+    let receiver_key = kdf::derive(
+        receiver_secret.expose_secret(),
+        b"salt",
+        b"example v1 aead",
+        32,
+    )?;
+    let receiver_key = aead::Key::try_from_slice(receiver_key.expose_secret())?;
+    assert_eq!(
+        aead::open(&receiver_key, &sealed, b"")?.expose_secret(),
+        b"hello"
+    );
+
+    // A modified ciphertext is not an error here: it gives a different secret, and the
+    // mismatch shows up where the secret is used (`open` is `Rejected`).
+    let mut modified = ciphertext;
+    if let Some(byte) = modified.first_mut() {
+        *byte ^= 1;
+    }
+    let other = kem::decapsulate(&key, &modified)?;
+    assert_ne!(other, sender_secret);
+    let other_key = kdf::derive(other.expose_secret(), b"salt", b"example v1 aead", 32)?;
+    let other_key = aead::Key::try_from_slice(other_key.expose_secret())?;
+    assert_eq!(
+        aead::open(&other_key, &sealed, b"").map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // A ciphertext of the wrong length is refused.
+    assert_eq!(
+        kem::decapsulate(&key, &[0u8; 5]).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("encapsulate: ok");
+    Ok(())
+}
+```
+
+## Send a shared secret to a public key with ML-KEM (`encapsulate-mlkem`)
+
+Source: `examples/encapsulate-mlkem/rust/main.rs`
+
+```rust
+//! Task `encapsulate-mlkem`: key encapsulation with plain ML-KEM, for a protocol that names it.
+
+use lunecrypto::Error;
+use lunecrypto::kem::{mlkem768, mlkem1024};
+
+fn main() -> Result<(), Error> {
+    // ML-KEM-768: 1184-byte encapsulation key, 1088-byte ciphertext.
+    let key = mlkem768::generate_key()?;
+    let public = mlkem768::encapsulation_key(&key);
+    assert_eq!(public.as_bytes().len(), 1184);
+    let (ciphertext, secret) = mlkem768::encapsulate(&public)?;
+    assert_eq!(ciphertext.len(), 1088);
+    assert_eq!(mlkem768::decapsulate(&key, &ciphertext)?, secret);
+
+    // ML-KEM-1024: 1568-byte encapsulation key, 1568-byte ciphertext.
+    let key = mlkem1024::generate_key()?;
+    let public = mlkem1024::encapsulation_key(&key);
+    assert_eq!(public.as_bytes().len(), 1568);
+    let (ciphertext, secret) = mlkem1024::encapsulate(&public)?;
+    assert_eq!(ciphertext.len(), 1568);
+    assert_eq!(mlkem1024::decapsulate(&key, &ciphertext)?, secret);
+
+    // A key that is not valid is refused before anything is drawn.
+    let bad = mlkem1024::EncapsulationKey::from_bytes([0xff; 1568]);
+    assert_eq!(
+        mlkem1024::encapsulate(&bad).map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // A modified ciphertext gives a different secret, not an error (implicit rejection).
+    let mut modified = ciphertext;
+    if let Some(byte) = modified.first_mut() {
+        *byte ^= 1;
+    }
+    assert_ne!(mlkem1024::decapsulate(&key, &modified)?, secret);
+    println!("encapsulate-mlkem: ok");
     Ok(())
 }
 ```

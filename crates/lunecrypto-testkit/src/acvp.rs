@@ -19,8 +19,12 @@
 //! the byte-oriented `Hash` SPI and are counted, with their structure checked.
 
 use lunecrypto_core::hash::Hash;
+use lunecrypto_core::kem::{Kem, KemKey};
+use lunecrypto_core::{Error, PublicKeyBytes};
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::rng::{CountingRng, FixedRng};
 
 /// What the runner did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -355,4 +359,345 @@ fn run_sha3_mct<H: Hash>(case: &Value, version: &str, digest_bits: usize) -> Res
         seed = md;
     }
     Ok(results.len())
+}
+
+// ---- ML-KEM (FIPS 203) -----------------------------------------------------------------
+//
+// `ML-KEM-keyGen-FIPS203` and `ML-KEM-encapDecap-FIPS203`, each with groups for ML-KEM-512,
+// -768 and -1024. A runner takes one parameter set; the groups of ML-KEM-512 (not offered)
+// and of the other offered set are counted, so that every group of the file is accounted for
+// and the totals can be checked against the file's case count.
+
+/// How the cases of an ML-KEM ACVP file split for one parameter set.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemAcvpScope {
+    /// Cases of the requested parameter set.
+    pub in_set: usize,
+    /// Cases of ML-KEM-512, which lunecrypto does not offer: counted, not run.
+    pub out_of_scope: usize,
+    /// Cases of the other offered parameter set: run by that set's own test.
+    pub other_set: usize,
+}
+
+impl MlKemAcvpScope {
+    fn add(&mut self, group_set: &str, requested: &str, cases: usize) -> Result<(), String> {
+        match group_set {
+            set if set == requested => self.in_set += cases,
+            "ML-KEM-512" => self.out_of_scope += cases,
+            "ML-KEM-768" | "ML-KEM-1024" => self.other_set += cases,
+            other => return Err(format!("unknown parameterSet `{other}`")),
+        }
+        Ok(())
+    }
+
+    /// Every case of the file, whatever its parameter set.
+    #[must_use]
+    pub const fn total(&self) -> usize {
+        self.in_set + self.out_of_scope + self.other_set
+    }
+}
+
+#[derive(Deserialize)]
+struct MlKemFile {
+    algorithm: String,
+    mode: String,
+    #[serde(rename = "testGroups")]
+    test_groups: Vec<MlKemGroup>,
+}
+
+#[derive(Deserialize)]
+struct MlKemGroup {
+    #[serde(rename = "parameterSet")]
+    parameter_set: String,
+    #[serde(rename = "testType")]
+    test_type: String,
+    #[serde(default)]
+    function: String,
+    tests: Vec<Value>,
+}
+
+fn mlkem_file(json: &str, mode: &str) -> Result<MlKemFile, String> {
+    let file: MlKemFile =
+        serde_json::from_str(json).map_err(|e| format!("cannot parse the vector file: {e}"))?;
+    if file.algorithm != "ML-KEM" || file.mode != mode {
+        return Err(format!(
+            "expected ML-KEM {mode}, the file says {} {}",
+            file.algorithm, file.mode
+        ));
+    }
+    Ok(file)
+}
+
+/// A key-generation case: the seed `d ‖ z` (64 bytes), the encapsulation key and the expanded
+/// decapsulation key it must produce.
+#[derive(Debug, Clone)]
+pub struct MlKemAcvpKeygen {
+    /// `d ‖ z`.
+    pub seed: Vec<u8>,
+    /// The encapsulation key.
+    pub ek: Vec<u8>,
+    /// The expanded decapsulation key (compared by the adapter through the vendor).
+    pub dk: Vec<u8>,
+}
+
+/// Parses `ML-KEM-keyGen-FIPS203` for one parameter set.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mlkem_keygen_cases(
+    json: &str,
+    param_set: &str,
+) -> Result<(Vec<MlKemAcvpKeygen>, MlKemAcvpScope), String> {
+    let file = mlkem_file(json, "keyGen")?;
+    let mut scope = MlKemAcvpScope::default();
+    let mut cases = Vec::new();
+    for group in &file.test_groups {
+        if group.test_type != "AFT" {
+            return Err(format!(
+                "unknown testType `{}`: no rule for it",
+                group.test_type
+            ));
+        }
+        scope.add(&group.parameter_set, param_set, group.tests.len())?;
+        if group.parameter_set != param_set {
+            continue;
+        }
+        for case in &group.tests {
+            let mut seed = bytes(case, "d")?;
+            seed.extend_from_slice(&bytes(case, "z")?);
+            cases.push(MlKemAcvpKeygen {
+                seed,
+                ek: bytes(case, "ek")?,
+                dk: bytes(case, "dk")?,
+            });
+        }
+    }
+    Ok((cases, scope))
+}
+
+/// What [`run_mlkem_keygen_acvp`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemKeygenAcvpTotals {
+    /// Where the file's cases went.
+    pub scope: MlKemAcvpScope,
+    /// Cases whose encapsulation key matched through the SPI.
+    pub ek_matched: usize,
+}
+
+/// Runs `ML-KEM-keyGen-FIPS203` for one parameter set through the SPI: the encapsulation key
+/// derived from `d ‖ z` must equal `ek`. The expanded `dk` is left to the adapter.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mlkem_keygen_acvp<K: Kem>(
+    json: &str,
+    param_set: &str,
+    make_key: fn(&[u8]) -> Result<K::DecapsulationKey, Error>,
+) -> Result<MlKemKeygenAcvpTotals, String> {
+    let (cases, scope) = mlkem_keygen_cases(json, param_set)?;
+    let mut totals = MlKemKeygenAcvpTotals {
+        scope,
+        ek_matched: 0,
+    };
+    for (index, case) in cases.iter().enumerate() {
+        let key = make_key(&case.seed).map_err(|e| format!("case {index}: seed refused: {e}"))?;
+        if K::encapsulation_key(&key).as_bytes() != case.ek.as_slice() {
+            return Err(format!(
+                "case {index}: the encapsulation key differs from ek"
+            ));
+        }
+        totals.ek_matched += 1;
+    }
+    if scope.in_set == 0 || totals.ek_matched != scope.in_set {
+        return Err(format!(
+            "totals disagree: {} cases for {param_set}, {} matched",
+            scope.in_set, totals.ek_matched
+        ));
+    }
+    Ok(totals)
+}
+
+/// An encapsulation case: encapsulating under `ek` with `m` gives `c` and `k`.
+#[derive(Debug, Clone)]
+pub struct MlKemAcvpEncaps {
+    /// The encapsulation key.
+    pub ek: Vec<u8>,
+    /// The 32-byte message.
+    pub m: Vec<u8>,
+    /// The ciphertext.
+    pub c: Vec<u8>,
+    /// The shared secret.
+    pub k: Vec<u8>,
+}
+
+/// A decapsulation case under an expanded key.
+#[derive(Debug, Clone)]
+pub struct MlKemAcvpDecaps {
+    /// The expanded decapsulation key.
+    pub dk: Vec<u8>,
+    /// The ciphertext.
+    pub c: Vec<u8>,
+    /// The expected shared secret (the implicit-rejection secret for a modified ciphertext).
+    pub k: Vec<u8>,
+}
+
+/// A decapsulation-key check: does the expanded key pass FIPS 203 section 7.3?
+#[derive(Debug, Clone)]
+pub struct MlKemAcvpDkCheck {
+    /// The expanded decapsulation key.
+    pub dk: Vec<u8>,
+    /// The file's verdict.
+    pub test_passed: bool,
+}
+
+/// An encapsulation-key check: does the key pass FIPS 203 section 7.2?
+#[derive(Debug, Clone)]
+pub struct MlKemAcvpEkCheck {
+    /// The encapsulation key.
+    pub ek: Vec<u8>,
+    /// The file's verdict.
+    pub test_passed: bool,
+}
+
+/// The parsed `ML-KEM-encapDecap-FIPS203` cases of one parameter set.
+#[derive(Debug, Clone, Default)]
+pub struct MlKemAcvpEncapDecap {
+    /// Where the file's cases went.
+    pub scope: MlKemAcvpScope,
+    /// `encapsulation` cases: run by the adapter with the vendor's deterministic entry point.
+    pub encaps: Vec<MlKemAcvpEncaps>,
+    /// `decapsulation` cases: run by the adapter through the vendor's expanded constructor.
+    pub decaps: Vec<MlKemAcvpDecaps>,
+    /// `decapsulationKeyCheck` cases: run by the adapter through the same constructor.
+    pub dk_checks: Vec<MlKemAcvpDkCheck>,
+    /// `encapsulationKeyCheck` cases: run through the SPI by [`run_mlkem_encap_decap_acvp`].
+    pub ek_checks: Vec<MlKemAcvpEkCheck>,
+}
+
+fn test_passed(case: &Value) -> Result<bool, String> {
+    case.get("testPassed")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "testPassed: missing or not a boolean".into())
+}
+
+/// Parses `ML-KEM-encapDecap-FIPS203` for one parameter set.
+///
+/// # Errors
+///
+/// A message naming the problem.
+pub fn mlkem_encap_decap_cases(json: &str, param_set: &str) -> Result<MlKemAcvpEncapDecap, String> {
+    let file = mlkem_file(json, "encapDecap")?;
+    let mut out = MlKemAcvpEncapDecap::default();
+    for group in &file.test_groups {
+        out.scope
+            .add(&group.parameter_set, param_set, group.tests.len())?;
+        if group.parameter_set != param_set {
+            continue;
+        }
+        for case in &group.tests {
+            let tc = tc_id(case);
+            let parsed: Result<(), String> =
+                match (group.test_type.as_str(), group.function.as_str()) {
+                    ("AFT", "encapsulation") => bytes(case, "ek").and_then(|ek| {
+                        out.encaps.push(MlKemAcvpEncaps {
+                            ek,
+                            m: bytes(case, "m")?,
+                            c: bytes(case, "c")?,
+                            k: bytes(case, "k")?,
+                        });
+                        Ok(())
+                    }),
+                    ("VAL", "decapsulation") => bytes(case, "dk").and_then(|dk| {
+                        out.decaps.push(MlKemAcvpDecaps {
+                            dk,
+                            c: bytes(case, "c")?,
+                            k: bytes(case, "k")?,
+                        });
+                        Ok(())
+                    }),
+                    ("VAL", "decapsulationKeyCheck") => bytes(case, "dk").and_then(|dk| {
+                        out.dk_checks.push(MlKemAcvpDkCheck {
+                            dk,
+                            test_passed: test_passed(case)?,
+                        });
+                        Ok(())
+                    }),
+                    ("VAL", "encapsulationKeyCheck") => bytes(case, "ek").and_then(|ek| {
+                        out.ek_checks.push(MlKemAcvpEkCheck {
+                            ek,
+                            test_passed: test_passed(case)?,
+                        });
+                        Ok(())
+                    }),
+                    (kind, function) => Err(format!(
+                        "testType {kind} function `{function}`: no rule for it"
+                    )),
+                };
+            parsed.map_err(|m| format!("tcId {tc}: {m}"))?;
+        }
+    }
+    Ok(out)
+}
+
+/// What [`run_mlkem_encap_decap_acvp`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MlKemEncapDecapAcvpTotals {
+    /// Where the file's cases went.
+    pub scope: MlKemAcvpScope,
+    /// `encapsulationKeyCheck` cases with `testPassed` true that `encapsulate` accepted.
+    pub ek_check_accepted: usize,
+    /// `encapsulationKeyCheck` cases with `testPassed` false that were refused, without any
+    /// randomness drawn.
+    pub ek_check_refused: usize,
+    /// `encapsulation`, `decapsulation` and `decapsulationKeyCheck` cases: they need the
+    /// vendor's own entry points and run in the adapter's `#[cfg(test)]` module.
+    pub left_to_the_adapter: usize,
+}
+
+/// Runs `ML-KEM-encapDecap-FIPS203` for one parameter set through the SPI: each
+/// `encapsulationKeyCheck` is `Ok` from `encapsulate` exactly when `testPassed`, and `Rejected`
+/// (with no randomness drawn, even for a key of the wrong length) otherwise. The other
+/// functions need an expanded key or fixed encapsulation randomness: they are counted here and
+/// run by the adapter.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_mlkem_encap_decap_acvp<K: Kem>(
+    json: &str,
+    param_set: &str,
+) -> Result<MlKemEncapDecapAcvpTotals, String> {
+    let cases = mlkem_encap_decap_cases(json, param_set)?;
+    let ek_len = <K::DecapsulationKey as KemKey>::ENCAPSULATION_KEY_LEN;
+    let mut totals = MlKemEncapDecapAcvpTotals {
+        scope: cases.scope,
+        ..MlKemEncapDecapAcvpTotals::default()
+    };
+    for (index, case) in cases.ek_checks.iter().enumerate() {
+        let parsed = <K::EncapsulationKey as PublicKeyBytes>::try_from_slice(&case.ek);
+        let mut rng = CountingRng::new(FixedRng::new([3u8; 32]));
+        let outcome = parsed.and_then(|key| K::encapsulate(&key, &mut rng));
+        match (case.test_passed, outcome) {
+            (true, Ok(_)) if case.ek.len() == ek_len => totals.ek_check_accepted += 1,
+            (false, Err(Error::Rejected)) if rng.delivered() == 0 => totals.ek_check_refused += 1,
+            (expected, other) => {
+                return Err(format!(
+                    "ek check {index}: testPassed {expected}, encapsulate gave {:?} after {} bytes drawn",
+                    other.map(|_| ()),
+                    rng.delivered()
+                ));
+            }
+        }
+    }
+    totals.left_to_the_adapter = cases.encaps.len() + cases.decaps.len() + cases.dk_checks.len();
+    let run = totals.ek_check_accepted + totals.ek_check_refused + totals.left_to_the_adapter;
+    if cases.scope.in_set == 0 || run != cases.scope.in_set {
+        return Err(format!(
+            "totals disagree: {} cases for {param_set}, the runner handled {run}",
+            cases.scope.in_set
+        ));
+    }
+    Ok(totals)
 }

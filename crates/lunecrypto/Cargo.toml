@@ -31,6 +31,14 @@ name = "hash"
 path = "../../examples/hash/rust/main.rs"
 
 [[example]]
+name = "encapsulate"
+path = "../../examples/encapsulate/rust/main.rs"
+
+[[example]]
+name = "encapsulate-mlkem"
+path = "../../examples/encapsulate-mlkem/rust/main.rs"
+
+[[example]]
 name = "sign-ed25519"
 path = "../../examples/sign-ed25519/rust/main.rs"
 
