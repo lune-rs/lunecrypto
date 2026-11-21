@@ -16,6 +16,7 @@
 
 pub mod acvp;
 pub mod contract;
+pub mod goldens;
 pub mod rng;
 pub mod vectors;
 pub mod wycheproof;
