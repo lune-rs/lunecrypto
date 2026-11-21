@@ -1,0 +1,140 @@
+//! MAC keys and the MAC backend trait (SPI).
+
+use core::fmt;
+
+use subtle::ConstantTimeEq as _;
+
+use crate::{Error, Rng, SecretVec, sealed};
+
+/// The facts of one MAC algorithm, carried by its key type. Sealed: only core defines
+/// MAC key types.
+pub trait MacKey: sealed::Sealed {
+    /// Tag length in bytes.
+    const TAG_LEN: usize;
+
+    /// The raw key bytes.
+    ///
+    /// # Security
+    ///
+    /// Exports the raw key. Meant for backends; do not log it or store it unprotected.
+    fn expose_secret(&self) -> &[u8];
+}
+
+/// One MAC algorithm implemented by a backend (SPI). Associated functions only.
+pub trait Mac {
+    /// The core key type, which fixes the algorithm.
+    type Key: MacKey;
+    /// The tag, a byte array of `Self::Key::TAG_LEN` bytes.
+    type Tag: AsRef<[u8]> + Copy;
+
+    /// Computes the tag of `data`.
+    ///
+    /// # Security
+    ///
+    /// Takes key material. Compare tags only through [`Mac::verify`] or a constant-time
+    /// comparison.
+    fn compute(key: &Self::Key, data: &[u8]) -> Self::Tag;
+
+    /// Checks `tag` against the tag of `data`, in constant time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] if `tag` is not exactly `TAG_LEN` bytes or does not match.
+    ///
+    /// # Security
+    ///
+    /// Takes key material. A truncated tag is refused, never compared as a prefix.
+    fn verify(key: &Self::Key, data: &[u8], tag: &[u8]) -> Result<(), Error>;
+}
+
+/// An HMAC-SHA-256 key: any length of at least one byte; [`HmacSha256Key::generate`]
+/// makes 32.
+///
+/// # Security
+///
+/// Key material: zeroized on drop, `Debug` is redacted, no `Clone`, `Copy` or
+/// `Display`, constant-time equality.
+pub struct HmacSha256Key(SecretVec);
+
+impl HmacSha256Key {
+    /// Length in bytes of a generated key.
+    pub const GENERATED_LEN: usize = 32;
+
+    /// Wraps a 32-byte key.
+    ///
+    /// # Security
+    ///
+    /// The array is copied in; the caller's copy is not zeroized.
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(SecretVec::from_slice(&bytes))
+    }
+
+    /// Copies key bytes of any non-zero length from a slice.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] if the slice is empty.
+    ///
+    /// # Security
+    ///
+    /// The source slice is not zeroized; that stays the caller's job.
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.is_empty() {
+            return Err(Error::Rejected);
+        }
+        Ok(Self(SecretVec::from_slice(bytes)))
+    }
+
+    /// Generates a fresh 32-byte key from `rng`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rng`] if `rng` failed.
+    ///
+    /// # Security
+    ///
+    /// The key is only as good as `rng`; use the backend's `OsRng` outside tests.
+    pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
+        let mut key = SecretVec::zeroed(Self::GENERATED_LEN);
+        rng.try_fill_bytes(key.expose_secret_mut())?;
+        Ok(Self(key))
+    }
+
+    /// The raw key bytes.
+    ///
+    /// # Security
+    ///
+    /// Exports the raw key. Do not log it or store it unprotected.
+    #[must_use]
+    pub fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
+
+impl fmt::Debug for HmacSha256Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("HmacSha256Key").field(&self.0).finish()
+    }
+}
+
+impl PartialEq for HmacSha256Key {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.0.expose_secret().ct_eq(other.0.expose_secret()))
+    }
+}
+
+impl Eq for HmacSha256Key {}
+
+// The inner `SecretVec` zeroizes on drop.
+impl zeroize::ZeroizeOnDrop for HmacSha256Key {}
+
+impl sealed::Sealed for HmacSha256Key {}
+
+impl MacKey for HmacSha256Key {
+    const TAG_LEN: usize = 32;
+
+    fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
