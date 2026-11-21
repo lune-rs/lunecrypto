@@ -1,4 +1,21 @@
-//! lunecrypto-testkit — test support shared by the workspace: the vector manifest,
-//! deterministic test Rngs and contract suites. Never published.
+//! lunecrypto-testkit — test support shared by the workspace: deterministic test Rngs,
+//! generic contract suites, and runners over the vendored upstream test vectors.
+//! Never published.
 //!
-//! Status: skeleton. Contents land in a later step.
+//! - [`rng`]: [`rng::FixedRng`] (frozen algorithm; goldens depend on it),
+//!   [`rng::FailingRng`], [`rng::CountingRng`].
+//! - [`contract`]: suites generic over the core SPI traits. A backend's integration test
+//!   instantiates each suite for its own types.
+//! - [`wycheproof`] and [`acvp`]: runners that consume every case of a vendored vector
+//!   file and end by checking their totals against the file.
+//! - [`vectors`]: where the vendored files live.
+//!
+//! Pattern for M2: a new algorithm adds one `contract` function (or a case in an existing
+//! one), one runner over its vector file, and one integration test in the backend that
+//! calls both.
+
+pub mod acvp;
+pub mod contract;
+pub mod rng;
+pub mod vectors;
+pub mod wycheproof;

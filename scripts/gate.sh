@@ -5,6 +5,7 @@ set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                   # includes doctests
+cargo xtask vectors verify                               # vendored vectors match the manifest (D32), offline
 # The no_std/WASM claim, proven not assumed: core, backend and facade (xtask and testkit are std).
 cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --target wasm32-unknown-unknown
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
