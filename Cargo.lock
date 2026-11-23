@@ -493,6 +493,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lunecrypto-ffi"
+version = "0.0.0"
+dependencies = [
+ "lunecrypto",
+ "zeroize",
+]
+
+[[package]]
 name = "lunecrypto-testkit"
 version = "0.0.0"
 dependencies = [
@@ -502,6 +510,15 @@ dependencies = [
  "lunecrypto-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lunecrypto-wasm"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "lunecrypto",
+ "wasm-bindgen",
 ]
 
 [[package]]

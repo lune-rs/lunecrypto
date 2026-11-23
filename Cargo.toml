@@ -5,6 +5,8 @@ members = [
     "crates/lunecrypto-core",
     "crates/lunecrypto-backend-rustcrypto",
     "crates/lunecrypto-testkit",
+    "crates/lunecrypto-ffi",
+    "crates/lunecrypto-wasm",
     "xtask",
 ]
 
@@ -37,6 +39,11 @@ ml-kem = { version = "=0.3.4", default-features = false }
 ml-dsa = { version = "=0.1.2", default-features = false }
 x-wing = { version = "=0.1.1", default-features = false }
 hpke = { version = "=0.15.1", default-features = false }
+
+# Binding glue (M4, D62): the JS interop crates, exact like the crypto pins. Neither is a
+# cryptographic dependency; they are already in Cargo.lock through getrandom's wasm_js.
+wasm-bindgen = { version = "=0.2.130", default-features = false }
+js-sys = { version = "=0.3.107", default-features = false }
 
 # Non-cryptographic tooling (xtask, testkit): caret versions, Cargo.lock is committed (D38).
 syn = "3"

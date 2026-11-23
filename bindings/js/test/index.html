@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>lunecrypto browser smoke</title>
+<script type="module">
+  // Step 0 premise smoke (browser): the `web` build, `await init()`, AEAD and sealed round
+  // trips with crypto.getRandomValues behind getrandom, and the error object. The page
+  // reports through window.__result; test/browser.mjs reads it.
+  import init, * as lc from '/dist/web/lunecrypto_wasm.js';
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const empty = new Uint8Array();
+  const checks = [];
+  const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
+
+  try {
+    await init();
+
+    const key = lc.aeadGenerateKey();
+    const box = lc.aeadSeal(key, enc.encode('hello'), enc.encode('ctx'));
+    check('aead round trip', dec.decode(lc.aeadOpen(key, box, enc.encode('ctx'))) === 'hello');
+
+    const secret = lc.sealedGenerateKey();
+    const pub = lc.sealedPublicKey(secret);
+    const sealedBox = lc.sealedSeal(pub, enc.encode('to you'), enc.encode('ctx'));
+    check('sealed round trip', dec.decode(lc.sealedOpen(secret, sealedBox, enc.encode('ctx'))) === 'to you');
+
+    box[box.length - 1] ^= 1;
+    let caught = null;
+    try { lc.aeadOpen(key, box, empty); } catch (error) { caught = error; }
+    check('flipped tag is a LunecryptoError', caught instanceof Error && caught.name === 'LunecryptoError');
+    check('error code is 1', caught !== null && caught.code === 1);
+
+    key.free();
+    secret.free();
+    pub.free();
+    window.__result = { done: true, checks };
+  } catch (error) {
+    window.__result = { done: true, checks, error: String(error && error.stack || error) };
+  }
+</script>

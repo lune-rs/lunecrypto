@@ -1,0 +1,27 @@
+{
+  "name": "lunecrypto",
+  "version": "0.0.0",
+  "description": "lunecrypto for JavaScript and TypeScript: the Rust library compiled to WASM (M4, D62).",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "types": "./types/lunecrypto.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/lunecrypto.d.ts",
+      "node": "./node.mjs",
+      "default": "./dist/web/lunecrypto_wasm.js"
+    }
+  },
+  "files": [
+    "node.mjs",
+    "dist",
+    "types"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "playwright-core": "1.63.0"
+  }
+}
