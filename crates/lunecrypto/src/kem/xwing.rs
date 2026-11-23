@@ -10,6 +10,12 @@
 //! `docs/guide/security.md`). A later revision of the draft that changes the bytes is a new
 //! algorithm identifier in the suite registry, never a silent change to this one.
 //!
+//! Most callers want [`sealed`](crate::sealed) (encrypt to a public key) or
+//! [`kex`](crate::kex) (agree a key), which use this key type through HPKE. Use a separate
+//! key for raw KEM use: the secret [`decapsulate`] returns is the very secret HPKE derives
+//! every `sealed` and `kex` key from for the same ciphertext, so a raw secret that is misused
+//! or disclosed exposes those too. `sealed` and `kex` may share one key.
+//!
 //! The key pair is generated once; the encapsulation key is public, and anyone who has it can
 //! create a shared secret that only the holder of the decapsulation key can recover.
 //!
@@ -57,7 +63,9 @@ use crate::{Error, Secret};
 /// # Security
 ///
 /// Key material. [`DecapsulationKey::expose_secret`] exports the raw seed: do not log it or
-/// store it unprotected.
+/// store it unprotected. Use a separate key for raw KEM use, not the one that serves
+/// [`sealed`](crate::sealed) and [`kex`](crate::kex): [`decapsulate`] returns the very secret
+/// HPKE derives their keys from.
 ///
 /// # Examples
 ///

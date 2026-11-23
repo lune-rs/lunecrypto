@@ -82,8 +82,26 @@ pub trait HpkeSuite {
     type EncapsulationKey: PublicKeyBytes;
 
     /// The suite's id in the lunecrypto registry, written in the sealed box header.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The one backend suite (X-Wing, HKDF-SHA256, ChaCha20-Poly1305) is registry id 3.
+    /// use lunecrypto_core::wire::SuiteId;
+    ///
+    /// assert_eq!(SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.get(), 0x0003);
+    /// ```
     const SUITE: SuiteId;
     /// Length in bytes of the encapsulated key `enc` (the KEM ciphertext).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The one backend suite's `enc` is the X-Wing ciphertext.
+    /// use lunecrypto_core::kem::{KemKey, XWingDecapsulationKey};
+    ///
+    /// assert_eq!(XWingDecapsulationKey::CIPHERTEXT_LEN, 1120);
+    /// ```
     const ENC_LEN: usize;
 
     /// The encapsulation key of `sk`.
@@ -93,6 +111,20 @@ pub trait HpkeSuite {
     /// # Security
     ///
     /// Takes key material; returns public data.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The facade's `sealed::public_key` is this function over the backend's suite.
+    /// use lunecrypto::{kem, sealed};
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = sealed::generate_key()?;
+    /// assert_eq!(sealed::public_key(&key), kem::encapsulation_key(&key));
+    /// assert_eq!(sealed::public_key(&key).as_bytes().len(), 1216);
+    /// # Ok(())
+    /// # }
+    /// ```
     fn encapsulation_key(sk: &Self::DecapsulationKey) -> Self::EncapsulationKey;
 
     /// `SealBase` (RFC 9180 §6.1): encrypts `plaintext` to `pk` with `info` and `aad`,
@@ -109,6 +141,21 @@ pub trait HpkeSuite {
     ///
     /// Takes a public key from outside. Anyone with `pk` can seal: the result does not
     /// authenticate the sender. `rng` must be the backend's `OsRng` outside tests.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The facade's `sealed::seal` calls this function: the box is `header ‖ enc ‖ ct`.
+    /// use lunecrypto::sealed;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = sealed::generate_key()?;
+    /// let boxed = sealed::seal(&sealed::public_key(&key), b"hello", b"aad")?;
+    /// // enc is 1120 bytes, ct is the plaintext (5) plus the 16-byte tag.
+    /// assert_eq!(boxed.len(), 3 + 1120 + (5 + 16));
+    /// # Ok(())
+    /// # }
+    /// ```
     fn seal(
         pk: &Self::EncapsulationKey,
         info: &[u8],
@@ -128,6 +175,21 @@ pub trait HpkeSuite {
     /// # Security
     ///
     /// Takes key material; `enc` and `ciphertext` come from outside and may be hostile.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The facade's `sealed::open` calls this function; every failure is `Rejected`.
+    /// use lunecrypto::{Error, sealed};
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let key = sealed::generate_key()?;
+    /// let boxed = sealed::seal(&sealed::public_key(&key), b"hello", b"aad")?;
+    /// assert_eq!(sealed::open(&key, &boxed, b"aad")?.expose_secret(), b"hello");
+    /// assert_eq!(sealed::open(&key, &boxed, b"other").map(|_| ()), Err(Error::Rejected));
+    /// # Ok(())
+    /// # }
+    /// ```
     fn open(
         sk: &Self::DecapsulationKey,
         enc: &[u8],
@@ -149,6 +211,21 @@ pub trait HpkeSuite {
     ///
     /// Takes a public key from outside; returns a secret. The export does not
     /// authenticate either side and confirms nothing to the receiver.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The facade's `kex::initiate` calls this function with the kex label as `info`.
+    /// use lunecrypto::kex;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = kex::generate_key()?;
+    /// let (message, secret) = kex::initiate(&kex::public_key(&key), b"ctx")?;
+    /// assert_eq!(message.len(), 1120);
+    /// assert_eq!(kex::respond(&key, &message, b"ctx")?, secret);
+    /// # Ok(())
+    /// # }
+    /// ```
     fn export_sender(
         pk: &Self::EncapsulationKey,
         info: &[u8],
@@ -167,6 +244,25 @@ pub trait HpkeSuite {
     /// # Security
     ///
     /// Takes key material; `enc` comes from outside and may be hostile.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The facade's `kex::respond` calls this function with the kex label as `info`.
+    /// use lunecrypto::{Error, kex};
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let key = kex::generate_key()?;
+    /// let (message, secret) = kex::initiate(&kex::public_key(&key), b"ctx")?;
+    /// // A modified `enc` of the right length gives a different secret, not an error.
+    /// let mut modified = message.clone();
+    /// modified[0] ^= 1;
+    /// assert_ne!(kex::respond(&key, &modified, b"ctx")?, secret);
+    /// // An `enc` of another length is refused.
+    /// assert_eq!(kex::respond(&key, &message[1..], b"ctx").map(|_| ()), Err(Error::Rejected));
+    /// # Ok(())
+    /// # }
+    /// ```
     fn export_receiver(
         sk: &Self::DecapsulationKey,
         enc: &[u8],

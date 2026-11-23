@@ -5,10 +5,12 @@ A wrapper over audited, stable cryptography crates — encryption (including
 end-to-end), native post-quantum cryptography, hashing and key derivation —
 with documentation designed to be read and used correctly by AI agents.
 
-Status: pre-release (0.x). The first vertical slice is in: AEAD (XChaCha20-Poly1305 by default,
-AES-256-GCM explicitly), SHA-256 and SHA-512, HMAC-SHA-256 and HKDF-SHA-256. Several of the
-cryptography crates it wraps have no independent audit; [the security page](docs/guide/security.md)
-says which, with sources.
+Status: pre-release (0.x). In: AEAD (XChaCha20-Poly1305 by default, AES-256-GCM explicitly), hashes,
+HMAC-SHA-256, HKDF-SHA-256, Argon2id passwords, signatures (ML-DSA, Ed25519), key encapsulation
+(X-Wing by default, ML-KEM), **sealed boxes** (encrypt a message to a public key: HPKE with X-Wing)
+and **key exchange** (`kex`: HPKE with X-Wing and a caller context; neither side is authenticated).
+Several of the cryptography crates it wraps have no independent audit; [the security
+page](docs/guide/security.md) says which, with sources.
 
 ## Using it
 
@@ -23,8 +25,8 @@ Import only from the `lunecrypto` crate. For an AI agent or a person starting ou
 
 | Crate | Role |
 |---|---|
-| `lunecrypto` | The facade: the only API an application imports (`aead`, `hash`, `mac`, `kdf`, `rng`). |
-| `lunecrypto-core` | Error type, secret containers, the `Rng` trait, typed keys, the algorithm traits (the SPI) and the AEAD box v1 format. Depends on no other lunecrypto crate. |
+| `lunecrypto` | The facade: the only API an application imports (`aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`, `sealed`, `kex`, `rng`). |
+| `lunecrypto-core` | Error type, secret containers, the `Rng` trait, typed keys, the algorithm traits (the SPI), the AEAD box v1 and sealed box v1 formats and the kex v1 functions. Depends on no other lunecrypto crate. |
 | `lunecrypto-backend-rustcrypto` | Adapters over the RustCrypto crates; the only crate that names them. |
 | `lunecrypto-testkit` | Test support: deterministic test Rngs, contract suites, runners over the vendored upstream vectors, the box goldens. Never published. |
 | `xtask` | Repository tooling: the boundary checker, vector and docs checks (`cargo xtask <subcommand>`). |

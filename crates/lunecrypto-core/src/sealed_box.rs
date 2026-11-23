@@ -132,6 +132,23 @@ fn box_aad(header: [u8; HEADER_LEN], aad: &[u8]) -> Vec<u8> {
 /// Takes a public key from outside. Anyone with `pk` can seal, so the box does not
 /// authenticate the sender and is not a signature. The plaintext length is visible.
 /// `rng` must be the backend's `OsRng` outside tests.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `seal` is this function over the backend's HPKE suite.
+/// use lunecrypto::rng::OsRng;
+/// use lunecrypto::sealed;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = sealed::generate_key()?;
+/// let boxed = sealed::seal_with_rng(&mut OsRng, &sealed::public_key(&key), b"hello", b"aad")?;
+/// // header (3) + enc (1120) + plaintext (5) + tag (16)
+/// assert_eq!(boxed.len(), 3 + 1120 + 5 + 16);
+/// assert_eq!(boxed.get(..3), Some(&[0x01, 0x00, 0x03][..]));
+/// # Ok(())
+/// # }
+/// ```
 pub fn seal<H: HpkeSuite>(
     pk: &H::EncapsulationKey,
     plaintext: &[u8],
@@ -164,6 +181,28 @@ pub fn seal<H: HpkeSuite>(
 ///
 /// Takes key material and untrusted input. The error never says which check failed. A
 /// box that opens proves only that someone with the public key sealed it.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `open` is this function over the backend's HPKE suite.
+/// use lunecrypto::{Error, sealed};
+///
+/// # fn main() -> Result<(), Error> {
+/// let key = sealed::generate_key()?;
+/// let boxed = sealed::seal(&sealed::public_key(&key), b"hello", b"aad")?;
+/// assert_eq!(sealed::open(&key, &boxed, b"aad")?.expose_secret(), b"hello");
+/// // Another header (here, a version byte of 2), a wrong key or AAD, or a trailing byte
+/// // is `Rejected`, with no further detail.
+/// let mut other_version = boxed.clone();
+/// other_version[0] = 2;
+/// assert_eq!(sealed::open(&key, &other_version, b"aad").map(|_| ()), Err(Error::Rejected));
+/// let mut extended = boxed;
+/// extended.push(0);
+/// assert_eq!(sealed::open(&key, &extended, b"aad").map(|_| ()), Err(Error::Rejected));
+/// # Ok(())
+/// # }
+/// ```
 pub fn open<H: HpkeSuite>(
     sk: &H::DecapsulationKey,
     sealed: &[u8],

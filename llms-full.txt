@@ -21,9 +21,17 @@ cover the rest.
   `hash::digest` (SHA-256), `mac::compute` and `mac::verify` (HMAC-SHA-256), `kdf::derive`
   (HKDF-SHA-256), `password::hash` and `password::verify` (Argon2id), `kem::encapsulate` and
   `kem::decapsulate` (X-Wing, a hybrid of X25519 and ML-KEM-768), `sign::sign` and
-  `sign::verify` (ML-DSA-65). They are the recommended algorithms, and the explicit submodules
-  exist only for protocols that name an algorithm. `kex` has no default function yet: it offers
-  raw X25519 (`kex::x25519`) only.
+  `sign::verify` (ML-DSA-65), `sealed::seal` and `sealed::open` (a message to a public key),
+  `kex::initiate` and `kex::respond` (a key between two parties). They are the recommended
+  algorithms, and the explicit submodules exist only for protocols that name an algorithm
+  (`kex::x25519` is the raw X25519 function).
+- **To encrypt a message to someone's public key, use `sealed::seal`, not `kem` plus your own
+  glue.** `sealed` is HPKE (RFC 9180) in a versioned box; `kem` leaves the key derivation and the
+  encryption to you. Keep the box whole. A sealed box is not a signature and does not say who sent
+  it.
+- **Put the protocol name, its version and both parties' identities in the `context` of
+  `kex::initiate` and `kex::respond`.** The context is bound into the key. Both sides must pass the
+  same bytes, or they derive different keys without an error.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -80,6 +88,23 @@ cover the rest.
   exports raw bytes: use it only where bytes must leave the type.
 - **Never compare tags or secrets with `==` on raw bytes.** Use `mac::verify`, `Tag`'s own equality,
   or the equality of `Secret` and `SecretVec`, which is constant-time.
+- **Never treat `kex` as authenticated or as key-confirming.** It authenticates neither side
+  (anyone with the responder's public key can `initiate`) and it confirms nothing: a modified
+  message, a different `context`, the wrong secret key or a peer on another kex variant gives
+  `respond` a different key and **no error**, because the message carries no version or check.
+  The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
+  the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
+  proof of anything. For one message to a public key use `sealed`; sessions (M5) and MLS (M6) add
+  authenticated conversations.
+- **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
+  protocol name and version in it; the same context for two uses gives the same key derivation
+  inputs.
+- **Never use a sealed box as a signature or as proof of the sender.** Anyone with the public
+  key can seal. Sign with `sign` where the receiver must know who wrote the message.
+- **Never share a key between raw `kem` and `sealed` or `kex`.** `kem::decapsulate` returns the
+  very secret HPKE derives every `sealed` and `kex` key from for the same ciphertext, so a raw
+  `kem` secret that is misused or disclosed exposes them too. Generate a separate key pair for raw
+  `kem`. One key may serve both `sealed` and `kex`.
 - **Never use a KEM's shared secret, or the output of `diffie_hellman`, directly as a key.** Both
   are raw secrets, not keys for a particular use. Pass them through `kdf::derive` with an `info`
   that names the purpose.
@@ -114,7 +139,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Encrypt and authenticate data
 
 - **Use when:** You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages. This is the default; use it unless a protocol names AES-GCM.
-- **Do not use when:** You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing).
+- **Do not use when:** You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing). The reader has no shared key but has published a public key: task seal-to-public-key. Two parties need a fresh shared key: task exchange-key.
 - **Items:**
   - `lunecrypto::aead::Key`
   - `lunecrypto::aead::generate_key`
@@ -195,12 +220,47 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kdf::derive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
+<a id="seal-to-public-key"></a>
+
+## Encrypt a message to someone's public key
+
+- **Use when:** You send one message to someone who has published a public key, and they may be offline: an encrypted note for a user, a backup readable only by a recovery key, a report encrypted to a collector. `sealed::seal` writes a sealed box v1 (HPKE, RFC 9180: X-Wing, HKDF-SHA256, ChaCha20-Poly1305; 1139 bytes longer than the plaintext) and `sealed::open` reads it. Post-quantum through X-Wing; the `hpke` crate has not been independently audited and X-Wing's specification is an individual Internet-Draft.
+- **Do not use when:** Both sides already share a key (task encrypt), two online parties need a shared key (task exchange-key), the receiver must know who sent the message (a sealed box does not authenticate the sender, and is not a signature: task sign), or you need a conversation with replies and forward secrecy (sessions and MLS, in later milestones). The plaintext length is visible.
+- **Items:**
+  - `lunecrypto::sealed::SecretKey`
+  - `lunecrypto::sealed::PublicKey`
+  - `lunecrypto::sealed::generate_key`
+  - `lunecrypto::sealed::generate_key_with_rng`
+  - `lunecrypto::sealed::public_key`
+  - `lunecrypto::sealed::seal`
+  - `lunecrypto::sealed::seal_with_rng`
+  - `lunecrypto::sealed::open`
+- **Example:** [`examples/seal-to-public-key/rust/main.rs`](../../examples/seal-to-public-key/rust/main.rs)
+
+<a id="exchange-key"></a>
+
+## Agree a key between two parties
+
+- **Use when:** An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design. `kex::initiate` returns a message (the 1120-byte X-Wing ciphertext) and the key; `kex::respond` derives the same key. The `context` (protocol name, version, both identities) is bound into the key. HPKE (RFC 9180) secret export; the `hpke` crate has not been independently audited.
+- **Do not use when:** You need authentication (it authenticates neither side: pair it with signatures or a trusted way to get the public key), you need to know the other side got the same key (it gives no key confirmation: a modified message or a different context gives a different key, not an error), you want to send a message (task seal-to-public-key), you need a conversation with forward secrecy (sessions and MLS, in later milestones), or a protocol names raw X25519 (task agree-x25519).
+- **Items:**
+  - `lunecrypto::kex::SecretKey`
+  - `lunecrypto::kex::PublicKey`
+  - `lunecrypto::kex::SharedKey`
+  - `lunecrypto::kex::generate_key`
+  - `lunecrypto::kex::generate_key_with_rng`
+  - `lunecrypto::kex::public_key`
+  - `lunecrypto::kex::initiate`
+  - `lunecrypto::kex::initiate_with_rng`
+  - `lunecrypto::kex::respond`
+- **Example:** [`examples/exchange-key/rust/main.rs`](../../examples/exchange-key/rust/main.rs)
+
 <a id="encapsulate"></a>
 
 ## Send a shared secret to a public key
 
 - **Use when:** You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design. This is the default (X-Wing, a hybrid of X25519 and ML-KEM-768); its specification is an individual Internet-Draft and the underlying crates are not independently audited. A modified ciphertext gives a different secret, not an error: use the secret through an AEAD or a KDF.
-- **Do not use when:** A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt).
+- **Do not use when:** You want to encrypt a message to a public key (task seal-to-public-key) or agree a key between two parties with a context (task exchange-key): they run this KEM through HPKE and are what most callers need. A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt). Use a separate key for raw KEM use if the same key also serves tasks seal-to-public-key or exchange-key.
 - **Items:**
   - `lunecrypto::kem::DecapsulationKey`
   - `lunecrypto::kem::EncapsulationKey`
@@ -296,8 +356,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Agree a shared secret with X25519
 
-- **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; general key exchange arrives in a later milestone.
-- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer.
+- **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; for a general key exchange with a context use task exchange-key.
+- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer (task exchange-key does).
 - **Items:**
   - `lunecrypto::kex::x25519::SecretKey`
   - `lunecrypto::kex::x25519::PublicKey`
@@ -333,6 +393,10 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::password::hash_with_rng`
   - `lunecrypto::password::argon2id::hash_with_rng`
+  - `lunecrypto::sealed::generate_key_with_rng`
+  - `lunecrypto::sealed::seal_with_rng`
+  - `lunecrypto::kex::generate_key_with_rng`
+  - `lunecrypto::kex::initiate_with_rng`
   - `lunecrypto::kem::generate_key_with_rng`
   - `lunecrypto::kem::encapsulate_with_rng`
   - `lunecrypto::kem::xwing::generate_key_with_rng`
@@ -425,13 +489,94 @@ The format is checked by `crates/lunecrypto-testkit/goldens/aead_box_v1.json`, w
 independent Python implementation (`reference/aead_box_v1.py`) reproduces byte for byte. The
 goldens are frozen: a change to the format needs a new version byte, never a regenerated file.
 
+## Sealed box v1
+
+`sealed::seal` writes, and `sealed::open` reads, one self-describing byte string: an HPKE
+(RFC 9180) single-shot message in base mode, with a lunecrypto header.
+
+```
+box = 0x01 || suite (u16, big-endian) || enc (1120 bytes) || ciphertext || tag(16)
+HPKE: SealBase(pk, info = "lunecrypto sealed box v1", aad = header || caller_aad, plaintext)
+```
+
+- The first byte is the format version, `0x01` (the same byte as every v1 format). The next two
+  bytes are the suite id, `0x0003`. Together these three bytes are the *header*.
+- `enc` is the encapsulated key: the 1120-byte X-Wing ciphertext, exactly as the KEM defines it.
+- The rest is the HPKE ciphertext with its 16-byte tag.
+- The suite is X-Wing (KEM `0x647a`, draft-ietf-hpke-pq), HKDF-SHA256 (KDF `0x0001`) and
+  ChaCha20-Poly1305 (AEAD `0x0003`). Those are HPKE's own ids; the lunecrypto suite id `0x0003`
+  names the whole combination.
+- The HPKE `info` is the fixed ASCII string `lunecrypto sealed box v1`. The HPKE `aad` is the
+  header followed by the caller's `aad`, so changing the version or the suite of a box fails the
+  tag check instead of selecting another algorithm (no downgrade by suite swap).
+
+`open` accepts a box only if its length is at least `3 + 1120 + 16`, byte 0 is `0x01` and bytes
+1 and 2 are `0x0003`. Anything else, and every failed tag check (wrong key, wrong `aad`, modified
+byte), is the single error `Rejected`. Bytes appended to a box are read as ciphertext and fail
+the tag.
+
+Length of a box: `1139 + plaintext` bytes.
+
+Properties, stated once:
+
+- Anyone who has the public key can seal. The box does **not** authenticate the sender, and it is
+  **not a signature**.
+- It does not hide the plaintext length.
+- The additional authenticated data is not stored in the box; the caller supplies the same `aad`
+  to `open`.
+- The recipient's key is not named in the header, so a box does not reveal who it is for beyond
+  the KEM ciphertext itself.
+
+The format is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/sealed_box_v1.json`,
+which an independent Go program (`reference/oneshot_v1/`, standard-library `crypto/hpke` only)
+opens, and which also produces boxes the library opens ("opened and cross-produced by"). The
+vendor's RFC 9180 and hpke-pq draft test vectors cover the suite itself. A change to the format
+needs a new version byte or suite id, never a regenerated file.
+
+## kex v1
+
+`kex::initiate` and `kex::respond` use HPKE's secret export (RFC 9180 §5.3), not a key schedule
+of lunecrypto's own:
+
+```
+initiator: (enc, ctx) = SetupBaseS(pk, info = "lunecrypto kex v1")
+           key = ctx.Export(exporter_context = context, L = 32)
+           message = enc
+responder: ctx = SetupBaseR(enc = message, sk, info = "lunecrypto kex v1")
+           key = ctx.Export(exporter_context = context, L = 32)
+```
+
+- The HPKE suite is the sealed box's (X-Wing, HKDF-SHA256, ChaCha20-Poly1305); the AEAD key HPKE
+  also derives is unused and wiped.
+- `message` is the 1120-byte X-Wing ciphertext, with **no header and no version byte**: it is the
+  standard KEM encoding, so another implementation can read it.
+- `context` is any byte string, empty allowed. It is the HPKE exporter context, so it is bound into
+  the key: a different `context` gives a different key. Put the protocol name, its version and both
+  parties' identities in it.
+- The key is 32 bytes. Derive more keys from it with `kdf::derive`.
+
+`respond` returns `Rejected` for a message that is not 1120 bytes. A message of the right length
+that was modified, or made for another key, gives a **different key and no error** (implicit
+rejection); so does a different `context`.
+
+What follows from having no version byte: "v1" lives only in the function and in its `info` label.
+A peer that runs another kex variant, or that calls the wrong function, derives a different key
+**without an error**, and the mismatch shows only when the key is first used (for example, an AEAD
+`open` returns `Rejected`). A later variant is therefore a new function with a new label, never a
+change to this one. Neither side is authenticated and the key is not confirmed; see
+`docs/guide/rules.md`.
+
+The derivation is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/kex_v1.json`,
+which the Go reference reproduces from `(seed, message, context)` byte for byte, and whose
+`(message, key)` pairs the library reproduces ("reproduced and cross-produced by").
+
 ## Encodings of the asymmetric primitives and passwords (M2)
 
 The signature, key-encapsulation, key-agreement and password modules add **no lunecrypto wire
 format and no suite id**. Every key, signature and ciphertext they read or write is the
 standard encoding of its algorithm, so the bytes interoperate with any implementation of that
-standard, and nothing here is versioned by lunecrypto. (A format that wraps these bytes, such as
-a sealed box, arrives with its own version byte and suite ids in a later milestone.)
+standard, and nothing here is versioned by lunecrypto. (Formats that wrap these bytes, the sealed
+box v1 and kex v1 above, have their own version byte or label and suite id.)
 
 | Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
 |---|---|---|---|---|
@@ -515,9 +660,10 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0000` | reserved, never assigned | |
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
+| `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 
-M2 adds no id: its algorithms have no lunecrypto format. Later milestones add ids here in the
-same commit that adds the algorithm.
+M2 adds no id: its algorithms have no lunecrypto format. `kex` writes no id (its message is the bare
+KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.
 
 ---
 
@@ -625,6 +771,23 @@ instead of giving a value that looks fine:
   signatures.
 - **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
   source gives `Error::Rng` and no signature.
+
+## What `sealed` and `kex` add (D51, D53)
+
+`sealed` (encrypt to a public key) and `kex` (agree a key with a context) compose no protocol
+of lunecrypto's own. Both are HPKE (RFC 9180) in base mode with the suite X-Wing, HKDF-SHA256
+and ChaCha20-Poly1305, run entirely by the `hpke` crate. lunecrypto adds only a fixed
+`info` label and a header on the sealed box (see [formats](formats.md)); `kex` is HPKE's
+secret export with the caller's `context`. The suite is proven by the vendor's own known
+answers: the hpke-pq draft vector for exactly this suite (seal and open byte for byte through
+the adapter's own functions) and RFC 9180's DHKEM(X25519) vector for the HKDF-SHA256 and
+ChaCha20-Poly1305 layer, plus an independent Go implementation (`crypto/hpke`) that opens every
+sealed golden and reproduces every kex golden. The honest limits: `hpke` has no paid audit;
+its X-Wing KEM follows the individual draft draft-ietf-hpke-pq (the suite id in the sealed
+box means a later draft that changes the bytes is a new id); neither `sealed` nor `kex`
+authenticates the sender, and `kex` confirms nothing to either side. Raw `kem` shares its
+secret with `sealed` and `kex` for the same ciphertext, so use a separate X-Wing key for raw
+`kem` (see [rules](rules.md)).
 
 ## Argon2id verification bounds (D43)
 
@@ -856,6 +1019,112 @@ fn main() -> Result<(), Error> {
         Err(Error::InvalidParameter)
     );
     println!("derive-keys: ok");
+    Ok(())
+}
+```
+
+## Encrypt a message to someone's public key (`seal-to-public-key`)
+
+Source: `examples/seal-to-public-key/rust/main.rs`
+
+```rust
+//! Task `seal-to-public-key`: encrypt one message to someone's public key (HPKE, X-Wing).
+
+use lunecrypto::{Error, sealed};
+
+fn main() -> Result<(), Error> {
+    // The recipient generates a key pair and publishes the public key (1216 bytes).
+    let secret = sealed::generate_key()?;
+    let public = sealed::public_key(&secret);
+    assert_eq!(public.as_bytes().len(), 1216);
+
+    // The sender gets the public key as bytes and seals a message to it. `aad` is bound to the
+    // box but not stored: the recipient must supply the same one.
+    let received = sealed::PublicKey::try_from_slice(public.as_bytes())?;
+    let boxed = sealed::seal(&received, b"attack at dawn", b"report v1")?;
+    // The box is 1139 bytes longer than the plaintext: the plaintext length is not hidden.
+    assert_eq!(boxed.len(), 14 + 1139);
+
+    // The recipient opens it, offline, whenever it likes.
+    let opened = sealed::open(&secret, &boxed, b"report v1")?;
+    assert_eq!(opened.expose_secret(), b"attack at dawn");
+
+    // Anyone with the public key can seal, so a box does not say who made it.
+    // A wrong key, a wrong `aad` or any modified byte gives `Rejected` and nothing more.
+    let other = sealed::generate_key()?;
+    assert_eq!(
+        sealed::open(&other, &boxed, b"report v1").map(|_| ()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        sealed::open(&secret, &boxed, b"report v2").map(|_| ()),
+        Err(Error::Rejected)
+    );
+    let mut modified = boxed;
+    if let Some(byte) = modified.last_mut() {
+        *byte ^= 1;
+    }
+    assert_eq!(
+        sealed::open(&secret, &modified, b"report v1").map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("seal-to-public-key: ok");
+    Ok(())
+}
+```
+
+## Agree a key between two parties (`exchange-key`)
+
+Source: `examples/exchange-key/rust/main.rs`
+
+```rust
+//! Task `exchange-key`: two parties agree on a 32-byte key with one message (HPKE, X-Wing).
+
+use lunecrypto::{Error, aead, kex};
+
+fn main() -> Result<(), Error> {
+    // The responder generates a key pair and publishes the public key.
+    let secret = kex::generate_key()?;
+    let public = kex::public_key(&secret);
+
+    // The context names the protocol, its version and both parties; it is bound into the key.
+    let context = b"example protocol v1 | alice -> bob";
+
+    // The initiator derives a key and a message (1120 bytes) and sends the message.
+    let (message, initiator_key) = kex::initiate(&public, context)?;
+    assert_eq!(message.len(), 1120);
+
+    // The responder derives the same key from the message and the same context.
+    let responder_key = kex::respond(&secret, &message, context)?;
+    assert_eq!(responder_key, initiator_key);
+
+    // The key is for one use: protect data with it. Neither side is authenticated and nothing
+    // confirms the key, so the first use is what proves both sides agree.
+    let aead_key = aead::Key::try_from_slice(initiator_key.expose_secret())?;
+    let sealed = aead::seal(&aead_key, b"hello", b"")?;
+    let responder_aead = aead::Key::try_from_slice(responder_key.expose_secret())?;
+    assert_eq!(
+        aead::open(&responder_aead, &sealed, b"")?.expose_secret(),
+        b"hello"
+    );
+
+    // A different context, or a modified message, is not an error here: it gives a different
+    // key, and the mismatch shows up where the key is used (`open` is `Rejected`).
+    let other = kex::respond(&secret, &message, b"example protocol v2")?;
+    assert_ne!(other, initiator_key);
+    let other_aead = aead::Key::try_from_slice(other.expose_secret())?;
+    assert_eq!(
+        aead::open(&other_aead, &sealed, b"").map(|_| ()),
+        Err(Error::Rejected)
+    );
+
+    // A message of the wrong length is refused.
+    let truncated = message.get(..1119).unwrap_or_default();
+    assert_eq!(
+        kex::respond(&secret, truncated, context).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("exchange-key: ok");
     Ok(())
 }
 ```

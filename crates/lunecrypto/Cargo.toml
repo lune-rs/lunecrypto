@@ -39,6 +39,14 @@ name = "encapsulate-mlkem"
 path = "../../examples/encapsulate-mlkem/rust/main.rs"
 
 [[example]]
+name = "seal-to-public-key"
+path = "../../examples/seal-to-public-key/rust/main.rs"
+
+[[example]]
+name = "exchange-key"
+path = "../../examples/exchange-key/rust/main.rs"
+
+[[example]]
 name = "sign"
 path = "../../examples/sign/rust/main.rs"
 

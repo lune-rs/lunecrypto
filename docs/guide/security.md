@@ -101,6 +101,23 @@ instead of giving a value that looks fine:
 - **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
   source gives `Error::Rng` and no signature.
 
+## What `sealed` and `kex` add (D51, D53)
+
+`sealed` (encrypt to a public key) and `kex` (agree a key with a context) compose no protocol
+of lunecrypto's own. Both are HPKE (RFC 9180) in base mode with the suite X-Wing, HKDF-SHA256
+and ChaCha20-Poly1305, run entirely by the `hpke` crate. lunecrypto adds only a fixed
+`info` label and a header on the sealed box (see [formats](formats.md)); `kex` is HPKE's
+secret export with the caller's `context`. The suite is proven by the vendor's own known
+answers: the hpke-pq draft vector for exactly this suite (seal and open byte for byte through
+the adapter's own functions) and RFC 9180's DHKEM(X25519) vector for the HKDF-SHA256 and
+ChaCha20-Poly1305 layer, plus an independent Go implementation (`crypto/hpke`) that opens every
+sealed golden and reproduces every kex golden. The honest limits: `hpke` has no paid audit;
+its X-Wing KEM follows the individual draft draft-ietf-hpke-pq (the suite id in the sealed
+box means a later draft that changes the bytes is a new id); neither `sealed` nor `kex`
+authenticates the sender, and `kex` confirms nothing to either side. Raw `kem` shares its
+secret with `sealed` and `kex` for the same ciphertext, so use a separate X-Wing key for raw
+`kem` (see [rules](rules.md)).
+
 ## Argon2id verification bounds (D43)
 
 `password::verify` does not trust the stored PHC string: it parses the string itself and refuses

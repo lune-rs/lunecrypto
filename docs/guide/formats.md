@@ -37,13 +37,94 @@ The format is checked by `crates/lunecrypto-testkit/goldens/aead_box_v1.json`, w
 independent Python implementation (`reference/aead_box_v1.py`) reproduces byte for byte. The
 goldens are frozen: a change to the format needs a new version byte, never a regenerated file.
 
+## Sealed box v1
+
+`sealed::seal` writes, and `sealed::open` reads, one self-describing byte string: an HPKE
+(RFC 9180) single-shot message in base mode, with a lunecrypto header.
+
+```
+box = 0x01 || suite (u16, big-endian) || enc (1120 bytes) || ciphertext || tag(16)
+HPKE: SealBase(pk, info = "lunecrypto sealed box v1", aad = header || caller_aad, plaintext)
+```
+
+- The first byte is the format version, `0x01` (the same byte as every v1 format). The next two
+  bytes are the suite id, `0x0003`. Together these three bytes are the *header*.
+- `enc` is the encapsulated key: the 1120-byte X-Wing ciphertext, exactly as the KEM defines it.
+- The rest is the HPKE ciphertext with its 16-byte tag.
+- The suite is X-Wing (KEM `0x647a`, draft-ietf-hpke-pq), HKDF-SHA256 (KDF `0x0001`) and
+  ChaCha20-Poly1305 (AEAD `0x0003`). Those are HPKE's own ids; the lunecrypto suite id `0x0003`
+  names the whole combination.
+- The HPKE `info` is the fixed ASCII string `lunecrypto sealed box v1`. The HPKE `aad` is the
+  header followed by the caller's `aad`, so changing the version or the suite of a box fails the
+  tag check instead of selecting another algorithm (no downgrade by suite swap).
+
+`open` accepts a box only if its length is at least `3 + 1120 + 16`, byte 0 is `0x01` and bytes
+1 and 2 are `0x0003`. Anything else, and every failed tag check (wrong key, wrong `aad`, modified
+byte), is the single error `Rejected`. Bytes appended to a box are read as ciphertext and fail
+the tag.
+
+Length of a box: `1139 + plaintext` bytes.
+
+Properties, stated once:
+
+- Anyone who has the public key can seal. The box does **not** authenticate the sender, and it is
+  **not a signature**.
+- It does not hide the plaintext length.
+- The additional authenticated data is not stored in the box; the caller supplies the same `aad`
+  to `open`.
+- The recipient's key is not named in the header, so a box does not reveal who it is for beyond
+  the KEM ciphertext itself.
+
+The format is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/sealed_box_v1.json`,
+which an independent Go program (`reference/oneshot_v1/`, standard-library `crypto/hpke` only)
+opens, and which also produces boxes the library opens ("opened and cross-produced by"). The
+vendor's RFC 9180 and hpke-pq draft test vectors cover the suite itself. A change to the format
+needs a new version byte or suite id, never a regenerated file.
+
+## kex v1
+
+`kex::initiate` and `kex::respond` use HPKE's secret export (RFC 9180 §5.3), not a key schedule
+of lunecrypto's own:
+
+```
+initiator: (enc, ctx) = SetupBaseS(pk, info = "lunecrypto kex v1")
+           key = ctx.Export(exporter_context = context, L = 32)
+           message = enc
+responder: ctx = SetupBaseR(enc = message, sk, info = "lunecrypto kex v1")
+           key = ctx.Export(exporter_context = context, L = 32)
+```
+
+- The HPKE suite is the sealed box's (X-Wing, HKDF-SHA256, ChaCha20-Poly1305); the AEAD key HPKE
+  also derives is unused and wiped.
+- `message` is the 1120-byte X-Wing ciphertext, with **no header and no version byte**: it is the
+  standard KEM encoding, so another implementation can read it.
+- `context` is any byte string, empty allowed. It is the HPKE exporter context, so it is bound into
+  the key: a different `context` gives a different key. Put the protocol name, its version and both
+  parties' identities in it.
+- The key is 32 bytes. Derive more keys from it with `kdf::derive`.
+
+`respond` returns `Rejected` for a message that is not 1120 bytes. A message of the right length
+that was modified, or made for another key, gives a **different key and no error** (implicit
+rejection); so does a different `context`.
+
+What follows from having no version byte: "v1" lives only in the function and in its `info` label.
+A peer that runs another kex variant, or that calls the wrong function, derives a different key
+**without an error**, and the mismatch shows only when the key is first used (for example, an AEAD
+`open` returns `Rejected`). A later variant is therefore a new function with a new label, never a
+change to this one. Neither side is authenticated and the key is not confirmed; see
+`docs/guide/rules.md`.
+
+The derivation is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/kex_v1.json`,
+which the Go reference reproduces from `(seed, message, context)` byte for byte, and whose
+`(message, key)` pairs the library reproduces ("reproduced and cross-produced by").
+
 ## Encodings of the asymmetric primitives and passwords (M2)
 
 The signature, key-encapsulation, key-agreement and password modules add **no lunecrypto wire
 format and no suite id**. Every key, signature and ciphertext they read or write is the
 standard encoding of its algorithm, so the bytes interoperate with any implementation of that
-standard, and nothing here is versioned by lunecrypto. (A format that wraps these bytes, such as
-a sealed box, arrives with its own version byte and suite ids in a later milestone.)
+standard, and nothing here is versioned by lunecrypto. (Formats that wrap these bytes, the sealed
+box v1 and kex v1 above, have their own version byte or label and suite id.)
 
 | Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
 |---|---|---|---|---|
@@ -127,6 +208,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0000` | reserved, never assigned | |
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
+| `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 
-M2 adds no id: its algorithms have no lunecrypto format. Later milestones add ids here in the
-same commit that adds the algorithm.
+M2 adds no id: its algorithms have no lunecrypto format. `kex` writes no id (its message is the bare
+KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.

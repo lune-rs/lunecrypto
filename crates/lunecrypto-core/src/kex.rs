@@ -209,6 +209,22 @@ pub const KEX_INFO_V1: &[u8] = b"lunecrypto kex v1";
 /// and a modified message gives the responder a different key, not an error. Use the
 /// key as a key only (derive more keys from it with a KDF). `rng` must be the backend's
 /// `OsRng` outside tests.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `initiate_with_rng` is this function over the backend's HPKE suite.
+/// use lunecrypto::kex;
+/// use lunecrypto::rng::OsRng;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let secret = kex::generate_key()?;
+/// let (message, key) = kex::initiate_with_rng(&mut OsRng, &kex::public_key(&secret), b"ctx")?;
+/// assert_eq!(message.len(), 1120);
+/// assert_eq!(kex::respond(&secret, &message, b"ctx")?, key);
+/// # Ok(())
+/// # }
+/// ```
 pub fn hpke_initiate<H: HpkeSuite>(
     peer: &H::EncapsulationKey,
     context: &[u8],
@@ -234,6 +250,23 @@ pub fn hpke_initiate<H: HpkeSuite>(
 ///
 /// Takes key material; `message` comes from outside and may be hostile. The key is not
 /// authenticated and not confirmed: the first use of it is what detects a mismatch.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's `respond` is this function over the backend's HPKE suite.
+/// use lunecrypto::{Error, kex};
+///
+/// # fn main() -> Result<(), Error> {
+/// let secret = kex::generate_key()?;
+/// let (message, key) = kex::initiate(&kex::public_key(&secret), b"ctx")?;
+/// assert_eq!(kex::respond(&secret, &message, b"ctx")?, key);
+/// // A message of another length is `Rejected`; another context gives another key.
+/// assert_eq!(kex::respond(&secret, &message[..1119], b"ctx").map(|_| ()), Err(Error::Rejected));
+/// assert_ne!(kex::respond(&secret, &message, b"other")?, key);
+/// # Ok(())
+/// # }
+/// ```
 pub fn hpke_respond<H: HpkeSuite>(
     sk: &H::DecapsulationKey,
     message: &[u8],
