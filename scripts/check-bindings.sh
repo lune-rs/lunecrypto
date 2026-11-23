@@ -135,7 +135,7 @@ section_ffi() {
     echo "vectors (C): $ran cases"
     # Instrument checks: the runner must refuse an unknown op, a wrong expectation and a
     # malformed line, and accept an unchanged line (so a green run means something).
-    grep -v '^#' "$vectors" | awk '$1 == "hash_sha256_digest" { print; exit }' > "$tmp/good.txt"
+    grep -v '^#' "$vectors" | awk '$1 == "hash_sha256_digest" && !done { print; done = 1 }' > "$tmp/good.txt"
     "$tmp/vectors" "$tmp/good.txt" >/dev/null || die "the C runner refused a good line"
     sed 's/^hash_sha256_digest/hash_sha257_digest/' "$tmp/good.txt" > "$tmp/unknown.txt"
     awk '{ $NF = "00"; print }' "$tmp/good.txt" > "$tmp/wrong.txt"
