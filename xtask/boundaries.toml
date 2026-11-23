@@ -149,6 +149,11 @@ crate = "x-wing"
 owner = "lunecrypto-backend-rustcrypto"
 module = "kem::xwing"
 
+[[vendor]]
+crate = "hpke"
+owner = "lunecrypto-backend-rustcrypto"
+module = "sealed::hpke_xwing"
+
 # Rows for crates that do not exist yet (M5, M6): vacuous until the owner appears.
 
 [[vendor]]
