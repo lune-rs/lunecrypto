@@ -5,7 +5,16 @@
 # example is missing or not registered as an [[example]] of the facade.
 #
 # `rust` lists facade paths relative to the crate root (`aead::seal` is `lunecrypto::aead::seal`).
-# `example_rust` is a repo-relative path; M4 adds the Go, TypeScript and C examples beside it.
+# `example_rust` is a repo-relative path. Each task also lists its names in the bindings: `c`
+# (functions, types and constants of bindings/c/include/lunecrypto.h), `go` (`<package path
+# under bindings/go>.<Identifier>`, the root package being `lunecrypto`; top-level identifiers
+# must all be listed, methods may be) and `ts` (exports of bindings/js/types/lunecrypto.d.ts),
+# and names its `example_c`, `example_go` and `example_ts` files. `docs --check` reads the three
+# surfaces and fails when a listed name is not in one, or a name one exports is in no task and
+# not under [advanced]. A task in `rust_only` has none of these (D59, D64).
+
+# Tasks that exist only in Rust: no C, Go or TypeScript names or examples (D59).
+rust_only = ["inject-randomness"]
 
 # PATTERN FOR M2: later algorithm families copy this row: a default task whose paths are the
 # facade's default functions, an explicit-algorithm task if a standard names one, and an example
@@ -25,6 +34,40 @@ rust = [
   "aead::xchacha20poly1305::seal",
   "aead::xchacha20poly1305::open",
 ]
+c = [
+  "LC_AEAD_OVERHEAD",
+  "LC_AEAD_XCHACHA20POLY1305_KEY_LEN",
+  "LC_AEAD_XCHACHA20POLY1305_OVERHEAD",
+  "lc_aead_generate_key",
+  "lc_aead_key_t",
+  "lc_aead_open",
+  "lc_aead_seal",
+  "lc_aead_xchacha20poly1305_generate_key",  # gitleaks:allow (an API name, not a key)
+  "lc_aead_xchacha20poly1305_key_t",
+  "lc_aead_xchacha20poly1305_open",
+  "lc_aead_xchacha20poly1305_seal",
+]
+go = [
+  "aead.GenerateKey",
+  "aead.Key",
+  "aead.KeyFromBytes",
+  "aead.Open",
+  "aead.Seal",
+  "aead/xchacha20poly1305.GenerateKey",
+  "aead/xchacha20poly1305.Key",
+  "aead/xchacha20poly1305.KeyFromBytes",
+  "aead/xchacha20poly1305.Open",
+  "aead/xchacha20poly1305.Seal",
+]
+ts = [
+  "XChaCha20Poly1305Key",
+  "aeadGenerateKey",
+  "aeadOpen",
+  "aeadSeal",
+  "aeadXchacha20poly1305GenerateKey",
+  "aeadXchacha20poly1305Open",
+  "aeadXchacha20poly1305Seal",
+]
 example_rust = "examples/encrypt/rust/main.rs"
 
 [[task]]
@@ -37,6 +80,27 @@ rust = [
   "aead::aes256gcm::generate_key",
   "aead::aes256gcm::seal",
   "aead::aes256gcm::open",
+]
+c = [
+  "LC_AEAD_AES256GCM_KEY_LEN",
+  "LC_AEAD_AES256GCM_OVERHEAD",
+  "lc_aead_aes256gcm_generate_key",  # gitleaks:allow (an API name, not a key)
+  "lc_aead_aes256gcm_key_t",
+  "lc_aead_aes256gcm_open",
+  "lc_aead_aes256gcm_seal",
+]
+go = [
+  "aead/aes256gcm.GenerateKey",
+  "aead/aes256gcm.Key",
+  "aead/aes256gcm.KeyFromBytes",
+  "aead/aes256gcm.Open",
+  "aead/aes256gcm.Seal",
+]
+ts = [
+  "Aes256GcmKey",  # gitleaks:allow (an API name, not a key)
+  "aeadAes256gcmGenerateKey",
+  "aeadAes256gcmOpen",
+  "aeadAes256gcmSeal",
 ]
 example_rust = "examples/encrypt-aes-gcm/rust/main.rs"
 
@@ -52,6 +116,37 @@ rust = [
   "hash::sha3_256::digest",
   "hash::blake3::digest",
 ]
+c = [
+  "LC_HASH_BLAKE3_DIGEST_LEN",
+  "LC_HASH_DIGEST_LEN",
+  "LC_HASH_SHA256_DIGEST_LEN",
+  "LC_HASH_SHA3_256_DIGEST_LEN",
+  "LC_HASH_SHA512_DIGEST_LEN",
+  "lc_hash_blake3_digest",
+  "lc_hash_blake3_digest_t",
+  "lc_hash_digest",
+  "lc_hash_digest_t",
+  "lc_hash_sha256_digest",
+  "lc_hash_sha256_digest_t",
+  "lc_hash_sha3_256_digest",
+  "lc_hash_sha3_256_digest_t",
+  "lc_hash_sha512_digest",
+  "lc_hash_sha512_digest_t",
+]
+go = [
+  "hash.Digest",
+  "hash/blake3.Digest",
+  "hash/sha256.Digest",
+  "hash/sha3256.Digest",
+  "hash/sha512.Digest",
+]
+ts = [
+  "hashBlake3Digest",
+  "hashDigest",
+  "hashSha256Digest",
+  "hashSha3256Digest",
+  "hashSha512Digest",
+]
 example_rust = "examples/hash/rust/main.rs"
 
 [[task]]
@@ -64,6 +159,25 @@ rust = [
   "password::verify",
   "password::argon2id::hash",
   "password::argon2id::verify",
+]
+c = [
+  "LC_PASSWORD_HASH_LEN",
+  "lc_password_argon2id_hash",
+  "lc_password_argon2id_verify",
+  "lc_password_hash",
+  "lc_password_verify",
+]
+go = [
+  "password.Hash",
+  "password.Verify",
+  "password/argon2id.Hash",
+  "password/argon2id.Verify",
+]
+ts = [
+  "passwordArgon2idHash",
+  "passwordArgon2idVerify",
+  "passwordHash",
+  "passwordVerify",
 ]
 example_rust = "examples/hash-password/rust/main.rs"
 
@@ -84,6 +198,44 @@ rust = [
   "mac::hmac_sha256::compute",
   "mac::hmac_sha256::verify",
 ]
+c = [
+  "LC_MAC_GENERATED_KEY_LEN",
+  "LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN",
+  "LC_MAC_HMAC_SHA256_TAG_LEN",
+  "LC_MAC_TAG_LEN",
+  "lc_mac_compute",
+  "lc_mac_generate_key",
+  "lc_mac_hmac_sha256_compute",
+  "lc_mac_hmac_sha256_generate_key",
+  "lc_mac_hmac_sha256_tag_t",
+  "lc_mac_hmac_sha256_verify",
+  "lc_mac_tag_t",
+  "lc_mac_verify",
+]
+go = [
+  "mac.Compute",
+  "mac.GenerateKey",
+  "mac.Key",
+  "mac.KeyFromBytes",
+  "mac.Tag",
+  "mac.Verify",
+  "mac/hmacsha256.Compute",
+  "mac/hmacsha256.GenerateKey",
+  "mac/hmacsha256.Key",
+  "mac/hmacsha256.KeyFromBytes",
+  "mac/hmacsha256.Tag",
+  "mac/hmacsha256.TagFromBytes",
+  "mac/hmacsha256.Verify",
+]
+ts = [
+  "HmacSha256Key",
+  "macCompute",
+  "macGenerateKey",
+  "macHmacSha256Compute",
+  "macHmacSha256GenerateKey",
+  "macHmacSha256Verify",
+  "macVerify",
+]
 example_rust = "examples/authenticate-message/rust/main.rs"
 
 [[task]]
@@ -93,6 +245,16 @@ when = "You hold one high-entropy secret (a key, a shared secret from a key exch
 not_when = "The input is a low-entropy password (HKDF is not a password hash), or you need to authenticate data (task authenticate-message)."
 rust = [
   "kdf::derive",
+]
+c = [
+  "LC_KDF_MAX_OUTPUT_LEN",
+  "lc_kdf_derive",
+]
+go = [
+  "kdf.Derive",
+]
+ts = [
+  "kdfDerive",
 ]
 example_rust = "examples/derive-keys/rust/main.rs"
 
@@ -111,6 +273,32 @@ rust = [
   "sealed::seal_with_rng",
   "sealed::open",
 ]
+c = [
+  "LC_SEALED_OVERHEAD",
+  "lc_sealed_generate_key",
+  "lc_sealed_open",
+  "lc_sealed_public_key",
+  "lc_sealed_public_key_t",
+  "lc_sealed_seal",
+  "lc_sealed_secret_key_t",
+]
+go = [
+  "sealed.GenerateKey",
+  "sealed.Open",
+  "sealed.PublicKey",
+  "sealed.PublicKeyFromBytes",
+  "sealed.Seal",
+  "sealed.SecretKey",
+  "sealed.SecretKeyFromBytes",
+]
+ts = [
+  "sealedGenerateKey",
+  "sealedOpen",
+  "sealedPublicKey",
+  "sealedSeal",
+  "XWingDecapsulationKey",
+  "XWingEncapsulationKey",
+]
 example_rust = "examples/seal-to-public-key/rust/main.rs"
 
 [[task]]
@@ -128,6 +316,38 @@ rust = [
   "kex::initiate",
   "kex::initiate_with_rng",
   "kex::respond",
+]
+c = [
+  "LC_KEX_MESSAGE_LEN",
+  "LC_KEX_PUBLIC_KEY_LEN",
+  "LC_KEX_SECRET_KEY_LEN",
+  "LC_KEX_SHARED_KEY_LEN",
+  "lc_kex_generate_key",
+  "lc_kex_initiate",
+  "lc_kex_public_key",
+  "lc_kex_public_key_t",
+  "lc_kex_respond",
+  "lc_kex_secret_key_t",
+  "lc_kex_shared_key_t",
+]
+go = [
+  "kex.GenerateKey",
+  "kex.Initiate",
+  "kex.PublicKey",
+  "kex.PublicKeyFromBytes",
+  "kex.Respond",
+  "kex.SecretKey",
+  "kex.SecretKeyFromBytes",
+  "kex.SharedKey",
+]
+ts = [
+  "KexInitiation",
+  "kexGenerateKey",
+  "kexInitiate",
+  "kexPublicKey",
+  "kexRespond",
+  "XWingDecapsulationKey",
+  "XWingEncapsulationKey",
 ]
 example_rust = "examples/exchange-key/rust/main.rs"
 
@@ -152,6 +372,58 @@ rust = [
   "kem::xwing::encapsulate",
   "kem::xwing::decapsulate",
 ]
+c = [
+  "LC_KEM_CIPHERTEXT_LEN",
+  "LC_KEM_XWING_CIPHERTEXT_LEN",
+  "LC_KEM_XWING_DECAPSULATION_KEY_LEN",
+  "LC_KEM_XWING_ENCAPSULATION_KEY_LEN",
+  "LC_KEM_XWING_SHARED_SECRET_LEN",
+  "lc_kem_decapsulate",
+  "lc_kem_decapsulation_key_t",
+  "lc_kem_encapsulate",
+  "lc_kem_encapsulation_key",
+  "lc_kem_encapsulation_key_t",
+  "lc_kem_generate_key",
+  "lc_kem_shared_secret_t",
+  "lc_kem_xwing_decapsulate",
+  "lc_kem_xwing_decapsulation_key_t",
+  "lc_kem_xwing_encapsulate",
+  "lc_kem_xwing_encapsulation_key",
+  "lc_kem_xwing_encapsulation_key_t",
+  "lc_kem_xwing_generate_key",
+  "lc_kem_xwing_shared_secret_t",
+]
+go = [
+  "kem.Decapsulate",
+  "kem.DecapsulationKey",
+  "kem.DecapsulationKeyFromBytes",
+  "kem.Encapsulate",
+  "kem.EncapsulationKey",
+  "kem.EncapsulationKeyFromBytes",
+  "kem.GenerateKey",
+  "kem.SharedSecret",
+  "kem/xwing.Decapsulate",
+  "kem/xwing.DecapsulationKey",
+  "kem/xwing.DecapsulationKeyFromBytes",
+  "kem/xwing.Encapsulate",
+  "kem/xwing.EncapsulationKey",
+  "kem/xwing.EncapsulationKeyFromBytes",
+  "kem/xwing.GenerateKey",
+  "kem/xwing.SharedSecret",
+]
+ts = [
+  "KemEncapsulation",
+  "XWingDecapsulationKey",
+  "XWingEncapsulationKey",
+  "kemDecapsulate",
+  "kemEncapsulate",
+  "kemEncapsulationKey",
+  "kemGenerateKey",
+  "kemXwingDecapsulate",
+  "kemXwingEncapsulate",
+  "kemXwingEncapsulationKey",
+  "kemXwingGenerateKey",
+]
 example_rust = "examples/encapsulate/rust/main.rs"
 
 [[task]]
@@ -175,6 +447,62 @@ rust = [
   "kem::mlkem1024::encapsulate",
   "kem::mlkem1024::decapsulate",
 ]
+c = [
+  "LC_KEM_MLKEM1024_CIPHERTEXT_LEN",
+  "LC_KEM_MLKEM1024_DECAPSULATION_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN",
+  "LC_KEM_MLKEM1024_SHARED_SECRET_LEN",
+  "LC_KEM_MLKEM768_CIPHERTEXT_LEN",
+  "LC_KEM_MLKEM768_DECAPSULATION_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_KEM_MLKEM768_ENCAPSULATION_KEY_LEN",
+  "LC_KEM_MLKEM768_SHARED_SECRET_LEN",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem1024_decapsulate",
+  "lc_kem_mlkem1024_decapsulation_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem1024_encapsulate",
+  "lc_kem_mlkem1024_encapsulation_key",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem1024_encapsulation_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem1024_generate_key",
+  "lc_kem_mlkem1024_shared_secret_t",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem768_decapsulate",
+  "lc_kem_mlkem768_decapsulation_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem768_encapsulate",
+  "lc_kem_mlkem768_encapsulation_key",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem768_encapsulation_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_kem_mlkem768_generate_key",
+  "lc_kem_mlkem768_shared_secret_t",
+]
+go = [
+  "kem/mlkem1024.Decapsulate",
+  "kem/mlkem1024.DecapsulationKey",
+  "kem/mlkem1024.DecapsulationKeyFromBytes",
+  "kem/mlkem1024.Encapsulate",
+  "kem/mlkem1024.EncapsulationKey",
+  "kem/mlkem1024.EncapsulationKeyFromBytes",
+  "kem/mlkem1024.GenerateKey",
+  "kem/mlkem1024.SharedSecret",
+  "kem/mlkem768.Decapsulate",
+  "kem/mlkem768.DecapsulationKey",
+  "kem/mlkem768.DecapsulationKeyFromBytes",
+  "kem/mlkem768.Encapsulate",
+  "kem/mlkem768.EncapsulationKey",
+  "kem/mlkem768.EncapsulationKeyFromBytes",
+  "kem/mlkem768.GenerateKey",
+  "kem/mlkem768.SharedSecret",
+]
+ts = [
+  "MlKem1024DecapsulationKey",  # gitleaks:allow (an API name, not a key)
+  "MlKem1024EncapsulationKey",
+  "MlKem768DecapsulationKey",  # gitleaks:allow (an API name, not a key)
+  "MlKem768EncapsulationKey",  # gitleaks:allow (an API name, not a key)
+  "kemMlkem1024Decapsulate",
+  "kemMlkem1024Encapsulate",
+  "kemMlkem1024EncapsulationKey",  # gitleaks:allow (an API name, not a key)
+  "kemMlkem1024GenerateKey",  # gitleaks:allow (an API name, not a key)
+  "kemMlkem768Decapsulate",
+  "kemMlkem768Encapsulate",
+  "kemMlkem768EncapsulationKey",  # gitleaks:allow (an API name, not a key)
+  "kemMlkem768GenerateKey",
+]
 example_rust = "examples/encapsulate-mlkem/rust/main.rs"
 
 [[task]]
@@ -196,6 +524,54 @@ rust = [
   "sign::mldsa65::sign",
   "sign::mldsa65::verify",
 ]
+c = [
+  "LC_SIGN_MLDSA65_SIGNATURE_LEN",
+  "LC_SIGN_MLDSA65_SIGNING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_SIGN_MLDSA65_VERIFYING_KEY_LEN",
+  "LC_SIGN_SIGNATURE_LEN",
+  "LC_SIGN_SIGNING_KEY_LEN",
+  "LC_SIGN_VERIFYING_KEY_LEN",
+  "lc_sign_generate_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa65_generate_key",
+  "lc_sign_mldsa65_sign",
+  "lc_sign_mldsa65_signing_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa65_verify",
+  "lc_sign_mldsa65_verifying_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa65_verifying_key_t",
+  "lc_sign_sign",
+  "lc_sign_signing_key_t",
+  "lc_sign_verify",
+  "lc_sign_verifying_key",
+  "lc_sign_verifying_key_t",
+]
+go = [
+  "sign.GenerateKey",
+  "sign.Sign",
+  "sign.SigningKey",
+  "sign.SigningKeyFromBytes",
+  "sign.Verify",
+  "sign.VerifyingKey",
+  "sign.VerifyingKeyFromBytes",
+  "sign/mldsa65.GenerateKey",
+  "sign/mldsa65.Sign",
+  "sign/mldsa65.SigningKey",
+  "sign/mldsa65.SigningKeyFromBytes",
+  "sign/mldsa65.Verify",
+  "sign/mldsa65.VerifyingKey",
+  "sign/mldsa65.VerifyingKeyFromBytes",
+]
+ts = [
+  "MlDsa65SigningKey",  # gitleaks:allow (an API name, not a key)
+  "MlDsa65VerifyingKey",
+  "signGenerateKey",  # gitleaks:allow (an API name, not a key)
+  "signMldsa65GenerateKey",
+  "signMldsa65Sign",
+  "signMldsa65Verify",
+  "signMldsa65VerifyingKey",
+  "signSign",
+  "signVerify",
+  "signVerifyingKey",
+]
 example_rust = "examples/sign/rust/main.rs"
 
 [[task]]
@@ -210,6 +586,34 @@ rust = [
   "sign::mldsa87::verifying_key",
   "sign::mldsa87::sign",
   "sign::mldsa87::verify",
+]
+c = [
+  "LC_SIGN_MLDSA87_SIGNATURE_LEN",
+  "LC_SIGN_MLDSA87_SIGNING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_SIGN_MLDSA87_VERIFYING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa87_generate_key",
+  "lc_sign_mldsa87_sign",
+  "lc_sign_mldsa87_signing_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa87_verify",
+  "lc_sign_mldsa87_verifying_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa87_verifying_key_t",
+]
+go = [
+  "sign/mldsa87.GenerateKey",
+  "sign/mldsa87.Sign",
+  "sign/mldsa87.SigningKey",
+  "sign/mldsa87.SigningKeyFromBytes",
+  "sign/mldsa87.Verify",
+  "sign/mldsa87.VerifyingKey",
+  "sign/mldsa87.VerifyingKeyFromBytes",
+]
+ts = [
+  "MlDsa87SigningKey",  # gitleaks:allow (an API name, not a key)
+  "MlDsa87VerifyingKey",  # gitleaks:allow (an API name, not a key)
+  "signMldsa87GenerateKey",
+  "signMldsa87Sign",
+  "signMldsa87Verify",
+  "signMldsa87VerifyingKey",
 ]
 example_rust = "examples/sign-mldsa87/rust/main.rs"
 
@@ -226,6 +630,34 @@ rust = [
   "sign::ed25519::sign",
   "sign::ed25519::verify",
 ]
+c = [
+  "LC_SIGN_ED25519_SIGNATURE_LEN",
+  "LC_SIGN_ED25519_SIGNING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_SIGN_ED25519_VERIFYING_KEY_LEN",
+  "lc_sign_ed25519_generate_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ed25519_sign",
+  "lc_sign_ed25519_signing_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ed25519_verify",
+  "lc_sign_ed25519_verifying_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ed25519_verifying_key_t",
+]
+go = [
+  "sign/ed25519.GenerateKey",
+  "sign/ed25519.Sign",
+  "sign/ed25519.SigningKey",
+  "sign/ed25519.SigningKeyFromBytes",
+  "sign/ed25519.Verify",
+  "sign/ed25519.VerifyingKey",
+  "sign/ed25519.VerifyingKeyFromBytes",
+]
+ts = [
+  "Ed25519SigningKey",  # gitleaks:allow (an API name, not a key)
+  "Ed25519VerifyingKey",  # gitleaks:allow (an API name, not a key)
+  "signEd25519GenerateKey",
+  "signEd25519Sign",
+  "signEd25519Verify",
+  "signEd25519VerifyingKey",
+]
 example_rust = "examples/sign-ed25519/rust/main.rs"
 
 [[task]]
@@ -239,6 +671,33 @@ rust = [
   "kex::x25519::generate_key",
   "kex::x25519::public_key",
   "kex::x25519::diffie_hellman",
+]
+c = [
+  "LC_KEX_X25519_PUBLIC_KEY_LEN",
+  "LC_KEX_X25519_SECRET_KEY_LEN",
+  "LC_KEX_X25519_SHARED_SECRET_LEN",
+  "lc_kex_x25519_diffie_hellman",
+  "lc_kex_x25519_generate_key",
+  "lc_kex_x25519_public_key",
+  "lc_kex_x25519_public_key_t",
+  "lc_kex_x25519_secret_key_t",
+  "lc_kex_x25519_shared_secret_t",
+]
+go = [
+  "kex/x25519.DiffieHellman",
+  "kex/x25519.GenerateKey",
+  "kex/x25519.PublicKey",
+  "kex/x25519.PublicKeyFromBytes",
+  "kex/x25519.SecretKey",
+  "kex/x25519.SecretKeyFromBytes",
+  "kex/x25519.SharedSecret",
+]
+ts = [
+  "X25519PublicKey",
+  "X25519SecretKey",
+  "kexX25519DiffieHellman",
+  "kexX25519GenerateKey",
+  "kexX25519PublicKey",
 ]
 example_rust = "examples/agree-x25519/rust/main.rs"
 
@@ -293,6 +752,25 @@ rust = [
   "Secret",
   "SecretVec",
 ]
+c = [
+  "LC_ERROR_INVALID_PARAMETER",
+  "LC_ERROR_REJECTED",
+  "LC_ERROR_RNG",
+  "LC_OK",
+  "lc_error_message",
+  "lc_wipe",
+]
+go = [
+  "lunecrypto.ErrInvalidParameter",
+  "lunecrypto.ErrRejected",
+  "lunecrypto.ErrRng",
+  "lunecrypto.Error",
+  "lunecrypto.Wipe",
+]
+ts = [
+  "ErrorCode",
+  "errorMessage",
+]
 example_rust = "examples/secrets-and-errors/rust/main.rs"
 
 # Items for people who need more control than a task offers. Every public facade item is in a
@@ -303,4 +781,29 @@ items = [
   "kdf::hkdf_sha256::extract",
   "kdf::hkdf_sha256::expand",
   "kdf::hkdf_sha256::derive",
+]
+c = [
+  "LC_KDF_HKDF_SHA256_PRK_LEN",
+  "lc_kdf_hkdf_sha256_derive",
+  "lc_kdf_hkdf_sha256_expand",
+  "lc_kdf_hkdf_sha256_extract",
+  "lc_kdf_hkdf_sha256_prk_t",
+]
+go = [
+  "kdf/hkdfsha256.Derive",
+  "kdf/hkdfsha256.Expand",
+  "kdf/hkdfsha256.Extract",
+  "kdf/hkdfsha256.Prk",
+  "kdf/hkdfsha256.PrkFromBytes",
+]
+ts = [
+  "HkdfSha256Prk",
+  "InitInput",
+  "InitOutput",
+  "SyncInitInput",
+  "default",
+  "initSync",
+  "kdfHkdfSha256Derive",
+  "kdfHkdfSha256Expand",
+  "kdfHkdfSha256Extract",
 ]

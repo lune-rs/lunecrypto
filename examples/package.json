@@ -1,0 +1,14 @@
+{
+  "name": "lunecrypto-examples",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The TypeScript examples of lunecrypto, one per task (examples/<task>/ts/main.ts).",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "lunecrypto": "link:../bindings/js",
+    "typescript": "7.0.2"
+  }
+}

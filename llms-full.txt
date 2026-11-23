@@ -1,6 +1,6 @@
 # lunecrypto (full documentation)
 
-The guides below are concatenated in reading order: rules, which function to use, errors, formats, security. Then each task with its example source.
+The guides below are concatenated in reading order: rules, which function to use, errors, formats, security, bindings. Then each task with its example source.
 
 ---
 
@@ -149,6 +149,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::xchacha20poly1305::generate_key`
   - `lunecrypto::aead::xchacha20poly1305::seal`
   - `lunecrypto::aead::xchacha20poly1305::open`
+- **C:** `LC_AEAD_OVERHEAD`, `LC_AEAD_XCHACHA20POLY1305_KEY_LEN`, `LC_AEAD_XCHACHA20POLY1305_OVERHEAD`, `lc_aead_generate_key`, `lc_aead_key_t`, `lc_aead_open`, `lc_aead_seal`, `lc_aead_xchacha20poly1305_generate_key`, `lc_aead_xchacha20poly1305_key_t`, `lc_aead_xchacha20poly1305_open`, `lc_aead_xchacha20poly1305_seal`
+- **Go:** `aead.GenerateKey`, `aead.Key`, `aead.KeyFromBytes`, `aead.Open`, `aead.Seal`, `aead/xchacha20poly1305.GenerateKey`, `aead/xchacha20poly1305.Key`, `aead/xchacha20poly1305.KeyFromBytes`, `aead/xchacha20poly1305.Open`, `aead/xchacha20poly1305.Seal`
+- **TypeScript:** `XChaCha20Poly1305Key`, `aeadGenerateKey`, `aeadOpen`, `aeadSeal`, `aeadXchacha20poly1305GenerateKey`, `aeadXchacha20poly1305Open`, `aeadXchacha20poly1305Seal`
 - **Example:** [`examples/encrypt/rust/main.rs`](../../examples/encrypt/rust/main.rs)
 
 <a id="encrypt-aes-gcm"></a>
@@ -162,6 +165,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::generate_key`
   - `lunecrypto::aead::aes256gcm::seal`
   - `lunecrypto::aead::aes256gcm::open`
+- **C:** `LC_AEAD_AES256GCM_KEY_LEN`, `LC_AEAD_AES256GCM_OVERHEAD`, `lc_aead_aes256gcm_generate_key`, `lc_aead_aes256gcm_key_t`, `lc_aead_aes256gcm_open`, `lc_aead_aes256gcm_seal`
+- **Go:** `aead/aes256gcm.GenerateKey`, `aead/aes256gcm.Key`, `aead/aes256gcm.KeyFromBytes`, `aead/aes256gcm.Open`, `aead/aes256gcm.Seal`
+- **TypeScript:** `Aes256GcmKey`, `aeadAes256gcmGenerateKey`, `aeadAes256gcmOpen`, `aeadAes256gcmSeal`
 - **Example:** [`examples/encrypt-aes-gcm/rust/main.rs`](../../examples/encrypt-aes-gcm/rust/main.rs)
 
 <a id="hash"></a>
@@ -176,6 +182,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::hash::sha512::digest`
   - `lunecrypto::hash::sha3_256::digest`
   - `lunecrypto::hash::blake3::digest`
+- **C:** `LC_HASH_BLAKE3_DIGEST_LEN`, `LC_HASH_DIGEST_LEN`, `LC_HASH_SHA256_DIGEST_LEN`, `LC_HASH_SHA3_256_DIGEST_LEN`, `LC_HASH_SHA512_DIGEST_LEN`, `lc_hash_blake3_digest`, `lc_hash_blake3_digest_t`, `lc_hash_digest`, `lc_hash_digest_t`, `lc_hash_sha256_digest`, `lc_hash_sha256_digest_t`, `lc_hash_sha3_256_digest`, `lc_hash_sha3_256_digest_t`, `lc_hash_sha512_digest`, `lc_hash_sha512_digest_t`
+- **Go:** `hash.Digest`, `hash/blake3.Digest`, `hash/sha256.Digest`, `hash/sha3256.Digest`, `hash/sha512.Digest`
+- **TypeScript:** `hashBlake3Digest`, `hashDigest`, `hashSha256Digest`, `hashSha3256Digest`, `hashSha512Digest`
 - **Example:** [`examples/hash/rust/main.rs`](../../examples/hash/rust/main.rs)
 
 <a id="hash-password"></a>
@@ -189,6 +198,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::password::verify`
   - `lunecrypto::password::argon2id::hash`
   - `lunecrypto::password::argon2id::verify`
+- **C:** `LC_PASSWORD_HASH_LEN`, `lc_password_argon2id_hash`, `lc_password_argon2id_verify`, `lc_password_hash`, `lc_password_verify`
+- **Go:** `password.Hash`, `password.Verify`, `password/argon2id.Hash`, `password/argon2id.Verify`
+- **TypeScript:** `passwordArgon2idHash`, `passwordArgon2idVerify`, `passwordHash`, `passwordVerify`
 - **Example:** [`examples/hash-password/rust/main.rs`](../../examples/hash-password/rust/main.rs)
 
 <a id="authenticate-message"></a>
@@ -208,6 +220,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::mac::hmac_sha256::generate_key`
   - `lunecrypto::mac::hmac_sha256::compute`
   - `lunecrypto::mac::hmac_sha256::verify`
+- **C:** `LC_MAC_GENERATED_KEY_LEN`, `LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN`, `LC_MAC_HMAC_SHA256_TAG_LEN`, `LC_MAC_TAG_LEN`, `lc_mac_compute`, `lc_mac_generate_key`, `lc_mac_hmac_sha256_compute`, `lc_mac_hmac_sha256_generate_key`, `lc_mac_hmac_sha256_tag_t`, `lc_mac_hmac_sha256_verify`, `lc_mac_tag_t`, `lc_mac_verify`
+- **Go:** `mac.Compute`, `mac.GenerateKey`, `mac.Key`, `mac.KeyFromBytes`, `mac.Tag`, `mac.Verify`, `mac/hmacsha256.Compute`, `mac/hmacsha256.GenerateKey`, `mac/hmacsha256.Key`, `mac/hmacsha256.KeyFromBytes`, `mac/hmacsha256.Tag`, `mac/hmacsha256.TagFromBytes`, `mac/hmacsha256.Verify`
+- **TypeScript:** `HmacSha256Key`, `macCompute`, `macGenerateKey`, `macHmacSha256Compute`, `macHmacSha256GenerateKey`, `macHmacSha256Verify`, `macVerify`
 - **Example:** [`examples/authenticate-message/rust/main.rs`](../../examples/authenticate-message/rust/main.rs)
 
 <a id="derive-keys"></a>
@@ -218,6 +233,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Do not use when:** The input is a low-entropy password (HKDF is not a password hash), or you need to authenticate data (task authenticate-message).
 - **Items:**
   - `lunecrypto::kdf::derive`
+- **C:** `LC_KDF_MAX_OUTPUT_LEN`, `lc_kdf_derive`
+- **Go:** `kdf.Derive`
+- **TypeScript:** `kdfDerive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
 <a id="seal-to-public-key"></a>
@@ -235,6 +253,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sealed::seal`
   - `lunecrypto::sealed::seal_with_rng`
   - `lunecrypto::sealed::open`
+- **C:** `LC_SEALED_OVERHEAD`, `lc_sealed_generate_key`, `lc_sealed_open`, `lc_sealed_public_key`, `lc_sealed_public_key_t`, `lc_sealed_seal`, `lc_sealed_secret_key_t`
+- **Go:** `sealed.GenerateKey`, `sealed.Open`, `sealed.PublicKey`, `sealed.PublicKeyFromBytes`, `sealed.Seal`, `sealed.SecretKey`, `sealed.SecretKeyFromBytes`
+- **TypeScript:** `sealedGenerateKey`, `sealedOpen`, `sealedPublicKey`, `sealedSeal`, `XWingDecapsulationKey`, `XWingEncapsulationKey`
 - **Example:** [`examples/seal-to-public-key/rust/main.rs`](../../examples/seal-to-public-key/rust/main.rs)
 
 <a id="exchange-key"></a>
@@ -253,6 +274,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kex::initiate`
   - `lunecrypto::kex::initiate_with_rng`
   - `lunecrypto::kex::respond`
+- **C:** `LC_KEX_MESSAGE_LEN`, `LC_KEX_PUBLIC_KEY_LEN`, `LC_KEX_SECRET_KEY_LEN`, `LC_KEX_SHARED_KEY_LEN`, `lc_kex_generate_key`, `lc_kex_initiate`, `lc_kex_public_key`, `lc_kex_public_key_t`, `lc_kex_respond`, `lc_kex_secret_key_t`, `lc_kex_shared_key_t`
+- **Go:** `kex.GenerateKey`, `kex.Initiate`, `kex.PublicKey`, `kex.PublicKeyFromBytes`, `kex.Respond`, `kex.SecretKey`, `kex.SecretKeyFromBytes`, `kex.SharedKey`
+- **TypeScript:** `KexInitiation`, `kexGenerateKey`, `kexInitiate`, `kexPublicKey`, `kexRespond`, `XWingDecapsulationKey`, `XWingEncapsulationKey`
 - **Example:** [`examples/exchange-key/rust/main.rs`](../../examples/exchange-key/rust/main.rs)
 
 <a id="encapsulate"></a>
@@ -276,6 +300,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::xwing::encapsulation_key`
   - `lunecrypto::kem::xwing::encapsulate`
   - `lunecrypto::kem::xwing::decapsulate`
+- **C:** `LC_KEM_CIPHERTEXT_LEN`, `LC_KEM_XWING_CIPHERTEXT_LEN`, `LC_KEM_XWING_DECAPSULATION_KEY_LEN`, `LC_KEM_XWING_ENCAPSULATION_KEY_LEN`, `LC_KEM_XWING_SHARED_SECRET_LEN`, `lc_kem_decapsulate`, `lc_kem_decapsulation_key_t`, `lc_kem_encapsulate`, `lc_kem_encapsulation_key`, `lc_kem_encapsulation_key_t`, `lc_kem_generate_key`, `lc_kem_shared_secret_t`, `lc_kem_xwing_decapsulate`, `lc_kem_xwing_decapsulation_key_t`, `lc_kem_xwing_encapsulate`, `lc_kem_xwing_encapsulation_key`, `lc_kem_xwing_encapsulation_key_t`, `lc_kem_xwing_generate_key`, `lc_kem_xwing_shared_secret_t`
+- **Go:** `kem.Decapsulate`, `kem.DecapsulationKey`, `kem.DecapsulationKeyFromBytes`, `kem.Encapsulate`, `kem.EncapsulationKey`, `kem.EncapsulationKeyFromBytes`, `kem.GenerateKey`, `kem.SharedSecret`, `kem/xwing.Decapsulate`, `kem/xwing.DecapsulationKey`, `kem/xwing.DecapsulationKeyFromBytes`, `kem/xwing.Encapsulate`, `kem/xwing.EncapsulationKey`, `kem/xwing.EncapsulationKeyFromBytes`, `kem/xwing.GenerateKey`, `kem/xwing.SharedSecret`
+- **TypeScript:** `KemEncapsulation`, `XWingDecapsulationKey`, `XWingEncapsulationKey`, `kemDecapsulate`, `kemEncapsulate`, `kemEncapsulationKey`, `kemGenerateKey`, `kemXwingDecapsulate`, `kemXwingEncapsulate`, `kemXwingEncapsulationKey`, `kemXwingGenerateKey`
 - **Example:** [`examples/encapsulate/rust/main.rs`](../../examples/encapsulate/rust/main.rs)
 
 <a id="encapsulate-mlkem"></a>
@@ -299,6 +326,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem1024::encapsulation_key`
   - `lunecrypto::kem::mlkem1024::encapsulate`
   - `lunecrypto::kem::mlkem1024::decapsulate`
+- **C:** `LC_KEM_MLKEM1024_CIPHERTEXT_LEN`, `LC_KEM_MLKEM1024_DECAPSULATION_KEY_LEN`, `LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN`, `LC_KEM_MLKEM1024_SHARED_SECRET_LEN`, `LC_KEM_MLKEM768_CIPHERTEXT_LEN`, `LC_KEM_MLKEM768_DECAPSULATION_KEY_LEN`, `LC_KEM_MLKEM768_ENCAPSULATION_KEY_LEN`, `LC_KEM_MLKEM768_SHARED_SECRET_LEN`, `lc_kem_mlkem1024_decapsulate`, `lc_kem_mlkem1024_decapsulation_key_t`, `lc_kem_mlkem1024_encapsulate`, `lc_kem_mlkem1024_encapsulation_key`, `lc_kem_mlkem1024_encapsulation_key_t`, `lc_kem_mlkem1024_generate_key`, `lc_kem_mlkem1024_shared_secret_t`, `lc_kem_mlkem768_decapsulate`, `lc_kem_mlkem768_decapsulation_key_t`, `lc_kem_mlkem768_encapsulate`, `lc_kem_mlkem768_encapsulation_key`, `lc_kem_mlkem768_encapsulation_key_t`, `lc_kem_mlkem768_generate_key`, `lc_kem_mlkem768_shared_secret_t`
+- **Go:** `kem/mlkem1024.Decapsulate`, `kem/mlkem1024.DecapsulationKey`, `kem/mlkem1024.DecapsulationKeyFromBytes`, `kem/mlkem1024.Encapsulate`, `kem/mlkem1024.EncapsulationKey`, `kem/mlkem1024.EncapsulationKeyFromBytes`, `kem/mlkem1024.GenerateKey`, `kem/mlkem1024.SharedSecret`, `kem/mlkem768.Decapsulate`, `kem/mlkem768.DecapsulationKey`, `kem/mlkem768.DecapsulationKeyFromBytes`, `kem/mlkem768.Encapsulate`, `kem/mlkem768.EncapsulationKey`, `kem/mlkem768.EncapsulationKeyFromBytes`, `kem/mlkem768.GenerateKey`, `kem/mlkem768.SharedSecret`
+- **TypeScript:** `MlKem1024DecapsulationKey`, `MlKem1024EncapsulationKey`, `MlKem768DecapsulationKey`, `MlKem768EncapsulationKey`, `kemMlkem1024Decapsulate`, `kemMlkem1024Encapsulate`, `kemMlkem1024EncapsulationKey`, `kemMlkem1024GenerateKey`, `kemMlkem768Decapsulate`, `kemMlkem768Encapsulate`, `kemMlkem768EncapsulationKey`, `kemMlkem768GenerateKey`
 - **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
 
 <a id="sign"></a>
@@ -320,6 +350,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::mldsa65::verifying_key`
   - `lunecrypto::sign::mldsa65::sign`
   - `lunecrypto::sign::mldsa65::verify`
+- **C:** `LC_SIGN_MLDSA65_SIGNATURE_LEN`, `LC_SIGN_MLDSA65_SIGNING_KEY_LEN`, `LC_SIGN_MLDSA65_VERIFYING_KEY_LEN`, `LC_SIGN_SIGNATURE_LEN`, `LC_SIGN_SIGNING_KEY_LEN`, `LC_SIGN_VERIFYING_KEY_LEN`, `lc_sign_generate_key`, `lc_sign_mldsa65_generate_key`, `lc_sign_mldsa65_sign`, `lc_sign_mldsa65_signing_key_t`, `lc_sign_mldsa65_verify`, `lc_sign_mldsa65_verifying_key`, `lc_sign_mldsa65_verifying_key_t`, `lc_sign_sign`, `lc_sign_signing_key_t`, `lc_sign_verify`, `lc_sign_verifying_key`, `lc_sign_verifying_key_t`
+- **Go:** `sign.GenerateKey`, `sign.Sign`, `sign.SigningKey`, `sign.SigningKeyFromBytes`, `sign.Verify`, `sign.VerifyingKey`, `sign.VerifyingKeyFromBytes`, `sign/mldsa65.GenerateKey`, `sign/mldsa65.Sign`, `sign/mldsa65.SigningKey`, `sign/mldsa65.SigningKeyFromBytes`, `sign/mldsa65.Verify`, `sign/mldsa65.VerifyingKey`, `sign/mldsa65.VerifyingKeyFromBytes`
+- **TypeScript:** `MlDsa65SigningKey`, `MlDsa65VerifyingKey`, `signGenerateKey`, `signMldsa65GenerateKey`, `signMldsa65Sign`, `signMldsa65Verify`, `signMldsa65VerifyingKey`, `signSign`, `signVerify`, `signVerifyingKey`
 - **Example:** [`examples/sign/rust/main.rs`](../../examples/sign/rust/main.rs)
 
 <a id="sign-mldsa87"></a>
@@ -335,6 +368,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::mldsa87::verifying_key`
   - `lunecrypto::sign::mldsa87::sign`
   - `lunecrypto::sign::mldsa87::verify`
+- **C:** `LC_SIGN_MLDSA87_SIGNATURE_LEN`, `LC_SIGN_MLDSA87_SIGNING_KEY_LEN`, `LC_SIGN_MLDSA87_VERIFYING_KEY_LEN`, `lc_sign_mldsa87_generate_key`, `lc_sign_mldsa87_sign`, `lc_sign_mldsa87_signing_key_t`, `lc_sign_mldsa87_verify`, `lc_sign_mldsa87_verifying_key`, `lc_sign_mldsa87_verifying_key_t`
+- **Go:** `sign/mldsa87.GenerateKey`, `sign/mldsa87.Sign`, `sign/mldsa87.SigningKey`, `sign/mldsa87.SigningKeyFromBytes`, `sign/mldsa87.Verify`, `sign/mldsa87.VerifyingKey`, `sign/mldsa87.VerifyingKeyFromBytes`
+- **TypeScript:** `MlDsa87SigningKey`, `MlDsa87VerifyingKey`, `signMldsa87GenerateKey`, `signMldsa87Sign`, `signMldsa87Verify`, `signMldsa87VerifyingKey`
 - **Example:** [`examples/sign-mldsa87/rust/main.rs`](../../examples/sign-mldsa87/rust/main.rs)
 
 <a id="sign-ed25519"></a>
@@ -350,6 +386,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::ed25519::verifying_key`
   - `lunecrypto::sign::ed25519::sign`
   - `lunecrypto::sign::ed25519::verify`
+- **C:** `LC_SIGN_ED25519_SIGNATURE_LEN`, `LC_SIGN_ED25519_SIGNING_KEY_LEN`, `LC_SIGN_ED25519_VERIFYING_KEY_LEN`, `lc_sign_ed25519_generate_key`, `lc_sign_ed25519_sign`, `lc_sign_ed25519_signing_key_t`, `lc_sign_ed25519_verify`, `lc_sign_ed25519_verifying_key`, `lc_sign_ed25519_verifying_key_t`
+- **Go:** `sign/ed25519.GenerateKey`, `sign/ed25519.Sign`, `sign/ed25519.SigningKey`, `sign/ed25519.SigningKeyFromBytes`, `sign/ed25519.Verify`, `sign/ed25519.VerifyingKey`, `sign/ed25519.VerifyingKeyFromBytes`
+- **TypeScript:** `Ed25519SigningKey`, `Ed25519VerifyingKey`, `signEd25519GenerateKey`, `signEd25519Sign`, `signEd25519Verify`, `signEd25519VerifyingKey`
 - **Example:** [`examples/sign-ed25519/rust/main.rs`](../../examples/sign-ed25519/rust/main.rs)
 
 <a id="agree-x25519"></a>
@@ -364,6 +403,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kex::x25519::generate_key`
   - `lunecrypto::kex::x25519::public_key`
   - `lunecrypto::kex::x25519::diffie_hellman`
+- **C:** `LC_KEX_X25519_PUBLIC_KEY_LEN`, `LC_KEX_X25519_SECRET_KEY_LEN`, `LC_KEX_X25519_SHARED_SECRET_LEN`, `lc_kex_x25519_diffie_hellman`, `lc_kex_x25519_generate_key`, `lc_kex_x25519_public_key`, `lc_kex_x25519_public_key_t`, `lc_kex_x25519_secret_key_t`, `lc_kex_x25519_shared_secret_t`
+- **Go:** `kex/x25519.DiffieHellman`, `kex/x25519.GenerateKey`, `kex/x25519.PublicKey`, `kex/x25519.PublicKeyFromBytes`, `kex/x25519.SecretKey`, `kex/x25519.SecretKeyFromBytes`, `kex/x25519.SharedSecret`
+- **TypeScript:** `X25519PublicKey`, `X25519SecretKey`, `kexX25519DiffieHellman`, `kexX25519GenerateKey`, `kexX25519PublicKey`
 - **Example:** [`examples/agree-x25519/rust/main.rs`](../../examples/agree-x25519/rust/main.rs)
 
 <a id="inject-randomness"></a>
@@ -417,6 +459,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::Error`
   - `lunecrypto::Secret`
   - `lunecrypto::SecretVec`
+- **C:** `LC_ERROR_INVALID_PARAMETER`, `LC_ERROR_REJECTED`, `LC_ERROR_RNG`, `LC_OK`, `lc_error_message`, `lc_wipe`
+- **Go:** `lunecrypto.ErrInvalidParameter`, `lunecrypto.ErrRejected`, `lunecrypto.ErrRng`, `lunecrypto.Error`, `lunecrypto.Wipe`
+- **TypeScript:** `ErrorCode`, `errorMessage`
 - **Example:** [`examples/secrets-and-errors/rust/main.rs`](../../examples/secrets-and-errors/rust/main.rs)
 
 ## Advanced
@@ -427,6 +472,9 @@ For more control than a task offers:
 - `lunecrypto::kdf::hkdf_sha256::extract`
 - `lunecrypto::kdf::hkdf_sha256::expand`
 - `lunecrypto::kdf::hkdf_sha256::derive`
+- C: `LC_KDF_HKDF_SHA256_PRK_LEN`, `lc_kdf_hkdf_sha256_derive`, `lc_kdf_hkdf_sha256_expand`, `lc_kdf_hkdf_sha256_extract`, `lc_kdf_hkdf_sha256_prk_t`
+- Go: `kdf/hkdfsha256.Derive`, `kdf/hkdfsha256.Expand`, `kdf/hkdfsha256.Extract`, `kdf/hkdfsha256.Prk`, `kdf/hkdfsha256.PrkFromBytes`
+- TypeScript: `HkdfSha256Prk`, `InitInput`, `InitOutput`, `SyncInitInput`, `default`, `initSync`, `kdfHkdfSha256Derive`, `kdfHkdfSha256Expand`, `kdfHkdfSha256Extract`
 
 ---
 
@@ -827,6 +875,19 @@ is added (M5), `deny.toml` gets one `bans.skip` entry for `hpke@0.14.1`, as vodo
 transitive dependency only; advisory and license checks still run on both versions. The skip is
 dropped when the vodozemac release that M5 pins depends on `hpke` 0.15. Until then `deny.toml`
 has no skip.
+
+---
+
+<!-- file: docs/guide/bindings.md -->
+
+# Using lunecrypto from C, Go and JavaScript
+
+<!-- Stub: the build and link instructions, naming rules, buffer protocol, error handling and
+the notes on what is wiped arrive with the guide pages of the bindings milestone. -->
+
+The C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
+and the npm package `lunecrypto` (`bindings/js`) expose the same stateless surface as the
+Rust crate. The names per task are in [which function do I use](choose.md).
 
 ---
 

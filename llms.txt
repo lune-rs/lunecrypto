@@ -11,6 +11,7 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [Errors](docs/guide/errors.md): every error code and what it means
 - [Wire formats](docs/guide/formats.md): the AEAD box layout and the suite registry
 - [Dependencies and security status](docs/guide/security.md): audit status of every crate, with sources, and the scoped exception
+- [Using lunecrypto from C, Go and JavaScript](docs/guide/bindings.md): how to build and link each binding, the naming rules, the buffer protocol, errors, and what is wiped
 
 ## Tasks
 

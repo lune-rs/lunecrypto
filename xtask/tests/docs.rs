@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use xtask::docs::{Mode, run};
+use xtask::docs::{Mode, run, run_with};
 
 type TestResult = Result<(), String>;
 
@@ -76,6 +76,19 @@ impl Repo {
 
     fn run(&self, mode: Mode) -> Result<Vec<String>, String> {
         run(&self.root, &self.metadata, &self.table, mode)
+    }
+
+    /// Like `generate_then_check` with the rule "every task has all three binding examples"
+    /// set explicitly.
+    fn check_requiring_examples(&self, require: bool) -> Result<Vec<String>, String> {
+        self.run(Mode::Write)?;
+        run_with(
+            &self.root,
+            &self.metadata,
+            &self.table,
+            Mode::Check,
+            require,
+        )
     }
 
     /// Generates the files, then checks: the problems of the check alone.
@@ -400,5 +413,328 @@ fn unusable_input_is_an_error_not_a_pass() -> TestResult {
             .err()
             .is_some_and(|e| e.contains("no explicit numeric code"))
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// The binding surfaces (D64): C header, Go sources, TypeScript declarations
+// ---------------------------------------------------------------------------------------
+
+const HEADER: &str = "bindings/c/include/lunecrypto.h";
+const GO_FILE: &str = "bindings/go/greet/greet.go";
+const DTS: &str = "bindings/js/types/lunecrypto.d.ts";
+
+#[test]
+fn the_clean_fixture_renders_the_binding_names() -> TestResult {
+    let repo = Repo::new("render")?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let choose = repo.read("docs/guide/choose.md")?;
+    assert!(choose.contains("- **C:** `LC_HELLO_LEN`, `lc_hello`, `lc_hello_t`\n"));
+    assert!(choose.contains("- **Go:** `greet.Hello`, `greet.Thing`\n"));
+    assert!(choose.contains("- **TypeScript:** `hello`, `Thing`\n"));
+    assert!(choose.contains("- C: `lc_bye`\n- Go: `greet.Bye`\n- TypeScript: `bye`\n"));
+    // The Rust lines are untouched and in front of the new ones.
+    assert!(choose.contains("  - `lunecrypto::Thing`\n- **C:**"));
+    let llms = repo.read("llms.txt")?;
+    assert!(llms.contains("(docs/guide/bindings.md)"));
+    let full = repo.read("llms-full.txt")?;
+    assert!(full.contains("<!-- file: docs/guide/bindings.md -->"));
+    Ok(())
+}
+
+#[test]
+fn per_language_examples_are_rendered_and_must_exist() -> TestResult {
+    let repo = Repo::new("examples-present")?;
+    repo.edit(
+        "docs/api-index.toml",
+        "example_rust = \"examples/hello/rust/main.rs\"",
+        "example_rust = \"examples/hello/rust/main.rs\"\nexample_c = \"examples/hello/c/main.c\"\nexample_go = \"examples/hello/go/main.go\"\nexample_ts = \"examples/hello/ts/main.ts\"",
+    )?;
+    // Named but missing: one problem per example, and generation needs the sources so the
+    // run fails to start.
+    let error = repo
+        .run(Mode::Write)
+        .err()
+        .ok_or("a missing example passed")?;
+    assert!(error.contains("examples/hello/c/main.c"), "{error}");
+    repo.write("examples/hello/c/main.c", "int main(void) { return 0; }\n")?;
+    repo.write(
+        "examples/hello/go/main.go",
+        "package main\n\nfunc main() {}\n",
+    )?;
+    repo.write("examples/hello/ts/main.ts", "console.log('hi');\n")?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let llms = repo.read("llms.txt")?;
+    assert!(llms.contains("- [hello (C)](examples/hello/c/main.c): runnable C example"));
+    assert!(llms.contains("- [hello (Go)](examples/hello/go/main.go): runnable Go example"));
+    assert!(llms.contains(
+        "- [hello (TypeScript)](examples/hello/ts/main.ts): runnable TypeScript example"
+    ));
+    let choose = repo.read("docs/guide/choose.md")?;
+    assert!(choose.contains(
+        "- **Example (Go):** [`examples/hello/go/main.go`](../../examples/hello/go/main.go)"
+    ));
+    let full = repo.read("llms-full.txt")?;
+    assert!(full.contains("```c\nint main(void) { return 0; }\n```"));
+    assert!(full.contains("```ts\nconsole.log('hi');\n```"));
+    Ok(())
+}
+
+#[test]
+fn every_task_needs_three_examples_when_the_rule_is_on() -> TestResult {
+    let repo = Repo::new("require")?;
+    assert_eq!(repo.check_requiring_examples(false)?, Vec::<String>::new());
+    assert_eq!(
+        repo.check_requiring_examples(true)?,
+        [
+            "docs/api-index.toml: task `hello` has no C example",
+            "docs/api-index.toml: task `hello` has no Go example",
+            "docs/api-index.toml: task `hello` has no TypeScript example",
+        ]
+    );
+    // A Rust-only task is exempt from the rule and needs no names.
+    let repo = Repo::new("rustonly")?;
+    let index = repo
+        .read("docs/api-index.toml")?
+        .replace("[[task]]", "rust_only = [\"hello\"]\n\n[[task]]")
+        .replace("c = [\"LC_HELLO_LEN\", \"lc_hello\", \"lc_hello_t\"]\n", "")
+        .replace("go = [\"greet.Hello\", \"greet.Thing\"]\n", "")
+        .replace("ts = [\"hello\", \"Thing\"]\n", "");
+    repo.write("docs/api-index.toml", &index)?;
+    let problems = repo.check_requiring_examples(true)?;
+    // The surfaces still export the names of the (now Rust-only) task, so those are reported
+    // as in no task; the rule about examples and lists is not.
+    assert!(
+        problems
+            .iter()
+            .all(|p| p.contains("is exported but in no task") || p.contains("is in no task")),
+        "{problems:?}"
+    );
+    assert!(
+        !problems
+            .iter()
+            .any(|p| p.contains("example") || p.contains("lists no")),
+        "{problems:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_ts_name_that_is_not_in_the_d_ts() -> TestResult {
+    let repo = Repo::new("ts-missing")?;
+    repo.edit(
+        "docs/api-index.toml",
+        "ts = [\"hello\", \"Thing\"]",
+        "ts = [\"hullo\", \"Thing\"]",
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            "docs/api-index.toml: task `hello`: the TypeScript name `hullo` is not in the committed surface",
+            "bindings/js/types/lunecrypto.d.ts: `hello` is exported but in no task and not under [advanced]",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_go_export_that_is_missing_from_the_index() -> TestResult {
+    let repo = Repo::new("go-missing")?;
+    repo.edit(GO_FILE, "func hidden() {}", "func hidden() {}\n\n// Extra is new.\nfunc Extra() {}\n\n// Level is new.\nconst Level = 1\n")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            "bindings/go: `greet.Extra` is exported but in no task and not under [advanced]",
+            "bindings/go: `greet.Level` is exported but in no task and not under [advanced]",
+        ]
+    );
+    // A Go name in the index that the sources do not have.
+    let repo = Repo::new("go-listed")?;
+    repo.edit("docs/api-index.toml", "\"greet.Hello\"", "\"greet.Helo\"")?;
+    let problems = repo.generate_then_check()?;
+    assert_eq!(
+        problems,
+        [
+            "docs/api-index.toml: task `hello`: the Go name `greet.Helo` is not in the committed surface",
+            "bindings/go: `greet.Hello` is exported but in no task and not under [advanced]",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn go_methods_may_be_listed_and_tests_and_internal_packages_are_not_surface() -> TestResult {
+    let repo = Repo::new("go-methods")?;
+    repo.edit(
+        "docs/api-index.toml",
+        "go = [\"greet.Hello\", \"greet.Thing\"]",
+        "go = [\"greet.Hello\", \"greet.Thing\", \"greet.Thing.Name\"]",
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let repo = Repo::new("go-bad-method")?;
+    repo.edit(
+        "docs/api-index.toml",
+        "go = [\"greet.Hello\", \"greet.Thing\"]",
+        "go = [\"greet.Hello\", \"greet.Thing\", \"greet.Thing.Nope\"]",
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            "docs/api-index.toml: task `hello`: the Go name `greet.Thing.Nope` is not in the committed surface"
+        ]
+    );
+    // The fixture holds an exported function in a _test.go file and in internal/: neither is
+    // in the surface, so the clean run needing no entry for them proves they are skipped.
+    assert!(
+        repo.root
+            .join("bindings/go/internal/hidden/hidden.go")
+            .is_file()
+    );
+    assert!(repo.root.join("bindings/go/greet/greet_test.go").is_file());
+    Ok(())
+}
+
+#[test]
+fn a_c_function_without_safety_or_errors() -> TestResult {
+    let repo = Repo::new("c-safety")?;
+    repo.edit(HEADER, "// # Safety\n//\n// `p` must be valid.\n//\n", "")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        ["bindings/c/include/lunecrypto.h: `lc_bye` has no `# Safety` section in its comment"]
+    );
+    let repo = Repo::new("c-errors")?;
+    repo.edit(
+        HEADER,
+        "// # Errors\n//\n// Never fails.\nint32_t lc_hello",
+        "int32_t lc_hello",
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        ["bindings/c/include/lunecrypto.h: `lc_hello` has no `# Errors` section in its comment"]
+    );
+    // A comment separated from the function by a blank line does not count.
+    let repo = Repo::new("c-detached")?;
+    repo.edit(
+        HEADER,
+        "// Never fails.\nvoid lc_bye",
+        "// Never fails.\n\nvoid lc_bye",
+    )?;
+    let problems = repo.generate_then_check()?;
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    Ok(())
+}
+
+#[test]
+fn a_c_name_in_no_task_or_not_in_the_header() -> TestResult {
+    let repo = Repo::new("c-extra")?;
+    repo.edit(
+        HEADER,
+        "#define LC_HELLO_LEN 4",
+        "#define LC_HELLO_LEN 4\n#define LC_EXTRA 1",
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        ["bindings/c/include/lunecrypto.h: `LC_EXTRA` is in no task and not under [advanced]"]
+    );
+    let repo = Repo::new("c-listed")?;
+    repo.edit("docs/api-index.toml", "\"lc_hello_t\"", "\"lc_hello_u\"")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            "docs/api-index.toml: task `hello`: the C name `lc_hello_u` is not in the committed surface",
+            "bindings/c/include/lunecrypto.h: `lc_hello_t` is in no task and not under [advanced]",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_d_ts_export_without_jsdoc() -> TestResult {
+    let repo = Repo::new("jsdoc")?;
+    repo.edit(DTS, "/** Says bye. */\n", "")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        ["bindings/js/types/lunecrypto.d.ts: the export `bye` has no JSDoc comment"]
+    );
+    // The loader types wasm-bindgen writes without a comment are the one exemption, but they
+    // still have to be in the index.
+    let repo = Repo::new("loader")?;
+    repo.edit(
+        DTS,
+        "/** Says bye. */",
+        "export type InitInput = string;\n\n/** Says bye. */",
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            "bindings/js/types/lunecrypto.d.ts: `InitInput` is exported but in no task and not under [advanced]"
+        ]
+    );
+    repo.edit(
+        "docs/api-index.toml",
+        "ts = [\"bye\"]",
+        "ts = [\"bye\", \"InitInput\"]",
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn rust_only_tasks_and_languages_with_no_names() -> TestResult {
+    // A task that is not Rust-only must list names for every language.
+    let repo = Repo::new("empty-go")?;
+    repo.edit(
+        "docs/api-index.toml",
+        "go = [\"greet.Hello\", \"greet.Thing\"]\n",
+        "",
+    )?;
+    let problems = repo.generate_then_check()?;
+    assert!(
+        problems.contains(&"docs/api-index.toml: task `hello` lists no Go name (list it, or put the task under rust_only)".to_string()),
+        "{problems:?}"
+    );
+    // A Rust-only task that lists binding names is refused; a rust_only id that is no task is too.
+    let repo = Repo::new("rustonly-names")?;
+    repo.write(
+        "docs/api-index.toml",
+        &repo
+            .read("docs/api-index.toml")?
+            .replace("[[task]]", "rust_only = [\"hello\", \"ghost\"]\n\n[[task]]"),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            "docs/api-index.toml: task `hello` is Rust-only but lists C, Go or TypeScript names or examples",
+            "docs/api-index.toml: rust_only names `ghost`, which is not a task",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_or_empty_surface_is_an_error_not_a_pass() -> TestResult {
+    for (name, file, text) in [
+        ("no-header", HEADER, None),
+        ("empty-header", HEADER, Some("/* nothing */\n")),
+        ("no-dts", DTS, None),
+        ("empty-dts", DTS, Some("/* nothing */\n")),
+        ("odd-dts", DTS, Some("/** x */\nexport { a };\n")),
+        ("no-go", "bindings/go/greet/greet.go", None),
+    ] {
+        let repo = Repo::new(name)?;
+        match text {
+            Some(text) => repo.write(file, text)?,
+            None => fs::remove_file(repo.root.join(file)).map_err(|e| e.to_string())?,
+        }
+        if name == "no-go" {
+            fs::remove_file(repo.root.join("bindings/go/greet/greet_test.go"))
+                .map_err(|e| e.to_string())?;
+        }
+        assert!(repo.run(Mode::Check).is_err(), "{name} passed");
+    }
+    // A missing bindings page.
+    let repo = Repo::new("nobindingspage")?;
+    fs::remove_file(repo.root.join("docs/guide/bindings.md")).map_err(|e| e.to_string())?;
+    assert!(repo.run(Mode::Check).is_err());
     Ok(())
 }

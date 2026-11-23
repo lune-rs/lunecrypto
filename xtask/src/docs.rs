@@ -13,7 +13,13 @@
 //! - (e) the dependency table of `docs/guide/security.md` disagrees with
 //!   `cargo metadata --locked`: every vendor or support crate of the boundary table that is
 //!   present needs a row marked `in use` with its exact resolved version, and every `in use`
-//!   row must be present.
+//!   row must be present;
+//! - (f): the binding surfaces (D64): every name a task lists for C, Go or TypeScript exists in
+//!   the committed header, the Go sources or the committed `.d.ts`; every name those surfaces
+//!   export is in some task or under `[advanced]`; every `lc_*` function of the header has
+//!   `Safety` and `Errors` comment sections; every export of the `.d.ts` has a JSDoc comment;
+//!   the example files a task names exist, and (once `REQUIRE_BINDING_EXAMPLES` is on) every
+//!   task that is not Rust-only has all three.
 //!
 //! The functions take the repository root, the `cargo metadata` text and the boundary table
 //! text, so fixtures can drive them.
@@ -27,6 +33,7 @@ use syn::{Expr, Item, Lit};
 
 use crate::boundaries::{Metadata, Table};
 use crate::doc_contract::{self, doc_text, is_pub};
+use crate::surfaces;
 
 /// Where each file lives, relative to the repository root.
 const INDEX: &str = "docs/api-index.toml";
@@ -34,13 +41,28 @@ const FACADE_LIB: &str = "crates/lunecrypto/src/lib.rs";
 const FACADE_MANIFEST: &str = "crates/lunecrypto/Cargo.toml";
 const ERROR_RS: &str = "crates/lunecrypto-core/src/error.rs";
 const SECURITY: &str = "docs/guide/security.md";
-const HAND_WRITTEN: [(&str, &str); 3] = [
+const BINDINGS: &str = "docs/guide/bindings.md";
+/// The committed C header, the Go module and the committed TypeScript declarations: the
+/// three binding surfaces the index is checked against.
+const C_HEADER: &str = "bindings/c/include/lunecrypto.h";
+const GO_ROOT: &str = "bindings/go";
+const TS_TYPES: &str = "bindings/js/types/lunecrypto.d.ts";
+/// Whether every task that is not Rust-only must have a C, a Go and a TypeScript example.
+/// It is switched on in the last commit of the examples step; until then an example a task
+/// names must exist, and a task without one is accepted.
+pub const REQUIRE_BINDING_EXAMPLES: bool = false;
+/// The loader types wasm-bindgen writes into every `.d.ts` without a comment. The file is
+/// generated and compared byte for byte with the committed copy, so they cannot be edited
+/// there; every other export needs a JSDoc comment.
+const GENERATED_LOADER_TYPES: [&str; 3] = ["InitInput", "InitOutput", "SyncInitInput"];
+const HAND_WRITTEN: [(&str, &str); 4] = [
     ("docs/guide/rules.md", "Rules for code that uses lunecrypto"),
     (
         "docs/guide/formats.md",
         "Wire formats and the suite registry",
     ),
     (SECURITY, "Dependencies and security status"),
+    (BINDINGS, "Using lunecrypto from C, Go and JavaScript"),
 ];
 
 /// A generated file: its path and its text.
@@ -53,6 +75,9 @@ pub struct Index {
     #[serde(default)]
     task: Vec<Task>,
     advanced: Advanced,
+    /// Tasks that exist only in Rust (no C, Go or TypeScript names or examples).
+    #[serde(default)]
+    rust_only: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,19 +88,56 @@ struct Task {
     when: String,
     not_when: String,
     rust: Vec<String>,
+    /// C names: functions, types and constants of the header.
+    #[serde(default)]
+    c: Vec<String>,
+    /// Go names: `<package path under bindings/go>.<Identifier>`, the root package being
+    /// `lunecrypto`; a method is `<package path>.<Type>.<Method>`.
+    #[serde(default)]
+    go: Vec<String>,
+    /// TypeScript names: top-level exports of the committed `.d.ts`.
+    #[serde(default)]
+    ts: Vec<String>,
     example_rust: String,
+    example_c: Option<String>,
+    example_go: Option<String>,
+    example_ts: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Advanced {
     items: Vec<String>,
+    #[serde(default)]
+    c: Vec<String>,
+    #[serde(default)]
+    go: Vec<String>,
+    #[serde(default)]
+    ts: Vec<String>,
 }
 
 impl Index {
     /// The id of every task, in index order.
     pub fn task_ids(&self) -> impl Iterator<Item = &str> {
         self.task.iter().map(|t| t.id.as_str())
+    }
+
+    /// The `(task id, example path)` of every task that names an example in `language`
+    /// (`"c"`, `"go"` or `"ts"`), in index order.
+    #[must_use]
+    pub fn binding_examples(&self, language: &str) -> Vec<(&str, &str)> {
+        self.task
+            .iter()
+            .filter_map(|t| {
+                let path = match language {
+                    "c" => t.example_c.as_deref(),
+                    "go" => t.example_go.as_deref(),
+                    "ts" => t.example_ts.as_deref(),
+                    _ => None,
+                };
+                path.map(|p| (t.id.as_str(), p))
+            })
+            .collect()
     }
 
     /// Parses the index text. An index with no tasks is an error.
@@ -293,17 +355,50 @@ fn render_choose(index: &Index) -> String {
         for path in &task.rust {
             let _ = writeln!(out, "  - `lunecrypto::{path}`");
         }
+        for (label, names) in [("C", &task.c), ("Go", &task.go), ("TypeScript", &task.ts)] {
+            if !names.is_empty() {
+                let _ = writeln!(out, "- **{label}:** {}", code_list(names));
+            }
+        }
         let _ = writeln!(
             out,
-            "- **Example:** [`{}`](../../{})\n",
+            "- **Example:** [`{}`](../../{})",
             task.example_rust, task.example_rust
         );
+        for (label, path) in [
+            ("C", &task.example_c),
+            ("Go", &task.example_go),
+            ("TypeScript", &task.example_ts),
+        ] {
+            if let Some(path) = path {
+                let _ = writeln!(out, "- **Example ({label}):** [`{path}`](../../{path})");
+            }
+        }
+        out.push('\n');
     }
     let _ = writeln!(out, "## Advanced\n\nFor more control than a task offers:\n");
     for path in &index.advanced.items {
         let _ = writeln!(out, "- `lunecrypto::{path}`");
     }
+    for (label, names) in [
+        ("C", &index.advanced.c),
+        ("Go", &index.advanced.go),
+        ("TypeScript", &index.advanced.ts),
+    ] {
+        if !names.is_empty() {
+            let _ = writeln!(out, "- {label}: {}", code_list(names));
+        }
+    }
     out
+}
+
+/// `` `a`, `b` ``: names as inline code, comma separated.
+fn code_list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|n| format!("`{n}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn render_errors(rows: &[ErrorRow]) -> String {
@@ -362,7 +457,11 @@ fn render_llms(index: &Index) -> String {
     );
     let _ = writeln!(
         out,
-        "- [Dependencies and security status](docs/guide/security.md): audit status of every crate, with sources, and the scoped exception\n"
+        "- [Dependencies and security status](docs/guide/security.md): audit status of every crate, with sources, and the scoped exception"
+    );
+    let _ = writeln!(
+        out,
+        "- [Using lunecrypto from C, Go and JavaScript](docs/guide/bindings.md): how to build and link each binding, the naming rules, the buffer protocol, errors, and what is wiped\n"
     );
     let _ = writeln!(out, "## Tasks\n");
     for task in &index.task {
@@ -381,6 +480,19 @@ fn render_llms(index: &Index) -> String {
             "- [{}]({}): runnable Rust example",
             task.id, task.example_rust
         );
+        for (label, path) in [
+            ("C", &task.example_c),
+            ("Go", &task.example_go),
+            ("TypeScript", &task.example_ts),
+        ] {
+            if let Some(path) = path {
+                let _ = writeln!(
+                    out,
+                    "- [{} ({label})]({path}): runnable {label} example",
+                    task.id
+                );
+            }
+        }
     }
     out
 }
@@ -395,9 +507,9 @@ fn render_llms_full(
     let _ = writeln!(out, "# lunecrypto (full documentation)\n");
     let _ = writeln!(
         out,
-        "The guides below are concatenated in reading order: rules, which function to use, errors, formats, security. Then each task with its example source.\n"
+        "The guides below are concatenated in reading order: rules, which function to use, errors, formats, security, bindings. Then each task with its example source.\n"
     );
-    let sections: [(&str, String); 5] = [
+    let sections: [(&str, String); 6] = [
         ("docs/guide/rules.md", read(root, "docs/guide/rules.md")?),
         ("docs/guide/choose.md", choose.to_string()),
         ("docs/guide/errors.md", errors.to_string()),
@@ -406,6 +518,7 @@ fn render_llms_full(
             read(root, "docs/guide/formats.md")?,
         ),
         (SECURITY, read(root, SECURITY)?),
+        (BINDINGS, read(root, BINDINGS)?),
     ];
     for (path, text) in sections {
         let _ = writeln!(out, "---\n\n<!-- file: {path} -->\n\n{}\n", text.trim_end());
@@ -421,6 +534,21 @@ fn render_llms_full(
             task.example_rust,
             source.trim_end()
         );
+        for (label, fence, path) in [
+            ("C", "c", &task.example_c),
+            ("Go", "go", &task.example_go),
+            ("TypeScript", "ts", &task.example_ts),
+        ] {
+            if let Some(path) = path {
+                let _ = writeln!(
+                    out,
+                    "## {} (`{}`), {label}\n\nSource: `{path}`\n\n```{fence}\n{}\n```\n",
+                    task.title,
+                    task.id,
+                    read(root, path)?.trim_end()
+                );
+            }
+        }
     }
     Ok(out)
 }
@@ -677,6 +805,192 @@ fn check_security(
     Ok(())
 }
 
+/// A name list of the index against one surface: every listed name must exist in `valid`.
+fn check_listed(
+    place: &str,
+    language: &str,
+    names: &[String],
+    valid: &BTreeSet<String>,
+    problems: &mut Vec<String>,
+) {
+    for name in names {
+        if !valid.contains(name) {
+            problems.push(format!(
+                "{INDEX}: {place}: the {language} name `{name}` is not in the committed surface"
+            ));
+        }
+    }
+}
+
+/// The three scanned surfaces, with the names the index lists for each.
+struct Surfaces {
+    header: surfaces::HeaderScan,
+    go: surfaces::GoScan,
+    dts: surfaces::DtsScan,
+}
+
+/// The per-language rules of one task (D64): its names exist, a Rust-only task has none, any
+/// other task has some, and the example files it names exist (and, when `require_examples`,
+/// all three are named).
+fn check_binding_task(
+    root: &Path,
+    task: &Task,
+    rust_only: bool,
+    require_examples: bool,
+    surfaces: &Surfaces,
+    problems: &mut Vec<String>,
+) {
+    let place = format!("task `{}`", task.id);
+    check_listed(&place, "C", &task.c, &surfaces.header.names, problems);
+    check_listed(&place, "Go", &task.go, &surfaces.go.valid, problems);
+    check_listed(
+        &place,
+        "TypeScript",
+        &task.ts,
+        &surfaces.dts.names,
+        problems,
+    );
+    let examples = [
+        ("C", &task.example_c),
+        ("Go", &task.example_go),
+        ("TypeScript", &task.example_ts),
+    ];
+    if rust_only {
+        let has_names = !(task.c.is_empty() && task.go.is_empty() && task.ts.is_empty());
+        if has_names || examples.iter().any(|(_, e)| e.is_some()) {
+            problems.push(format!(
+                "{INDEX}: task `{}` is Rust-only but lists C, Go or TypeScript names or examples",
+                task.id
+            ));
+        }
+    } else {
+        for (language, empty) in [
+            ("C", task.c.is_empty()),
+            ("Go", task.go.is_empty()),
+            ("TypeScript", task.ts.is_empty()),
+        ] {
+            if empty {
+                problems.push(format!(
+                    "{INDEX}: task `{}` lists no {language} name (list it, or put the task under rust_only)",
+                    task.id
+                ));
+            }
+        }
+        for (language, example) in examples {
+            if require_examples && example.is_none() {
+                problems.push(format!(
+                    "{INDEX}: task `{}` has no {language} example",
+                    task.id
+                ));
+            }
+        }
+    }
+    for (language, example) in examples {
+        if let Some(path) = example
+            && !root.join(path).is_file()
+        {
+            problems.push(format!(
+                "{path}: the {language} example of task `{}` is missing",
+                task.id
+            ));
+        }
+    }
+}
+
+/// The surfaces against the index and their own documentation: every exported name is listed,
+/// every `lc_*` function has `Safety` and `Errors`, every `.d.ts` export has a JSDoc comment.
+fn check_surface_coverage(
+    surfaces: &Surfaces,
+    listed: [&BTreeSet<&str>; 3],
+    problems: &mut Vec<String>,
+) {
+    let [listed_c, listed_go, listed_ts] = listed;
+    for name in &surfaces.header.names {
+        if !listed_c.contains(name.as_str()) {
+            problems.push(format!(
+                "{C_HEADER}: `{name}` is in no task and not under [advanced]"
+            ));
+        }
+    }
+    for name in &surfaces.go.required {
+        if !listed_go.contains(name.as_str()) {
+            problems.push(format!(
+                "{GO_ROOT}: `{name}` is exported but in no task and not under [advanced]"
+            ));
+        }
+    }
+    for name in &surfaces.dts.names {
+        if !listed_ts.contains(name.as_str()) {
+            problems.push(format!(
+                "{TS_TYPES}: `{name}` is exported but in no task and not under [advanced]"
+            ));
+        }
+    }
+    for (name, (safety, errors)) in &surfaces.header.functions {
+        for (section, present) in [("Safety", safety), ("Errors", errors)] {
+            if !present {
+                problems.push(format!(
+                    "{C_HEADER}: `{name}` has no `# {section}` section in its comment"
+                ));
+            }
+        }
+    }
+    for name in &surfaces.dts.undocumented {
+        if !GENERATED_LOADER_TYPES.contains(&name.as_str()) {
+            problems.push(format!(
+                "{TS_TYPES}: the export `{name}` has no JSDoc comment"
+            ));
+        }
+    }
+}
+
+/// (f): the C, Go and TypeScript lists of the index against the committed surfaces, the
+/// surfaces against the index, and the documentation of each surface (D64).
+fn check_bindings(
+    root: &Path,
+    index: &Index,
+    require_examples: bool,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let found = Surfaces {
+        header: surfaces::scan_header(&read(root, C_HEADER)?)
+            .map_err(|e| format!("{C_HEADER}: {e}"))?,
+        go: surfaces::scan_go(&root.join(GO_ROOT)).map_err(|e| format!("{GO_ROOT}: {e}"))?,
+        dts: surfaces::scan_dts(&read(root, TS_TYPES)?).map_err(|e| format!("{TS_TYPES}: {e}"))?,
+    };
+    let mut listed: [BTreeSet<&str>; 3] = Default::default();
+    for task in &index.task {
+        let rust_only = index.rust_only.contains(&task.id);
+        check_binding_task(root, task, rust_only, require_examples, &found, problems);
+        for (set, names) in listed.iter_mut().zip([&task.c, &task.go, &task.ts]) {
+            set.extend(names.iter().map(String::as_str));
+        }
+    }
+    for id in &index.rust_only {
+        if !index.task.iter().any(|t| &t.id == id) {
+            problems.push(format!(
+                "{INDEX}: rust_only names `{id}`, which is not a task"
+            ));
+        }
+    }
+    let adv = &index.advanced;
+    check_listed("advanced", "C", &adv.c, &found.header.names, problems);
+    check_listed("advanced", "Go", &adv.go, &found.go.valid, problems);
+    check_listed(
+        "advanced",
+        "TypeScript",
+        &adv.ts,
+        &found.dts.names,
+        problems,
+    );
+    for (set, names) in listed.iter_mut().zip([&adv.c, &adv.go, &adv.ts]) {
+        set.extend(names.iter().map(String::as_str));
+    }
+    let [c, go, ts] = &listed;
+    check_surface_coverage(&found, [c, go, ts], problems);
+    Ok(())
+}
+
 /// What `run` does with the generated files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -698,6 +1012,28 @@ pub fn run(
     table_text: &str,
     mode: Mode,
 ) -> Result<Vec<String>, String> {
+    run_with(
+        root,
+        metadata_json,
+        table_text,
+        mode,
+        REQUIRE_BINDING_EXAMPLES,
+    )
+}
+
+/// [`run`] with the "every task has all three binding examples" rule set explicitly (the
+/// tests drive both settings).
+///
+/// # Errors
+///
+/// A message if an input cannot be read or parsed (the check could not run).
+pub fn run_with(
+    root: &Path,
+    metadata_json: &str,
+    table_text: &str,
+    mode: Mode,
+    require_examples: bool,
+) -> Result<Vec<String>, String> {
     let index = Index::parse(&read(root, INDEX)?)?;
     let generated = generate(root)?;
     let mut problems = Vec::new();
@@ -716,6 +1052,7 @@ pub fn run(
         &mut problems,
     );
     check_examples(root, &index, &mut problems)?;
+    check_bindings(root, &index, require_examples, &mut problems)?;
     let metadata = Metadata::parse(metadata_json)?;
     check_security(root, &metadata, &Table::parse(table_text)?, &mut problems)?;
     Ok(problems)

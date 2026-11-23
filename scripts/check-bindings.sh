@@ -3,6 +3,8 @@
 # each language's tests, then checks the mobile targets. Run from anywhere; sections run in
 # this order:
 #   scripts/check-bindings.sh [build|ffi|go|js|browser|mobile]...   (no argument = all)
+#   scripts/check-bindings.sh libs   (prints the link flags of the static library and exits;
+#                                      `cargo xtask examples` links its C examples with them)
 # `build` always rebuilds the artefacts (cargo is incremental, so an unchanged tree costs
 # seconds); a section that consumes an artefact runs `build` first unless it already ran in
 # this invocation, so no section reads a leftover artefact. Every tool check fails closed.
@@ -198,6 +200,13 @@ section_browser() {
 }
 
 # ---- driver ---------------------------------------------------------------------------
+if [ "${1:-}" = libs ] && [ $# -eq 1 ]; then
+    check_rust
+    native_static_libs
+    echo
+    exit 0
+fi
+
 BUILT=0
 sections=("$@")
 [ ${#sections[@]} -gt 0 ] || sections=(build ffi go js browser mobile)
