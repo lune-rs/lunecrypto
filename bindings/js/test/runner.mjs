@@ -1,0 +1,590 @@
+// The cross-language vector runner (D63) for the JS package. It is plain ES module code with
+// no Node-only import, so the Node tests and the browser page run the same dispatcher over the
+// same file. Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`. The
+// runner fails on an unknown op, a wrong token count, a mismatch, and (in `runVectors`) when
+// the number of cases it ran differs from the number of non-comment lines. Round trips
+// (`rt_*`) draw their keys and randomness from the library through the wasm package.
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+class CaseFailure extends Error {}
+
+function fail(c, message) {
+  return new CaseFailure(`${c.op} ${c.id}: ${message}`);
+}
+
+function unhex(token) {
+  if (token === '-') return new Uint8Array();
+  if (token === '' || token.length % 2 !== 0 || !/^[0-9a-f]+$/.test(token)) {
+    throw new CaseFailure(`bad hex token ${JSON.stringify(token)}`);
+  }
+  const out = new Uint8Array(token.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(token.slice(2 * i, 2 * i + 2), 16);
+  return out;
+}
+
+function hex(bytes) {
+  return bytes.length === 0 ? '-' : Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function equal(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function flipLast(bytes) {
+  const out = Uint8Array.from(bytes);
+  out[out.length - 1] ^= 1;
+  return out;
+}
+
+function append(bytes, byte) {
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = byte;
+  return out;
+}
+
+/** The library error of a thrown value, or a failure when it is not one. */
+function libraryCode(c, error) {
+  if (!(error instanceof Error) || error.name !== 'LunecryptoError') {
+    throw fail(c, `thrown value is not a LunecryptoError: ${error}`);
+  }
+  if (![1, 2, 3].includes(error.code)) throw fail(c, `error code ${error.code} is outside {1, 2, 3}`);
+  return error.code;
+}
+
+/** Runs `f`; returns `{ value }` or `{ code }` for a thrown library error. */
+function attempt(c, f) {
+  try {
+    return { value: f() };
+  } catch (error) {
+    return { code: libraryCode(c, error) };
+  }
+}
+
+function expectedCode(c) {
+  const m = /^ERR:(\d+)$/.exec(c.expect);
+  return m ? Number(m[1]) : null;
+}
+
+/** A byte result against the expectation (hex, `-`, or ERR:<code>). */
+function expectBytes(c, result) {
+  const want = expectedCode(c);
+  if (want !== null) {
+    if (result.code === undefined) throw fail(c, `expected ERR:${want}, got success`);
+    if (result.code !== want) throw fail(c, `expected ERR:${want}, got status ${result.code}`);
+    return;
+  }
+  if (result.code !== undefined) throw fail(c, `expected bytes, got status ${result.code}`);
+  if (!(result.value instanceof Uint8Array)) throw fail(c, 'the result is not a Uint8Array');
+  if (!equal(result.value, unhex(c.expect))) throw fail(c, `output differs (${result.value.length} bytes)`);
+}
+
+/** A status-only result against OK or ERR:<code>. */
+function expectStatus(c, result) {
+  const want = expectedCode(c);
+  if (want !== null) {
+    if (result.code === undefined) throw fail(c, `expected ERR:${want}, got success`);
+    if (result.code !== want) throw fail(c, `expected ERR:${want}, got status ${result.code}`);
+    return;
+  }
+  if (c.expect !== 'OK') throw fail(c, `a status op expects OK or ERR:n, not ${c.expect}`);
+  if (result.code !== undefined) throw fail(c, `expected OK, got status ${result.code}`);
+}
+
+function want(c, n) {
+  if (c.args.length !== n) throw fail(c, `${c.args.length} arguments, want ${n}`);
+}
+
+function bytesArg(c, i) {
+  if (i >= c.args.length) throw fail(c, `missing argument ${i}`);
+  return unhex(c.args[i]);
+}
+
+function sizeArg(c, i) {
+  if (i >= c.args.length || !/^\d+$/.test(c.args[i])) throw fail(c, `argument ${i} is not a decimal`);
+  return Number(c.args[i]);
+}
+
+/** Keys are freed when the case ends, whatever happens. */
+function withKeys(f) {
+  const keys = [];
+  const own = (key) => {
+    keys.push(key);
+    return key;
+  };
+  try {
+    return f(own);
+  } finally {
+    for (const key of keys) key.free();
+  }
+}
+
+/** A key built from an argument: the vector file's key arguments have exactly the key's length. */
+function fixedKey(c, own, Class, i) {
+  const bytes = bytesArg(c, i);
+  try {
+    return own(Class.fromBytes(bytes));
+  } catch (error) {
+    throw fail(c, `key of ${bytes.length} bytes refused: ${error}`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Deterministic ops
+// ---------------------------------------------------------------------------------------
+
+function aeadOpen(lc, openName, keyName) {
+  return (c) => {
+    want(c, 3);
+    const box = bytesArg(c, 1);
+    const aad = bytesArg(c, 2);
+    withKeys((own) => {
+      const key = fixedKey(c, own, lc[keyName], 0);
+      expectBytes(c, attempt(c, () => lc[openName](key, box, aad)));
+    });
+  };
+}
+
+function hashOp(lc, name) {
+  return (c) => {
+    want(c, 1);
+    expectBytes(c, attempt(c, () => lc[name](bytesArg(c, 0))));
+  };
+}
+
+function macOps(lc, computeName, verifyName) {
+  return {
+    compute: (c) => {
+      want(c, 2);
+      const data = bytesArg(c, 1);
+      withKeys((own) => {
+        const made = attempt(c, () => own(lc.HmacSha256Key.fromBytes(bytesArg(c, 0))));
+        if (made.code !== undefined) return expectBytes(c, made);
+        expectBytes(c, attempt(c, () => lc[computeName](made.value, data)));
+      });
+    },
+    verify: (c) => {
+      want(c, 3);
+      const data = bytesArg(c, 1);
+      const tag = bytesArg(c, 2);
+      withKeys((own) => {
+        const made = attempt(c, () => own(lc.HmacSha256Key.fromBytes(bytesArg(c, 0))));
+        if (made.code !== undefined) return expectStatus(c, made);
+        expectStatus(c, attempt(c, () => lc[verifyName](made.value, data, tag)));
+      });
+    },
+  };
+}
+
+function kdfDerive(lc, name) {
+  return (c) => {
+    want(c, 4);
+    expectBytes(c, attempt(c, () => lc[name](bytesArg(c, 0), bytesArg(c, 1), bytesArg(c, 2), sizeArg(c, 3))));
+  };
+}
+
+function passwordVerify(lc, name) {
+  return (c) => {
+    want(c, 2);
+    // The PHC string travels as bytes in the file; bytes that are not UTF-8 become U+FFFD
+    // here, which is no PHC string either (ERR:1).
+    const phc = decoder.decode(bytesArg(c, 1));
+    expectStatus(c, attempt(c, () => lc[name](bytesArg(c, 0), phc)));
+  };
+}
+
+function signVerifyingKey(lc, skClass, fn) {
+  return (c) => {
+    want(c, 1);
+    withKeys((own) => {
+      const sk = fixedKey(c, own, lc[skClass], 0);
+      expectBytes(c, attempt(c, () => {
+        const vk = own(lc[fn](sk));
+        return vk.toBytes();
+      }));
+    });
+  };
+}
+
+function signVerify(lc, vkClass, fn) {
+  return (c) => {
+    want(c, 3);
+    const msg = bytesArg(c, 1);
+    const sig = bytesArg(c, 2);
+    withKeys((own) => {
+      const vk = fixedKey(c, own, lc[vkClass], 0);
+      expectStatus(c, attempt(c, () => lc[fn](vk, msg, sig)));
+    });
+  };
+}
+
+function kemEncapsulationKey(lc, dkClass, fn) {
+  return (c) => {
+    want(c, 1);
+    withKeys((own) => {
+      const dk = fixedKey(c, own, lc[dkClass], 0);
+      expectBytes(c, attempt(c, () => own(lc[fn](dk)).toBytes()));
+    });
+  };
+}
+
+function kemDecapsulate(lc, dkClass, fn) {
+  return (c) => {
+    want(c, 2);
+    const ct = bytesArg(c, 1);
+    withKeys((own) => {
+      const dk = fixedKey(c, own, lc[dkClass], 0);
+      expectBytes(c, attempt(c, () => lc[fn](dk, ct)));
+    });
+  };
+}
+
+function publicKeyOf(lc, skClass, fn) {
+  return (c) => {
+    want(c, 1);
+    withKeys((own) => {
+      const sk = fixedKey(c, own, lc[skClass], 0);
+      expectBytes(c, attempt(c, () => own(lc[fn](sk)).toBytes()));
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Round trips: keys and randomness come from the library through the wasm package
+// ---------------------------------------------------------------------------------------
+
+function needOk(c, what, f) {
+  const result = attempt(c, f);
+  if (result.code !== undefined) throw fail(c, `${what} failed with status ${result.code}`);
+  return result.value;
+}
+
+function needRejected(c, what, f) {
+  const result = attempt(c, f);
+  if (result.code === undefined) throw fail(c, `${what} succeeded, want ERR:1`);
+  if (result.code !== 1) throw fail(c, `${what}: status ${result.code}, want 1`);
+}
+
+function rtAead(lc, { gen, seal, open, overhead }) {
+  return (c) => {
+    want(c, 2);
+    const pt = bytesArg(c, 0);
+    const aad = bytesArg(c, 1);
+    withKeys((own) => {
+      const key = own(needOk(c, 'generate_key', () => lc[gen]()));
+      const box = needOk(c, 'seal', () => lc[seal](key, pt, aad));
+      if (box.length !== pt.length + overhead) throw fail(c, `box is ${box.length} bytes`);
+      const opened = needOk(c, 'open', () => lc[open](key, box, aad));
+      if (!equal(opened, pt)) throw fail(c, 'the opened plaintext differs');
+      needRejected(c, 'open of a flipped tag', () => lc[open](key, flipLast(box), aad));
+    });
+  };
+}
+
+function rtMac(lc, { gen, compute, verify }) {
+  return (c) => {
+    want(c, 1);
+    const data = bytesArg(c, 0);
+    withKeys((own) => {
+      const key = own(needOk(c, 'generate_key', () => lc[gen]()));
+      const raw = key.exposeSecret();
+      if (raw.length !== 32) throw fail(c, `generated key is ${raw.length} bytes`);
+      const tag = needOk(c, 'compute', () => lc[compute](key, data));
+      if (tag.length !== 32) throw fail(c, `tag is ${tag.length} bytes`);
+      needOk(c, 'verify', () => lc[verify](key, data, tag));
+      needRejected(c, 'verify of a flipped tag', () => lc[verify](key, data, flipLast(tag)));
+    });
+  };
+}
+
+function rtPassword(lc, { hash, verify }) {
+  return (c) => {
+    want(c, 1);
+    const pw = bytesArg(c, 0);
+    const phc = needOk(c, 'hash', () => lc[hash](pw));
+    if (phc.length !== 97) throw fail(c, `PHC is ${phc.length} characters`);
+    needOk(c, 'verify', () => lc[verify](pw, phc));
+    needRejected(c, 'verify of another password', () => lc[verify](append(pw, 0x78), phc));
+  };
+}
+
+function rtSealed(lc) {
+  return (c) => {
+    want(c, 2);
+    const pt = bytesArg(c, 0);
+    const aad = bytesArg(c, 1);
+    withKeys((own) => {
+      const sk = own(needOk(c, 'generate_key', () => lc.sealedGenerateKey()));
+      const pk = own(needOk(c, 'public_key', () => lc.sealedPublicKey(sk)));
+      const box = needOk(c, 'seal', () => lc.sealedSeal(pk, pt, aad));
+      if (box.length !== pt.length + 1139) throw fail(c, `box is ${box.length} bytes`);
+      const opened = needOk(c, 'open', () => lc.sealedOpen(sk, box, aad));
+      if (!equal(opened, pt)) throw fail(c, 'the opened plaintext differs');
+      needRejected(c, 'open of a flipped box', () => lc.sealedOpen(sk, flipLast(box), aad));
+    });
+  };
+}
+
+function rtSign(lc, { gen, verifying, sign, verify, sigLen }) {
+  return (c) => {
+    want(c, 1);
+    const msg = bytesArg(c, 0);
+    withKeys((own) => {
+      const sk = own(needOk(c, 'generate_key', () => lc[gen]()));
+      const vk = own(needOk(c, 'verifying_key', () => lc[verifying](sk)));
+      const sig = needOk(c, 'sign', () => lc[sign](sk, msg));
+      if (sig.length !== sigLen) throw fail(c, `signature is ${sig.length} bytes`);
+      needOk(c, 'verify', () => lc[verify](vk, msg, sig));
+      needRejected(c, 'verify of another message', () => lc[verify](vk, append(msg, 0), sig));
+      needRejected(c, 'verify of a flipped signature', () => lc[verify](vk, msg, flipLast(sig)));
+    });
+  };
+}
+
+/** A one-bit change of a KEM ciphertext gives another secret (implicit rejection); a truncated one is rejected. */
+function rtKem(lc, { gen, ek, encapsulate, decapsulate, ctLen }) {
+  return (c) => {
+    want(c, 0);
+    withKeys((own) => {
+      const dk = own(needOk(c, 'generate_key', () => lc[gen]()));
+      const pk = own(needOk(c, 'encapsulation_key', () => lc[ek](dk)));
+      const { ciphertext, sharedSecret } = needOk(c, 'encapsulate', () => lc[encapsulate](pk));
+      if (ciphertext.length !== ctLen) throw fail(c, `ciphertext is ${ciphertext.length} bytes`);
+      if (sharedSecret.length !== 32) throw fail(c, `secret is ${sharedSecret.length} bytes`);
+      const back = needOk(c, 'decapsulate', () => lc[decapsulate](dk, ciphertext));
+      if (!equal(back, sharedSecret)) throw fail(c, 'the decapsulated secret differs');
+      const other = needOk(c, 'decapsulate of an altered ciphertext', () => {
+        const altered = Uint8Array.from(ciphertext);
+        altered[0] ^= 1;
+        return lc[decapsulate](dk, altered);
+      });
+      if (equal(other, sharedSecret)) throw fail(c, 'an altered ciphertext gave the same secret');
+      needRejected(c, 'decapsulate of a truncated ciphertext', () =>
+        lc[decapsulate](dk, ciphertext.slice(0, ciphertext.length - 1)),
+      );
+    });
+  };
+}
+
+function rtKex(lc) {
+  return (c) => {
+    want(c, 1);
+    const context = bytesArg(c, 0);
+    withKeys((own) => {
+      const sk = own(needOk(c, 'generate_key', () => lc.kexGenerateKey()));
+      const pk = own(needOk(c, 'public_key', () => lc.kexPublicKey(sk)));
+      const { message, sharedKey } = needOk(c, 'initiate', () => lc.kexInitiate(pk, context));
+      if (message.length !== 1120) throw fail(c, `message is ${message.length} bytes`);
+      const responder = needOk(c, 'respond', () => lc.kexRespond(sk, message, context));
+      if (!equal(responder, sharedKey)) throw fail(c, 'the two sides derived different keys');
+      const different = needOk(c, 'respond with another context', () => lc.kexRespond(sk, message, append(context, 0)));
+      if (equal(different, sharedKey)) throw fail(c, 'another context gave the same key');
+    });
+  };
+}
+
+function rtKexX25519(lc) {
+  return (c) => {
+    want(c, 0);
+    withKeys((own) => {
+      const a = own(needOk(c, 'generate_key', () => lc.kexX25519GenerateKey()));
+      const b = own(needOk(c, 'generate_key', () => lc.kexX25519GenerateKey()));
+      const pa = own(needOk(c, 'public_key', () => lc.kexX25519PublicKey(a)));
+      const pb = own(needOk(c, 'public_key', () => lc.kexX25519PublicKey(b)));
+      const ab = needOk(c, 'diffie_hellman', () => lc.kexX25519DiffieHellman(a, pb));
+      const ba = needOk(c, 'diffie_hellman', () => lc.kexX25519DiffieHellman(b, pa));
+      if (!equal(ab, ba)) throw fail(c, 'the two sides derived different secrets');
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// The table and the driver
+// ---------------------------------------------------------------------------------------
+
+/** The dispatcher: every op of the vector file, over the package namespace `lc`. */
+export function operations(lc) {
+  const mac = macOps(lc, 'macCompute', 'macVerify');
+  const hmac = macOps(lc, 'macHmacSha256Compute', 'macHmacSha256Verify');
+  const signSuites = [
+    ['', 'MlDsa65', 'sign', 3309],
+    ['_mldsa65', 'MlDsa65', 'signMldsa65', 3309],
+    ['_mldsa87', 'MlDsa87', 'signMldsa87', 4627],
+    ['_ed25519', 'Ed25519', 'signEd25519', 64],
+  ];
+  const kemSuites = [
+    ['', 'XWing', 'kem', 1120],
+    ['_xwing', 'XWing', 'kemXwing', 1120],
+    ['_mlkem768', 'MlKem768', 'kemMlkem768', 1088],
+    ['_mlkem1024', 'MlKem1024', 'kemMlkem1024', 1568],
+  ];
+  const ops = {
+    aead_open: aeadOpen(lc, 'aeadOpen', 'XChaCha20Poly1305Key'),
+    aead_xchacha20poly1305_open: aeadOpen(lc, 'aeadXchacha20poly1305Open', 'XChaCha20Poly1305Key'),
+    aead_aes256gcm_open: aeadOpen(lc, 'aeadAes256gcmOpen', 'Aes256GcmKey'),
+    hash_digest: hashOp(lc, 'hashDigest'),
+    hash_sha256_digest: hashOp(lc, 'hashSha256Digest'),
+    hash_sha512_digest: hashOp(lc, 'hashSha512Digest'),
+    hash_sha3_256_digest: hashOp(lc, 'hashSha3256Digest'),
+    hash_blake3_digest: hashOp(lc, 'hashBlake3Digest'),
+    mac_compute: mac.compute,
+    mac_verify: mac.verify,
+    mac_hmac_sha256_compute: hmac.compute,
+    mac_hmac_sha256_verify: hmac.verify,
+    kdf_derive: kdfDerive(lc, 'kdfDerive'),
+    kdf_hkdf_sha256_derive: kdfDerive(lc, 'kdfHkdfSha256Derive'),
+    kdf_hkdf_sha256_extract: (c) => {
+      want(c, 2);
+      withKeys((own) => {
+        expectBytes(c, attempt(c, () => own(lc.kdfHkdfSha256Extract(bytesArg(c, 0), bytesArg(c, 1))).exposeSecret()));
+      });
+    },
+    kdf_hkdf_sha256_expand: (c) => {
+      want(c, 3);
+      withKeys((own) => {
+        const prk = fixedKey(c, own, lc.HkdfSha256Prk, 0);
+        expectBytes(c, attempt(c, () => lc.kdfHkdfSha256Expand(prk, bytesArg(c, 1), sizeArg(c, 2))));
+      });
+    },
+    password_verify: passwordVerify(lc, 'passwordVerify'),
+    password_argon2id_verify: passwordVerify(lc, 'passwordArgon2idVerify'),
+    sign_ed25519_sign: (c) => {
+      want(c, 2);
+      const msg = bytesArg(c, 1);
+      withKeys((own) => {
+        const sk = fixedKey(c, own, lc.Ed25519SigningKey, 0);
+        expectBytes(c, attempt(c, () => lc.signEd25519Sign(sk, msg)));
+      });
+    },
+    kex_public_key: publicKeyOf(lc, 'XWingDecapsulationKey', 'kexPublicKey'),
+    kex_respond: (c) => {
+      want(c, 3);
+      const message = bytesArg(c, 1);
+      const context = bytesArg(c, 2);
+      withKeys((own) => {
+        const sk = fixedKey(c, own, lc.XWingDecapsulationKey, 0);
+        expectBytes(c, attempt(c, () => lc.kexRespond(sk, message, context)));
+      });
+    },
+    kex_x25519_public_key: publicKeyOf(lc, 'X25519SecretKey', 'kexX25519PublicKey'),
+    kex_x25519_diffie_hellman: (c) => {
+      want(c, 2);
+      withKeys((own) => {
+        const sk = fixedKey(c, own, lc.X25519SecretKey, 0);
+        const peer = fixedKey(c, own, lc.X25519PublicKey, 1);
+        expectBytes(c, attempt(c, () => lc.kexX25519DiffieHellman(sk, peer)));
+      });
+    },
+    sealed_public_key: publicKeyOf(lc, 'XWingDecapsulationKey', 'sealedPublicKey'),
+    sealed_open: (c) => {
+      want(c, 3);
+      const box = bytesArg(c, 1);
+      const aad = bytesArg(c, 2);
+      withKeys((own) => {
+        const sk = fixedKey(c, own, lc.XWingDecapsulationKey, 0);
+        expectBytes(c, attempt(c, () => lc.sealedOpen(sk, box, aad)));
+      });
+    },
+    error_message: (c) => {
+      want(c, 1);
+      const code = sizeArg(c, 0);
+      const text = lc.errorMessage(code);
+      const got = text === undefined ? '-' : hex(encoder.encode(text));
+      if (got !== c.expect) throw fail(c, `message hex ${got}, expected ${c.expect}`);
+    },
+    rt_aead: rtAead(lc, { gen: 'aeadGenerateKey', seal: 'aeadSeal', open: 'aeadOpen', overhead: 43 }),
+    rt_aead_xchacha20poly1305: rtAead(lc, {
+      gen: 'aeadXchacha20poly1305GenerateKey',
+      seal: 'aeadXchacha20poly1305Seal',
+      open: 'aeadXchacha20poly1305Open',
+      overhead: 43,
+    }),
+    rt_aead_aes256gcm: rtAead(lc, {
+      gen: 'aeadAes256gcmGenerateKey',
+      seal: 'aeadAes256gcmSeal',
+      open: 'aeadAes256gcmOpen',
+      overhead: 31,
+    }),
+    rt_mac: rtMac(lc, { gen: 'macGenerateKey', compute: 'macCompute', verify: 'macVerify' }),
+    rt_mac_hmac_sha256: rtMac(lc, {
+      gen: 'macHmacSha256GenerateKey',
+      compute: 'macHmacSha256Compute',
+      verify: 'macHmacSha256Verify',
+    }),
+    rt_password: rtPassword(lc, { hash: 'passwordHash', verify: 'passwordVerify' }),
+    rt_password_argon2id: rtPassword(lc, { hash: 'passwordArgon2idHash', verify: 'passwordArgon2idVerify' }),
+    rt_sealed: rtSealed(lc),
+    rt_kex: rtKex(lc),
+    rt_kex_x25519: rtKexX25519(lc),
+  };
+  for (const [suffix, cls, fn, sigLen] of signSuites) {
+    ops[`sign${suffix}_verifying_key`] = signVerifyingKey(lc, `${cls}SigningKey`, `${fn}VerifyingKey`);
+    ops[`sign${suffix}_verify`] = signVerify(lc, `${cls}VerifyingKey`, `${fn}Verify`);
+    ops[`rt_sign${suffix}`] = rtSign(lc, {
+      gen: `${fn}GenerateKey`,
+      verifying: `${fn}VerifyingKey`,
+      sign: `${fn}Sign`,
+      verify: `${fn}Verify`,
+      sigLen,
+    });
+  }
+  for (const [suffix, cls, fn, ctLen] of kemSuites) {
+    ops[`kem${suffix}_encapsulation_key`] = kemEncapsulationKey(lc, `${cls}DecapsulationKey`, `${fn}EncapsulationKey`);
+    ops[`kem${suffix}_decapsulate`] = kemDecapsulate(lc, `${cls}DecapsulationKey`, `${fn}Decapsulate`);
+    ops[`rt_kem${suffix}`] = rtKem(lc, {
+      gen: `${fn}GenerateKey`,
+      ek: `${fn}EncapsulationKey`,
+      encapsulate: `${fn}Encapsulate`,
+      decapsulate: `${fn}Decapsulate`,
+      ctLen,
+    });
+  }
+  return ops;
+}
+
+/** Splits a non-comment line into its tokens: at least `<op> <case-id> <expect>`. */
+export function parseLine(line) {
+  const tokens = line.split(' ');
+  if (tokens.length < 3 || tokens.some((t) => t === '')) {
+    throw new CaseFailure(`fewer than three tokens, or an empty token, in ${JSON.stringify(line)}`);
+  }
+  return { op: tokens[0], id: tokens[1], args: tokens.slice(2, -1), expect: tokens[tokens.length - 1] };
+}
+
+/** Runs one line; throws on any failure, an unknown op included. */
+export function runLine(ops, line) {
+  const c = parseLine(line);
+  const run = Object.hasOwn(ops, c.op) ? ops[c.op] : undefined;
+  if (run === undefined) throw fail(c, 'unknown op');
+  run(c);
+}
+
+/** The non-comment lines of the vector file's text. */
+export function caseLines(text) {
+  return text.split('\n').filter((line) => line !== '' && !line.startsWith('#'));
+}
+
+/**
+ * Runs every non-comment line selected by `include(op)` (all by default). Returns
+ * `{ ran, total, failures }`; a caller asserts `ran === total`, `failures.length === 0` and
+ * that `total` is the number of lines it expected.
+ */
+export function runVectors(lc, text, include = () => true) {
+  const ops = operations(lc);
+  const lines = caseLines(text).filter((line) => include(line.split(' ', 1)[0]));
+  const failures = [];
+  let ran = 0;
+  for (const line of lines) {
+    try {
+      runLine(ops, line);
+      ran++;
+    } catch (error) {
+      failures.push(String(error?.message ?? error));
+    }
+  }
+  return { ran, total: lines.length, failures, ops: Object.keys(ops) };
+}

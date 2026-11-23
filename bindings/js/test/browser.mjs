@@ -14,6 +14,17 @@ import { chromium } from 'playwright-core';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const BOUND_MS = 60_000;
 
+// The vector file lives outside the package; the page fetches it from this fixed route.
+const vectorFile = resolve(root, '../../crates/lunecrypto-testkit/goldens/cross_language_v1.txt');
+const vectorRoute = '/vectors/cross_language_v1.txt';
+// The ops the browser runs (D65): AEAD, sealed, signatures and KEMs, plus their round trips.
+// The page applies the same prefixes; the count is derived here, independently of the page.
+const browserOps = ['aead', 'sealed', 'sign', 'kem', 'rt_aead', 'rt_sealed', 'rt_sign', 'rt_kem'];
+const selected = (op) => browserOps.some((prefix) => op.startsWith(prefix));
+const expectedCases = (await readFile(vectorFile, 'utf8'))
+  .split('\n')
+  .filter((line) => line !== '' && !line.startsWith('#') && selected(line.split(' ', 1)[0])).length;
+
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -34,6 +45,10 @@ function chromiumPath() {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === vectorRoute) {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await readFile(vectorFile));
+      return;
+    }
     const file = resolve(root, normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, ''));
     if (file !== root && !file.startsWith(root + sep)) {
       res.writeHead(403).end();
@@ -65,9 +80,12 @@ try {
   const result = await page.evaluate(() => globalThis.__result);
   const failed = result.checks.filter((c) => !c.ok).map((c) => c.name);
   if (result.error) failure = `page error: ${result.error}`;
-  else if (result.checks.length !== 4) failure = `expected 4 checks, ran ${result.checks.length}`;
+  else if (result.checks.length !== 6) failure = `expected 6 checks, ran ${result.checks.length}`;
   else if (failed.length) failure = `failed: ${failed.join(', ')}`;
-  else console.log(`browser: ok (${result.checks.length} checks: ${result.checks.map((c) => c.name).join('; ')})`);
+  else if (!result.vectors || result.vectors.total !== expectedCases || result.vectors.ran !== expectedCases || expectedCases === 0) {
+    failure = `vector cases: the page ran ${result.vectors?.ran} of ${result.vectors?.total}, the file has ${expectedCases} for ${browserOps.join(', ')}`;
+  } else if (result.vectors.failures.length) failure = `vector failures: ${result.vectors.failures.slice(0, 3).join(' | ')}`;
+  else console.log(`browser: ok (${result.checks.length} checks, ${result.vectors.ran} vector cases: ${result.checks.map((c) => c.name).join('; ')})`);
 } catch (error) {
   failure = String(error?.stack ?? error);
 } finally {

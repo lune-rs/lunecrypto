@@ -6,6 +6,7 @@
   // trips with crypto.getRandomValues behind getrandom, and the error object. The page
   // reports through window.__result; test/browser.mjs reads it.
   import init, * as lc from '/dist/web/lunecrypto_wasm.js';
+  import { operations, runLine, runVectors } from '/test/runner.mjs';
 
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -34,7 +35,23 @@
     key.free();
     secret.free();
     pub.free();
-    window.__result = { done: true, checks };
+
+    // The shared vector file (D63): AEAD, sealed, signatures and KEMs with their round
+    // trips, counted by prefix; the page reports how many lines it selected and ran.
+    const text = await (await fetch('/vectors/cross_language_v1.txt')).text();
+    const prefixes = ['aead', 'sealed', 'sign', 'kem', 'rt_aead', 'rt_sealed', 'rt_sign', 'rt_kem'];
+    const vectors = runVectors(lc, text, (op) => prefixes.some((p) => op.startsWith(p)));
+    check('vector cases all ran', vectors.ran === vectors.total && vectors.total > 0 && vectors.failures.length === 0);
+
+    // Instrument: the runner in this browser refuses a wrong expectation.
+    const good = text.split('\n').find((l) => l.startsWith('aead_open ') && !/ ERR:\d+$/.test(l));
+    const tokens = good.split(' ');
+    tokens[tokens.length - 1] = tokens[tokens.length - 1] === 'aa' ? 'bb' : 'aa';
+    let refused = false;
+    try { runLine(operations(lc), tokens.join(' ')); } catch { refused = true; }
+    check('runner refuses a wrong expectation', refused);
+
+    window.__result = { done: true, checks, vectors };
   } catch (error) {
     window.__result = { done: true, checks, error: String(error && error.stack || error) };
   }

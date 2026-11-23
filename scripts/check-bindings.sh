@@ -170,9 +170,13 @@ pnpm_install() {
 
 section_js() {
     check_node
+    echo "== js: the committed .d.ts is what wasm-bindgen generates"
+    [ -f bindings/js/dist/web/lunecrypto_wasm.d.ts ] || die "missing the web .d.ts (run the build section)"
+    cmp -s bindings/js/dist/web/lunecrypto_wasm.d.ts bindings/js/types/lunecrypto.d.ts \
+        || die "bindings/js/types/lunecrypto.d.ts differs from the generated dist/web/lunecrypto_wasm.d.ts (copy it over if the change is intended)"
     pnpm_install
-    echo "== js: node --test"
-    (cd bindings/js && node --test test/smoke.test.mjs)
+    echo "== js: node --test (smoke, API and the vector file)"
+    (cd bindings/js && node --test test/*.test.mjs)
 }
 
 section_mobile() {
