@@ -36,11 +36,28 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 
 - [encrypt](examples/encrypt/rust/main.rs): runnable Rust example
 - [encrypt (C)](examples/encrypt/c/main.c): runnable C example
+- [encrypt (Go)](examples/encrypt/go/main.go): runnable Go example
+- [encrypt (TypeScript)](examples/encrypt/ts/main.ts): runnable TypeScript example
 - [encrypt-aes-gcm](examples/encrypt-aes-gcm/rust/main.rs): runnable Rust example
+- [encrypt-aes-gcm (C)](examples/encrypt-aes-gcm/c/main.c): runnable C example
+- [encrypt-aes-gcm (Go)](examples/encrypt-aes-gcm/go/main.go): runnable Go example
+- [encrypt-aes-gcm (TypeScript)](examples/encrypt-aes-gcm/ts/main.ts): runnable TypeScript example
 - [hash](examples/hash/rust/main.rs): runnable Rust example
+- [hash (C)](examples/hash/c/main.c): runnable C example
+- [hash (Go)](examples/hash/go/main.go): runnable Go example
+- [hash (TypeScript)](examples/hash/ts/main.ts): runnable TypeScript example
 - [hash-password](examples/hash-password/rust/main.rs): runnable Rust example
+- [hash-password (C)](examples/hash-password/c/main.c): runnable C example
+- [hash-password (Go)](examples/hash-password/go/main.go): runnable Go example
+- [hash-password (TypeScript)](examples/hash-password/ts/main.ts): runnable TypeScript example
 - [authenticate-message](examples/authenticate-message/rust/main.rs): runnable Rust example
+- [authenticate-message (C)](examples/authenticate-message/c/main.c): runnable C example
+- [authenticate-message (Go)](examples/authenticate-message/go/main.go): runnable Go example
+- [authenticate-message (TypeScript)](examples/authenticate-message/ts/main.ts): runnable TypeScript example
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
+- [derive-keys (C)](examples/derive-keys/c/main.c): runnable C example
+- [derive-keys (Go)](examples/derive-keys/go/main.go): runnable Go example
+- [derive-keys (TypeScript)](examples/derive-keys/ts/main.ts): runnable TypeScript example
 - [seal-to-public-key](examples/seal-to-public-key/rust/main.rs): runnable Rust example
 - [exchange-key](examples/exchange-key/rust/main.rs): runnable Rust example
 - [exchange-key (C)](examples/exchange-key/c/main.c): runnable C example

@@ -70,6 +70,8 @@ ts = [
 ]
 example_rust = "examples/encrypt/rust/main.rs"
 example_c = "examples/encrypt/c/main.c"
+example_go = "examples/encrypt/go/main.go"
+example_ts = "examples/encrypt/ts/main.ts"
 
 [[task]]
 id = "encrypt-aes-gcm"
@@ -104,6 +106,9 @@ ts = [
   "aeadAes256gcmSeal",
 ]
 example_rust = "examples/encrypt-aes-gcm/rust/main.rs"
+example_c = "examples/encrypt-aes-gcm/c/main.c"
+example_go = "examples/encrypt-aes-gcm/go/main.go"
+example_ts = "examples/encrypt-aes-gcm/ts/main.ts"
 
 [[task]]
 id = "hash"
@@ -149,6 +154,9 @@ ts = [
   "hashSha512Digest",
 ]
 example_rust = "examples/hash/rust/main.rs"
+example_c = "examples/hash/c/main.c"
+example_go = "examples/hash/go/main.go"
+example_ts = "examples/hash/ts/main.ts"
 
 [[task]]
 id = "hash-password"
@@ -181,6 +189,9 @@ ts = [
   "passwordVerify",
 ]
 example_rust = "examples/hash-password/rust/main.rs"
+example_c = "examples/hash-password/c/main.c"
+example_go = "examples/hash-password/go/main.go"
+example_ts = "examples/hash-password/ts/main.ts"
 
 [[task]]
 id = "authenticate-message"
@@ -238,6 +249,9 @@ ts = [
   "macVerify",
 ]
 example_rust = "examples/authenticate-message/rust/main.rs"
+example_c = "examples/authenticate-message/c/main.c"
+example_go = "examples/authenticate-message/go/main.go"
+example_ts = "examples/authenticate-message/ts/main.ts"
 
 [[task]]
 id = "derive-keys"
@@ -258,6 +272,9 @@ ts = [
   "kdfDerive",
 ]
 example_rust = "examples/derive-keys/rust/main.rs"
+example_c = "examples/derive-keys/c/main.c"
+example_go = "examples/derive-keys/go/main.go"
+example_ts = "examples/derive-keys/ts/main.ts"
 
 [[task]]
 id = "seal-to-public-key"

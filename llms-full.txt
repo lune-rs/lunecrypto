@@ -154,6 +154,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **TypeScript:** `XChaCha20Poly1305Key`, `aeadGenerateKey`, `aeadOpen`, `aeadSeal`, `aeadXchacha20poly1305GenerateKey`, `aeadXchacha20poly1305Open`, `aeadXchacha20poly1305Seal`
 - **Example:** [`examples/encrypt/rust/main.rs`](../../examples/encrypt/rust/main.rs)
 - **Example (C):** [`examples/encrypt/c/main.c`](../../examples/encrypt/c/main.c)
+- **Example (Go):** [`examples/encrypt/go/main.go`](../../examples/encrypt/go/main.go)
+- **Example (TypeScript):** [`examples/encrypt/ts/main.ts`](../../examples/encrypt/ts/main.ts)
 
 <a id="encrypt-aes-gcm"></a>
 
@@ -170,6 +172,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `aead/aes256gcm.GenerateKey`, `aead/aes256gcm.Key`, `aead/aes256gcm.KeyFromBytes`, `aead/aes256gcm.Open`, `aead/aes256gcm.Seal`
 - **TypeScript:** `Aes256GcmKey`, `aeadAes256gcmGenerateKey`, `aeadAes256gcmOpen`, `aeadAes256gcmSeal`
 - **Example:** [`examples/encrypt-aes-gcm/rust/main.rs`](../../examples/encrypt-aes-gcm/rust/main.rs)
+- **Example (C):** [`examples/encrypt-aes-gcm/c/main.c`](../../examples/encrypt-aes-gcm/c/main.c)
+- **Example (Go):** [`examples/encrypt-aes-gcm/go/main.go`](../../examples/encrypt-aes-gcm/go/main.go)
+- **Example (TypeScript):** [`examples/encrypt-aes-gcm/ts/main.ts`](../../examples/encrypt-aes-gcm/ts/main.ts)
 
 <a id="hash"></a>
 
@@ -187,6 +192,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `hash.Digest`, `hash/blake3.Digest`, `hash/sha256.Digest`, `hash/sha3256.Digest`, `hash/sha512.Digest`
 - **TypeScript:** `hashBlake3Digest`, `hashDigest`, `hashSha256Digest`, `hashSha3256Digest`, `hashSha512Digest`
 - **Example:** [`examples/hash/rust/main.rs`](../../examples/hash/rust/main.rs)
+- **Example (C):** [`examples/hash/c/main.c`](../../examples/hash/c/main.c)
+- **Example (Go):** [`examples/hash/go/main.go`](../../examples/hash/go/main.go)
+- **Example (TypeScript):** [`examples/hash/ts/main.ts`](../../examples/hash/ts/main.ts)
 
 <a id="hash-password"></a>
 
@@ -203,6 +211,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `password.Hash`, `password.Verify`, `password/argon2id.Hash`, `password/argon2id.Verify`
 - **TypeScript:** `passwordArgon2idHash`, `passwordArgon2idVerify`, `passwordHash`, `passwordVerify`
 - **Example:** [`examples/hash-password/rust/main.rs`](../../examples/hash-password/rust/main.rs)
+- **Example (C):** [`examples/hash-password/c/main.c`](../../examples/hash-password/c/main.c)
+- **Example (Go):** [`examples/hash-password/go/main.go`](../../examples/hash-password/go/main.go)
+- **Example (TypeScript):** [`examples/hash-password/ts/main.ts`](../../examples/hash-password/ts/main.ts)
 
 <a id="authenticate-message"></a>
 
@@ -225,6 +236,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `mac.Compute`, `mac.GenerateKey`, `mac.Key`, `mac.KeyFromBytes`, `mac.Tag`, `mac.Verify`, `mac/hmacsha256.Compute`, `mac/hmacsha256.GenerateKey`, `mac/hmacsha256.Key`, `mac/hmacsha256.KeyFromBytes`, `mac/hmacsha256.Tag`, `mac/hmacsha256.TagFromBytes`, `mac/hmacsha256.Verify`
 - **TypeScript:** `HmacSha256Key`, `macCompute`, `macGenerateKey`, `macHmacSha256Compute`, `macHmacSha256GenerateKey`, `macHmacSha256Verify`, `macVerify`
 - **Example:** [`examples/authenticate-message/rust/main.rs`](../../examples/authenticate-message/rust/main.rs)
+- **Example (C):** [`examples/authenticate-message/c/main.c`](../../examples/authenticate-message/c/main.c)
+- **Example (Go):** [`examples/authenticate-message/go/main.go`](../../examples/authenticate-message/go/main.go)
+- **Example (TypeScript):** [`examples/authenticate-message/ts/main.ts`](../../examples/authenticate-message/ts/main.ts)
 
 <a id="derive-keys"></a>
 
@@ -238,6 +252,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kdf.Derive`
 - **TypeScript:** `kdfDerive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
+- **Example (C):** [`examples/derive-keys/c/main.c`](../../examples/derive-keys/c/main.c)
+- **Example (Go):** [`examples/derive-keys/go/main.go`](../../examples/derive-keys/go/main.go)
+- **Example (TypeScript):** [`examples/derive-keys/ts/main.ts`](../../examples/derive-keys/ts/main.ts)
 
 <a id="seal-to-public-key"></a>
 
@@ -1027,6 +1044,134 @@ cleanup:
 }
 ```
 
+## Encrypt and authenticate data (`encrypt`), Go
+
+Source: `examples/encrypt/go/main.go`
+
+```go
+// Task `encrypt`: encrypt and authenticate data with the default suite (Go).
+//
+// The same scenario as examples/encrypt/rust/main.rs: generate a key, seal, open, and see that
+// a changed aad is refused. Every call returns an error; this example checks every one and
+// exits non-zero on the first failure.
+//
+// Secrets: the key and the opened plaintext are wiped before the program ends, and nothing
+// secret is printed. The plaintext is not compared with bytes.Equal: a successful Open already
+// proves the box is authentic, so only the (public) length is checked.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "encrypt:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// A fresh random key. Keep it somewhere protected; never log it.
+	key, err := aead.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+
+	// The aad is authenticated but not stored: Open needs the same value.
+	message := []byte("attack at dawn")
+	defer lunecrypto.Wipe(message)
+	sealed, err := aead.Seal(key, message, []byte("example record 1"))
+	if err != nil {
+		return fmt.Errorf("Seal: %w", err)
+	}
+
+	// Open returns the plaintext as a plain []byte: wipe it when done.
+	opened, err := aead.Open(key, sealed, []byte("example record 1"))
+	if err != nil {
+		return fmt.Errorf("Open: %w", err)
+	}
+	defer lunecrypto.Wipe(opened)
+	if len(opened) != len(message) {
+		return fmt.Errorf("opened %d bytes, expected %d", len(opened), len(message))
+	}
+
+	// Any change (wrong key, wrong aad, damaged box) is ErrRejected and nothing more.
+	if _, err := aead.Open(key, sealed, []byte("example record 2")); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a wrong aad gave %v, expected ErrRejected", err)
+	}
+	fmt.Printf("encrypt: ok (%d byte box)\n", len(sealed))
+	return nil
+}
+```
+
+## Encrypt and authenticate data (`encrypt`), TypeScript
+
+Source: `examples/encrypt/ts/main.ts`
+
+```ts
+// Task `encrypt`: encrypt and authenticate data with the default suite (TypeScript).
+//
+// The same scenario as examples/encrypt/rust/main.rs: generate a key, seal, open, and see that
+// a changed aad is refused. A failed call throws a LunecryptoError; an uncaught throw ends the
+// program with a non-zero exit code.
+//
+// Secrets: the wasm key object is freed (zeroized in wasm memory) and the opened plaintext, a
+// Uint8Array copy in JS memory, is overwritten with fill(0) before the program ends; nothing
+// secret is printed. The plaintext is not compared byte by byte: a successful aeadOpen already
+// proves the box is authentic, so only the (public) length is checked.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`encrypt: ${what}`);
+  }
+}
+
+// A fresh random key. Keep it somewhere protected; never log it.
+const key = lc.aeadGenerateKey();
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+try {
+  // The aad is authenticated but not stored: aeadOpen needs the same value.
+  const message = encoder.encode('attack at dawn');
+  secrets.push(message);
+  const sealed = lc.aeadSeal(key, message, encoder.encode('example record 1'));
+
+  // aeadOpen returns the plaintext as a Uint8Array copy: overwrite it when done.
+  const opened = lc.aeadOpen(key, sealed, encoder.encode('example record 1'));
+  secrets.push(opened);
+  check(opened.length === message.length, 'the opened message has the wrong length');
+
+  // Any change (wrong key, wrong aad, damaged box) throws code 1 (Rejected) and nothing more.
+  let caught: unknown;
+  try {
+    lc.aeadOpen(key, sealed, encoder.encode('example record 2'));
+  } catch (error) {
+    caught = error;
+  }
+  check(caught instanceof Error, 'a wrong aad must throw');
+  const { name, code } = caught as Error & { code: number };
+  check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+  check(code === lc.ErrorCode.Rejected, `the code is ${code}, expected Rejected`);
+  console.log(`encrypt: ok (${sealed.length} byte box)`);
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  key.free();
+}
+```
+
 ## Encrypt with AES-256-GCM (`encrypt-aes-gcm`)
 
 Source: `examples/encrypt-aes-gcm/rust/main.rs`
@@ -1053,6 +1198,255 @@ fn main() -> Result<(), Error> {
     );
     println!("encrypt-aes-gcm: ok");
     Ok(())
+}
+```
+
+## Encrypt with AES-256-GCM (`encrypt-aes-gcm`), C
+
+Source: `examples/encrypt-aes-gcm/c/main.c`
+
+```c
+/* Task `encrypt-aes-gcm`: AES-256-GCM, for protocols that name it (C).
+ *
+ * The same scenario as examples/encrypt-aes-gcm/rust/main.rs. One key must seal at most 2^32
+ * messages (random 96-bit nonces): retire it before then.
+ *
+ * Every call returns a status (0 or an error code); this example checks every one and exits
+ * non-zero on the first failure. Secrets: the keys and the opened plaintext are wiped with
+ * `lc_wipe` before exit and nothing secret is printed. The plaintext is not compared with
+ * `memcmp`: a successful `lc_aead_aes256gcm_open` already proves the box is authentic, so only
+ * the (public) length is checked.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "encrypt-aes-gcm"
+#define MESSAGE "attack at dawn"
+#define AAD "example record 1"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    uint8_t sealed[sizeof MESSAGE - 1 + LC_AEAD_AES256GCM_OVERHEAD];
+    size_t sealed_len = sizeof sealed; /* in: capacity of `sealed`; out: bytes written */
+    uint8_t opened[sizeof MESSAGE - 1];
+    size_t opened_len = sizeof opened;
+    uint8_t other_box[sizeof MESSAGE - 1 + LC_AEAD_OVERHEAD];
+    size_t other_box_len = sizeof other_box;
+    uint8_t scratch[sizeof other_box]; /* room for what a box of the other suite would hold */
+    size_t scratch_len = sizeof scratch;
+    lc_aead_aes256gcm_key_t key;
+    lc_aead_key_t default_key;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+    memset(&default_key, 0, sizeof default_key);
+    memset(opened, 0, sizeof opened);
+    memset(scratch, 0, sizeof scratch);
+
+    TRY(lc_aead_aes256gcm_generate_key(&key));
+    TRY(lc_aead_aes256gcm_seal(&key, BYTES(MESSAGE), BYTES(AAD), sealed, &sealed_len));
+    TRY(lc_aead_aes256gcm_open(&key, sealed, sealed_len, BYTES(AAD), opened, &opened_len));
+    if (opened_len != sizeof MESSAGE - 1) {
+        fprintf(stderr, TASK ": opened %zu bytes, expected %zu\n", opened_len,
+                sizeof MESSAGE - 1);
+        result = 1;
+        goto cleanup;
+    }
+
+    /* A box sealed with the default suite is refused: the suite id is in the header. */
+    TRY(lc_aead_generate_key(&default_key));
+    TRY(lc_aead_seal(&default_key, BYTES(MESSAGE), BYTES(AAD), other_box, &other_box_len));
+    EXPECT(lc_aead_aes256gcm_open(&key, other_box, other_box_len, BYTES(AAD), scratch,
+                                  &scratch_len),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    lc_wipe(&default_key, sizeof default_key);
+    lc_wipe(opened, sizeof opened);
+    lc_wipe(scratch, sizeof scratch);
+    return result;
+}
+```
+
+## Encrypt with AES-256-GCM (`encrypt-aes-gcm`), Go
+
+Source: `examples/encrypt-aes-gcm/go/main.go`
+
+```go
+// Task `encrypt-aes-gcm`: AES-256-GCM, for protocols that name it (Go).
+//
+// The same scenario as examples/encrypt-aes-gcm/rust/main.rs. One key must seal at most 2^32
+// messages (random 96-bit nonces): retire it before then.
+//
+// Secrets: the keys and the opened plaintext are wiped before the program ends and nothing
+// secret is printed. The plaintext is not compared with bytes.Equal: a successful Open already
+// proves the box is authentic, so only the (public) length is checked.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/aead/aes256gcm"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "encrypt-aes-gcm:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := aes256gcm.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	message := []byte("attack at dawn")
+	defer lunecrypto.Wipe(message)
+
+	sealed, err := aes256gcm.Seal(key, message, []byte("example record 1"))
+	if err != nil {
+		return fmt.Errorf("Seal: %w", err)
+	}
+	opened, err := aes256gcm.Open(key, sealed, []byte("example record 1"))
+	if err != nil {
+		return fmt.Errorf("Open: %w", err)
+	}
+	defer lunecrypto.Wipe(opened)
+	if len(opened) != len(message) {
+		return fmt.Errorf("opened %d bytes, expected %d", len(opened), len(message))
+	}
+
+	// A box sealed with the default suite is refused: the suite id is in the header.
+	defaultKey, err := aead.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("aead.GenerateKey: %w", err)
+	}
+	defer defaultKey.Wipe()
+	other, err := aead.Seal(defaultKey, message, []byte("example record 1"))
+	if err != nil {
+		return fmt.Errorf("aead.Seal: %w", err)
+	}
+	if _, err := aes256gcm.Open(key, other, []byte("example record 1")); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a box of the default suite gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("encrypt-aes-gcm: ok")
+	return nil
+}
+```
+
+## Encrypt with AES-256-GCM (`encrypt-aes-gcm`), TypeScript
+
+Source: `examples/encrypt-aes-gcm/ts/main.ts`
+
+```ts
+// Task `encrypt-aes-gcm`: AES-256-GCM, for protocols that name it (TypeScript).
+//
+// The same scenario as examples/encrypt-aes-gcm/rust/main.rs. One key must seal at most 2^32
+// messages (random 96-bit nonces): retire it before then.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) and every Uint8Array copy
+// of a secret is overwritten with fill(0) before the program ends; nothing secret is printed.
+// The plaintext is not compared byte by byte: a successful aeadAes256gcmOpen already proves the
+// box is authentic, so only the (public) length is checked.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`encrypt-aes-gcm: ${what}`);
+  }
+}
+
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const key = lc.aeadAes256gcmGenerateKey();
+  objects.push(key);
+  const message = encoder.encode('attack at dawn');
+  secrets.push(message);
+  const aad = encoder.encode('example record 1');
+
+  const sealed = lc.aeadAes256gcmSeal(key, message, aad);
+  const opened = lc.aeadAes256gcmOpen(key, sealed, aad);
+  secrets.push(opened);
+  check(opened.length === message.length, 'the opened message has the wrong length');
+
+  // A box sealed with the default suite is refused: the suite id is in the header.
+  const defaultKey = lc.aeadGenerateKey();
+  objects.push(defaultKey);
+  const other = lc.aeadSeal(defaultKey, message, aad);
+  let caught: unknown;
+  try {
+    lc.aeadAes256gcmOpen(key, other, aad);
+  } catch (error) {
+    caught = error;
+  }
+  check(caught instanceof Error, 'a box of the default suite must be refused');
+  const { name, code } = caught as Error & { code: number };
+  check(
+    name === 'LunecryptoError' && code === lc.ErrorCode.Rejected,
+    'a box of the default suite must be Rejected',
+  );
+  console.log('encrypt-aes-gcm: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 
@@ -1087,6 +1481,226 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Hash data (`hash`), C
+
+Source: `examples/hash/c/main.c`
+
+```c
+/* Task `hash`: a fingerprint of data (C).
+ *
+ * The same scenario as examples/hash/rust/main.rs. A digest is public: nothing here is secret,
+ * and nothing is compared with `memcmp`. Each digest is checked against the first four bytes of
+ * its published answer for "abc" (FIPS 180-4, FIPS 202, the BLAKE3 paper), which also shows that
+ * the four algorithms give different digests and that "abd" differs from "abc".
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "hash"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+/* The first four bytes of a digest as one number, to compare with a known answer. */
+static uint32_t prefix(const uint8_t *digest) {
+    return ((uint32_t)digest[0] << 24) | ((uint32_t)digest[1] << 16) | ((uint32_t)digest[2] << 8) |
+           (uint32_t)digest[3];
+}
+
+static int expect_prefix(const char *what, const uint8_t *digest, uint32_t expected) {
+    if (prefix(digest) != expected) {
+        fprintf(stderr, TASK ": %s starts with %08x, expected %08x\n", what,
+                (unsigned)prefix(digest), (unsigned)expected);
+        return 1;
+    }
+    return 0;
+}
+
+int main(void) {
+    lc_hash_digest_t digest;       /* the default: SHA-256, 32 bytes */
+    lc_hash_sha256_digest_t sha256;
+    lc_hash_digest_t other;
+    lc_hash_sha512_digest_t wide;  /* 64 bytes */
+    lc_hash_sha3_256_digest_t sha3;
+    lc_hash_blake3_digest_t blake3;
+    int32_t status;
+    int result = 0;
+
+    memset(&digest, 0, sizeof digest);
+
+    TRY(lc_hash_digest(BYTES("abc"), &digest));
+    TRY(lc_hash_sha256_digest(BYTES("abc"), &sha256));
+    TRY(lc_hash_digest(BYTES("abd"), &other));
+    TRY(lc_hash_sha512_digest(BYTES("abc"), &wide));
+    TRY(lc_hash_sha3_256_digest(BYTES("abc"), &sha3));
+    TRY(lc_hash_blake3_digest(BYTES("abc"), &blake3));
+
+    if (sizeof digest.bytes != LC_HASH_DIGEST_LEN || sizeof wide.bytes != 64) {
+        fprintf(stderr, TASK ": unexpected digest sizes\n");
+        result = 1;
+        goto cleanup;
+    }
+    if (expect_prefix("sha-256", digest.bytes, 0xba7816bfu) != 0 ||
+        expect_prefix("sha-256 (explicit)", sha256.bytes, 0xba7816bfu) != 0 ||
+        prefix(other.bytes) == 0xba7816bfu ||
+        expect_prefix("sha-512", wide.bytes, 0xddaf35a1u) != 0 ||
+        expect_prefix("sha3-256", sha3.bytes, 0x3a985da7u) != 0 ||
+        expect_prefix("blake3", blake3.bytes, 0x6437b3acu) != 0) {
+        result = 1;
+        goto cleanup;
+    }
+    /* A prefix of a digest, for display: the first four bytes. */
+    printf(TASK ": sha-256 starts with %08x\n", (unsigned)prefix(digest.bytes));
+    printf(TASK ": ok\n");
+
+cleanup:
+    return result;
+}
+```
+
+## Hash data (`hash`), Go
+
+Source: `examples/hash/go/main.go`
+
+```go
+// Task `hash`: a fingerprint of data (Go).
+//
+// The same scenario as examples/hash/rust/main.rs. A digest is public: nothing here is secret
+// and nothing is compared with == or bytes.Equal. Each digest is checked against the first four
+// bytes of its published answer for "abc" (FIPS 180-4, FIPS 202, the BLAKE3 paper), which also
+// shows that the four algorithms give different digests and that "abd" differs from "abc".
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"lunecrypto/go/hash"
+	"lunecrypto/go/hash/blake3"
+	"lunecrypto/go/hash/sha256"
+	"lunecrypto/go/hash/sha3256"
+	"lunecrypto/go/hash/sha512"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "hash:", err)
+		os.Exit(1)
+	}
+}
+
+// prefix is the first four bytes of a digest in hex, for display and for known answers.
+func prefix(digest []byte) string { return fmt.Sprintf("%x", digest[:4]) }
+
+func expect(what string, digest []byte, want string) error {
+	if got := prefix(digest); got != want {
+		return fmt.Errorf("%s starts with %s, expected %s", what, got, want)
+	}
+	return nil
+}
+
+func run() error {
+	data := []byte("abc")
+	digest := hash.Digest(data) // the default: SHA-256, 32 bytes
+	explicit := sha256.Digest(data)
+	other := hash.Digest([]byte("abd"))
+	wide := sha512.Digest(data) // 64 bytes
+	sha3 := sha3256.Digest(data)
+	b3 := blake3.Digest(data)
+
+	for _, c := range []struct {
+		what   string
+		digest []byte
+		want   string
+	}{
+		{"sha-256", digest[:], "ba7816bf"},
+		{"sha-256 (explicit)", explicit[:], "ba7816bf"},
+		{"sha-512", wide[:], "ddaf35a1"},
+		{"sha3-256", sha3[:], "3a985da7"},
+		{"blake3", b3[:], "6437b3ac"},
+	} {
+		if err := expect(c.what, c.digest, c.want); err != nil {
+			return err
+		}
+	}
+	if prefix(other[:]) == "ba7816bf" {
+		return fmt.Errorf(`"abd" has the digest of "abc"`)
+	}
+	// A prefix of a digest, for display: the first four bytes.
+	fmt.Println("hash: sha-256 starts with", prefix(digest[:]))
+	fmt.Println("hash: ok")
+	return nil
+}
+```
+
+## Hash data (`hash`), TypeScript
+
+Source: `examples/hash/ts/main.ts`
+
+```ts
+// Task `hash`: a fingerprint of data (TypeScript).
+//
+// The same scenario as examples/hash/rust/main.rs. A digest is public: nothing here is secret
+// and nothing is compared byte by byte. Each digest is checked against the first four bytes of
+// its published answer for "abc" (FIPS 180-4, FIPS 202, the BLAKE3 paper), which also shows that
+// the four algorithms give different digests and that "abd" differs from "abc".
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+/** The first four bytes of a digest in hex, for display and for known answers. */
+function prefix(digest: Uint8Array): string {
+  return Array.from(digest.subarray(0, 4), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`hash: ${what}`);
+  }
+}
+
+const data = encoder.encode('abc');
+const digest = lc.hashDigest(data); // the default: SHA-256, 32 bytes
+check(digest.length === 32, 'the default digest must be 32 bytes');
+check(prefix(digest) === 'ba7816bf', `sha-256 starts with ${prefix(digest)}`);
+check(prefix(lc.hashSha256Digest(data)) === 'ba7816bf', 'sha-256 (explicit) must equal the default');
+check(prefix(lc.hashDigest(encoder.encode('abd'))) !== 'ba7816bf', '"abd" has the digest of "abc"');
+const wide = lc.hashSha512Digest(data); // 64 bytes
+check(wide.length === 64 && prefix(wide) === 'ddaf35a1', `sha-512 starts with ${prefix(wide)}`);
+const sha3 = lc.hashSha3256Digest(data);
+check(sha3.length === 32 && prefix(sha3) === '3a985da7', `sha3-256 starts with ${prefix(sha3)}`);
+const blake3 = lc.hashBlake3Digest(data);
+check(blake3.length === 32 && prefix(blake3) === '6437b3ac', `blake3 starts with ${prefix(blake3)}`);
+
+// A prefix of a digest, for display: the first four bytes.
+console.log(`hash: sha-256 starts with ${prefix(digest)}`);
+console.log('hash: ok');
+```
+
 ## Store and check a password (`hash-password`)
 
 Source: `examples/hash-password/rust/main.rs`
@@ -1117,6 +1731,234 @@ fn main() -> Result<(), Error> {
     );
     println!("hash-password: ok");
     Ok(())
+}
+```
+
+## Store and check a password (`hash-password`), C
+
+Source: `examples/hash-password/c/main.c`
+
+```c
+/* Task `hash-password`: store a password, then check login attempts against it (C).
+ *
+ * The same scenario as examples/hash-password/rust/main.rs. The PHC string is bytes with a
+ * length and no NUL terminator, always LC_PASSWORD_HASH_LEN bytes for lunecrypto's parameters.
+ *
+ * Secrets: the passwords are in local buffers wiped with `lc_wipe` before exit; nothing secret is
+ * printed. The stored string is not secret (it holds a salt and a hash), so checking its prefix
+ * with `memcmp` is fine; a password is never compared, only passed to `lc_password_verify`.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "hash-password"
+#define PREFIX "$argon2id$v=19$m=19456,t=2,p=1$"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    uint8_t password[] = "correct horse battery staple"; /* from a form field, in real code */
+    uint8_t wrong[] = "Correct horse battery staple";
+    uint8_t stored[LC_PASSWORD_HASH_LEN];
+    size_t stored_len = sizeof stored; /* in: capacity; out: bytes written */
+    uint8_t argon2i[LC_PASSWORD_HASH_LEN];
+    int32_t status;
+    int result = 0;
+
+    /* At sign-up: hash, and store the returned string (ASCII) with the user record. */
+    TRY(lc_password_hash(password, sizeof password - 1, stored, &stored_len));
+    if (stored_len != LC_PASSWORD_HASH_LEN || memcmp(stored, PREFIX, sizeof PREFIX - 1) != 0) {
+        fprintf(stderr, TASK ": unexpected PHC string (%zu bytes)\n", stored_len);
+        result = 1;
+        goto cleanup;
+    }
+
+    /* At login: verify the attempt against the stored string. */
+    TRY(lc_password_verify(password, sizeof password - 1, stored, stored_len));
+    EXPECT(lc_password_verify(wrong, sizeof wrong - 1, stored, stored_len), LC_ERROR_REJECTED);
+
+    /* A stored string that is malformed, another algorithm or too costly is refused the same
+     * way, before any hashing: here "$argon2id$" becomes "$argon2i$". */
+    memcpy(argon2i, "$argon2i$", 9);
+    memcpy(argon2i + 9, stored + 10, stored_len - 10);
+    EXPECT(lc_password_verify(password, sizeof password - 1, argon2i, stored_len - 1),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(password, sizeof password);
+    lc_wipe(wrong, sizeof wrong);
+    return result;
+}
+```
+
+## Store and check a password (`hash-password`), Go
+
+Source: `examples/hash-password/go/main.go`
+
+```go
+// Task `hash-password`: store a password, then check login attempts against it (Go).
+//
+// The same scenario as examples/hash-password/rust/main.rs. The stored value is an ASCII PHC
+// string that holds the salt and the costs.
+//
+// Secrets: the passwords are []byte wiped before the program ends; nothing secret is printed.
+// A password is never compared, only passed to password.Verify. The stored string is not secret,
+// so checking its prefix with strings.HasPrefix is fine.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/password"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "hash-password:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	attempt := []byte("correct horse battery staple") // from a form field, in real code
+	defer lunecrypto.Wipe(attempt)
+	wrong := []byte("Correct horse battery staple")
+	defer lunecrypto.Wipe(wrong)
+
+	// At sign-up: hash, and store the returned string (ASCII) with the user record.
+	stored, err := password.Hash(attempt)
+	if err != nil {
+		return fmt.Errorf("Hash: %w", err)
+	}
+	if !strings.HasPrefix(stored, "$argon2id$v=19$m=19456,t=2,p=1$") {
+		return fmt.Errorf("unexpected PHC string %q", stored)
+	}
+
+	// At login: verify the attempt against the stored string.
+	if err := password.Verify(attempt, stored); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+	if err := password.Verify(wrong, stored); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a wrong password gave %v, expected ErrRejected", err)
+	}
+
+	// A stored string that is malformed, another algorithm or too costly is refused the same
+	// way, before any hashing.
+	argon2i := strings.Replace(stored, "$argon2id$", "$argon2i$", 1)
+	if err := password.Verify(attempt, argon2i); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("another algorithm gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("hash-password: ok")
+	return nil
+}
+```
+
+## Store and check a password (`hash-password`), TypeScript
+
+Source: `examples/hash-password/ts/main.ts`
+
+```ts
+// Task `hash-password`: store a password, then check login attempts against it (TypeScript).
+//
+// The same scenario as examples/hash-password/rust/main.rs. The stored value is an ASCII PHC
+// string that holds the salt and the costs.
+//
+// Secrets: the passwords are Uint8Array copies overwritten with fill(0) before the program ends;
+// nothing secret is printed. A password is never compared, only passed to passwordVerify. The
+// stored string is not secret, so checking its prefix is fine.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`hash-password: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('hash-password: expected a LunecryptoError, but the call succeeded');
+}
+
+const attempt = encoder.encode('correct horse battery staple'); // from a form field, in real code
+const wrong = encoder.encode('Correct horse battery staple');
+try {
+  // At sign-up: hash, and store the returned string (ASCII) with the user record.
+  const stored = lc.passwordHash(attempt);
+  check(stored.startsWith('$argon2id$v=19$m=19456,t=2,p=1$'), 'unexpected PHC string');
+
+  // At login: verify the attempt against the stored string (it throws if it does not match).
+  lc.passwordVerify(attempt, stored);
+  check(
+    codeOf(() => lc.passwordVerify(wrong, stored)) === lc.ErrorCode.Rejected,
+    'a wrong password must be Rejected',
+  );
+
+  // A stored string that is malformed, another algorithm or too costly is refused the same
+  // way, before any hashing.
+  const argon2i = stored.replace('$argon2id$', '$argon2i$');
+  check(
+    codeOf(() => lc.passwordVerify(attempt, argon2i)) === lc.ErrorCode.Rejected,
+    'another algorithm must be Rejected',
+  );
+  console.log('hash-password: ok');
+} finally {
+  attempt.fill(0);
+  wrong.fill(0);
 }
 ```
 
@@ -1155,6 +1997,207 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Authenticate a message with a shared key (`authenticate-message`), C
+
+Source: `examples/authenticate-message/c/main.c`
+
+```c
+/* Task `authenticate-message`: prove a message came from a holder of a shared key (C).
+ *
+ * The same scenario as examples/authenticate-message/rust/main.rs. A MAC key is a byte buffer
+ * with a length (keys you bring may have any length of at least one byte).
+ *
+ * Secrets: the key is wiped with `lc_wipe` before exit and nothing secret is printed. A tag is
+ * never compared with `memcmp` (not constant time): a received tag is checked with
+ * `lc_mac_verify`, which is.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "authenticate-message"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    uint8_t key[LC_MAC_GENERATED_KEY_LEN];
+    size_t key_len = sizeof key; /* in: capacity; out: bytes written */
+    lc_mac_tag_t tag;
+    int32_t status;
+    int result = 0;
+
+    memset(key, 0, sizeof key);
+    memset(&tag, 0, sizeof tag);
+
+    TRY(lc_mac_generate_key(key, &key_len));
+    TRY(lc_mac_compute(key, key_len, BYTES("message"), &tag));
+
+    /* Check a received tag with `lc_mac_verify`: constant time, and a truncated tag is refused. */
+    TRY(lc_mac_verify(key, key_len, BYTES("message"), tag.bytes, sizeof tag.bytes));
+    EXPECT(lc_mac_verify(key, key_len, BYTES("other"), tag.bytes, sizeof tag.bytes),
+           LC_ERROR_REJECTED);
+    EXPECT(lc_mac_verify(key, key_len, BYTES("message"), tag.bytes, 16), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(key, sizeof key);
+    lc_wipe(&tag, sizeof tag);
+    return result;
+}
+```
+
+## Authenticate a message with a shared key (`authenticate-message`), Go
+
+Source: `examples/authenticate-message/go/main.go`
+
+```go
+// Task `authenticate-message`: prove a message came from a holder of a shared key (Go).
+//
+// The same scenario as examples/authenticate-message/rust/main.rs.
+//
+// Secrets: the key is wiped before the program ends and nothing secret is printed. A tag is
+// never compared with == or bytes.Equal (not constant time): a received tag is checked with
+// mac.Verify, which is.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mac"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "authenticate-message:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := mac.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	tag, err := mac.Compute(key, []byte("message"))
+	if err != nil {
+		return fmt.Errorf("Compute: %w", err)
+	}
+	received := tag.Bytes() // a tag travels as bytes next to the message
+
+	// Check a received tag with Verify: constant time, and a truncated tag is refused.
+	if err := mac.Verify(key, []byte("message"), received); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+	if err := mac.Verify(key, []byte("other"), received); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("another message gave %v, expected ErrRejected", err)
+	}
+	if err := mac.Verify(key, []byte("message"), received[:16]); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a truncated tag gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("authenticate-message: ok")
+	return nil
+}
+```
+
+## Authenticate a message with a shared key (`authenticate-message`), TypeScript
+
+Source: `examples/authenticate-message/ts/main.ts`
+
+```ts
+// Task `authenticate-message`: prove a message came from a holder of a shared key (TypeScript).
+//
+// The same scenario as examples/authenticate-message/rust/main.rs.
+//
+// Secrets: the wasm key object is freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. A tag is never compared byte by byte (not constant time): a
+// received tag is checked with macVerify, which is, and which throws when the tag is wrong.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`authenticate-message: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('authenticate-message: expected a LunecryptoError, but the call succeeded');
+}
+
+const key = lc.macGenerateKey(); // lives in wasm memory; free() zeroizes it
+try {
+  const data = encoder.encode('message');
+  const tag = lc.macCompute(key, data); // a tag travels as bytes next to the message
+
+  // Check a received tag with macVerify: constant time, and a truncated tag is refused.
+  lc.macVerify(key, data, tag);
+  check(
+    codeOf(() => lc.macVerify(key, encoder.encode('other'), tag)) === lc.ErrorCode.Rejected,
+    'another message must be Rejected',
+  );
+  check(
+    codeOf(() => lc.macVerify(key, data, tag.subarray(0, 16))) === lc.ErrorCode.Rejected,
+    'a truncated tag must be Rejected',
+  );
+  console.log('authenticate-message: ok');
+} finally {
+  key.free();
+}
+```
+
 ## Derive keys from a secret (`derive-keys`)
 
 Source: `examples/derive-keys/rust/main.rs`
@@ -1183,6 +2226,324 @@ fn main() -> Result<(), Error> {
     );
     println!("derive-keys: ok");
     Ok(())
+}
+```
+
+## Derive keys from a secret (`derive-keys`), C
+
+Source: `examples/derive-keys/c/main.c`
+
+```c
+/* Task `derive-keys`: turn one secret into several independent keys (C).
+ *
+ * The same scenario as examples/derive-keys/rust/main.rs. Derived keys are never compared with
+ * `memcmp` (not constant time). Whether two derivations gave the same key, or different ones, is
+ * shown by using them: a box sealed under one key opens under an equal key and is refused under
+ * another.
+ *
+ * Secrets: the input secret, every derived key and the pseudorandom key are wiped with `lc_wipe`
+ * before exit, and nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "derive-keys"
+#define KEY_LEN 32
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+/* Opens `box` with `key_bytes` taken as an AEAD key; returns the status of `lc_aead_open`. */
+static int32_t open_with(const uint8_t key_bytes[KEY_LEN], const uint8_t *box, size_t box_len) {
+    lc_aead_key_t key;
+    uint8_t plaintext[5];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status;
+    memcpy(key.bytes, key_bytes, sizeof key.bytes); /* a copy of a secret: wiped below */
+    status = lc_aead_open(&key, box, box_len, NULL, 0, plaintext, &plaintext_len);
+    lc_wipe(&key, sizeof key);
+    lc_wipe(plaintext, sizeof plaintext);
+    return status;
+}
+
+int main(void) {
+    uint8_t secret[] = "a high-entropy input secret";
+    uint8_t encryption_key[KEY_LEN];
+    uint8_t mac_key[KEY_LEN];
+    uint8_t first[KEY_LEN];
+    uint8_t too_long[LC_KDF_MAX_OUTPUT_LEN + 1];
+    lc_kdf_hkdf_sha256_prk_t prk;
+    lc_aead_key_t aead_key;
+    uint8_t box[5 + LC_AEAD_OVERHEAD];
+    size_t box_len = sizeof box;
+    int32_t status;
+    int result = 0;
+
+    memset(encryption_key, 0, sizeof encryption_key);
+    memset(mac_key, 0, sizeof mac_key);
+    memset(first, 0, sizeof first);
+    memset(&prk, 0, sizeof prk);
+    memset(&aead_key, 0, sizeof aead_key);
+
+    /* One `info` string per purpose: equal `info` would give equal keys. */
+    TRY(lc_kdf_derive(secret, sizeof secret - 1, BYTES("salt"), BYTES("example v1 encryption"),
+                      encryption_key, KEY_LEN));
+    TRY(lc_kdf_derive(secret, sizeof secret - 1, BYTES("salt"), BYTES("example v1 mac"), mac_key,
+                      KEY_LEN));
+
+    /* Two steps, when one secret yields many outputs. */
+    TRY(lc_kdf_hkdf_sha256_extract(secret, sizeof secret - 1, BYTES("salt"), &prk));
+    TRY(lc_kdf_hkdf_sha256_expand(&prk, BYTES("example v1 encryption"), first, KEY_LEN));
+
+    /* Show the three keys by using them: seal under the encryption key; the two-step key opens
+     * the box (it is the same key), the mac key does not (it is a different one). */
+    memcpy(aead_key.bytes, encryption_key, sizeof aead_key.bytes);
+    TRY(lc_aead_seal(&aead_key, BYTES("hello"), NULL, 0, box, &box_len));
+    TRY(open_with(first, box, box_len));
+    EXPECT(open_with(mac_key, box, box_len), LC_ERROR_REJECTED);
+
+    /* The output is at most LC_KDF_MAX_OUTPUT_LEN (8160) bytes. */
+    EXPECT(lc_kdf_derive(secret, sizeof secret - 1, BYTES("salt"), BYTES("info"), too_long,
+                         sizeof too_long),
+           LC_ERROR_INVALID_PARAMETER);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(secret, sizeof secret);
+    lc_wipe(encryption_key, sizeof encryption_key);
+    lc_wipe(mac_key, sizeof mac_key);
+    lc_wipe(first, sizeof first);
+    lc_wipe(&prk, sizeof prk);
+    lc_wipe(&aead_key, sizeof aead_key);
+    return result;
+}
+```
+
+## Derive keys from a secret (`derive-keys`), Go
+
+Source: `examples/derive-keys/go/main.go`
+
+```go
+// Task `derive-keys`: turn one secret into several independent keys (Go).
+//
+// The same scenario as examples/derive-keys/rust/main.rs. Derived keys are never compared with
+// == or bytes.Equal. Whether two derivations gave the same key, or different ones, is shown by
+// using them: a box sealed under one key opens under an equal key and is refused under another.
+//
+// Secrets: the input secret and every derived key (and the Bytes copies) are wiped before the
+// program ends, and nothing secret is printed.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/kdf"
+	"lunecrypto/go/kdf/hkdfsha256"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "derive-keys:", err)
+		os.Exit(1)
+	}
+}
+
+// aeadKey takes derived bytes as an AEAD key and wipes the derived bytes.
+func aeadKey(derived []byte) (*aead.Key, error) {
+	defer lunecrypto.Wipe(derived)
+	return aead.KeyFromBytes(derived)
+}
+
+func run() error {
+	secret := []byte("a high-entropy input secret")
+	defer lunecrypto.Wipe(secret)
+
+	// One info string per purpose: equal info would give equal keys.
+	encryptionBytes, err := kdf.Derive(secret, []byte("salt"), []byte("example v1 encryption"), 32)
+	if err != nil {
+		return fmt.Errorf("Derive (encryption): %w", err)
+	}
+	macBytes, err := kdf.Derive(secret, []byte("salt"), []byte("example v1 mac"), 32)
+	if err != nil {
+		return fmt.Errorf("Derive (mac): %w", err)
+	}
+
+	// Two steps, when one secret yields many outputs.
+	prk := hkdfsha256.Extract(secret, []byte("salt"))
+	defer prk.Wipe()
+	firstBytes, err := hkdfsha256.Expand(prk, []byte("example v1 encryption"), 32)
+	if err != nil {
+		return fmt.Errorf("Expand: %w", err)
+	}
+
+	// Show the three keys by using them: seal under the encryption key; the two-step key opens
+	// the box (it is the same key), the mac key does not (it is a different one).
+	encryptionKey, err := aeadKey(encryptionBytes)
+	if err != nil {
+		return fmt.Errorf("encryption key: %w", err)
+	}
+	defer encryptionKey.Wipe()
+	first, err := aeadKey(firstBytes)
+	if err != nil {
+		return fmt.Errorf("two-step key: %w", err)
+	}
+	defer first.Wipe()
+	macKey, err := aeadKey(macBytes)
+	if err != nil {
+		return fmt.Errorf("mac key: %w", err)
+	}
+	defer macKey.Wipe()
+	sealed, err := aead.Seal(encryptionKey, []byte("hello"), nil)
+	if err != nil {
+		return fmt.Errorf("Seal: %w", err)
+	}
+	plaintext, err := aead.Open(first, sealed, nil)
+	if err != nil {
+		return fmt.Errorf("Open (two-step key): %w", err)
+	}
+	lunecrypto.Wipe(plaintext)
+	if _, err := aead.Open(macKey, sealed, nil); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("the mac key gave %v, expected ErrRejected", err)
+	}
+
+	// The output is at most 8160 bytes.
+	if _, err := kdf.Derive(secret, []byte("salt"), []byte("info"), 8161); !errors.Is(err, lunecrypto.ErrInvalidParameter) {
+		return fmt.Errorf("8161 bytes gave %v, expected ErrInvalidParameter", err)
+	}
+	fmt.Println("derive-keys: ok")
+	return nil
+}
+```
+
+## Derive keys from a secret (`derive-keys`), TypeScript
+
+Source: `examples/derive-keys/ts/main.ts`
+
+```ts
+// Task `derive-keys`: turn one secret into several independent keys (TypeScript).
+//
+// The same scenario as examples/derive-keys/rust/main.rs. Derived keys are never compared byte
+// by byte. Whether two derivations gave the same key, or different ones, is shown by using them:
+// a box sealed under one key opens under an equal key and is refused under another.
+//
+// Secrets: the wasm objects are freed (zeroized in wasm memory) and every Uint8Array copy of a
+// secret is overwritten with fill(0) before the program ends; nothing secret is printed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`derive-keys: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('derive-keys: expected a LunecryptoError, but the call succeeded');
+}
+
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const secret = encoder.encode('a high-entropy input secret');
+  secrets.push(secret);
+  const salt = encoder.encode('salt');
+
+  // One info string per purpose: equal info would give equal keys.
+  const encryptionBytes = lc.kdfDerive(secret, salt, encoder.encode('example v1 encryption'), 32);
+  secrets.push(encryptionBytes);
+  const macBytes = lc.kdfDerive(secret, salt, encoder.encode('example v1 mac'), 32);
+  secrets.push(macBytes);
+
+  // Two steps, when one secret yields many outputs.
+  const prk = lc.kdfHkdfSha256Extract(secret, salt);
+  objects.push(prk);
+  const firstBytes = lc.kdfHkdfSha256Expand(prk, encoder.encode('example v1 encryption'), 32);
+  secrets.push(firstBytes);
+
+  // Show the three keys by using them: seal under the encryption key; the two-step key opens
+  // the box (it is the same key), the mac key does not (it is a different one).
+  const encryptionKey = lc.XChaCha20Poly1305Key.fromBytes(encryptionBytes);
+  objects.push(encryptionKey);
+  const first = lc.XChaCha20Poly1305Key.fromBytes(firstBytes);
+  objects.push(first);
+  const macKey = lc.XChaCha20Poly1305Key.fromBytes(macBytes);
+  objects.push(macKey);
+  const none = new Uint8Array(0);
+  const sealed = lc.aeadSeal(encryptionKey, encoder.encode('hello'), none);
+  const opened = lc.aeadOpen(first, sealed, none); // throws if the keys differ
+  secrets.push(opened);
+  check(
+    codeOf(() => lc.aeadOpen(macKey, sealed, none)) === lc.ErrorCode.Rejected,
+    'the mac key must be Rejected',
+  );
+
+  // The output is at most 8160 bytes.
+  check(
+    codeOf(() => lc.kdfDerive(secret, salt, encoder.encode('info'), 8161)) ===
+      lc.ErrorCode.InvalidParameter,
+    '8161 bytes must be InvalidParameter',
+  );
+  console.log('derive-keys: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 

@@ -25,6 +25,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **TypeScript:** `XChaCha20Poly1305Key`, `aeadGenerateKey`, `aeadOpen`, `aeadSeal`, `aeadXchacha20poly1305GenerateKey`, `aeadXchacha20poly1305Open`, `aeadXchacha20poly1305Seal`
 - **Example:** [`examples/encrypt/rust/main.rs`](../../examples/encrypt/rust/main.rs)
 - **Example (C):** [`examples/encrypt/c/main.c`](../../examples/encrypt/c/main.c)
+- **Example (Go):** [`examples/encrypt/go/main.go`](../../examples/encrypt/go/main.go)
+- **Example (TypeScript):** [`examples/encrypt/ts/main.ts`](../../examples/encrypt/ts/main.ts)
 
 <a id="encrypt-aes-gcm"></a>
 
@@ -41,6 +43,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `aead/aes256gcm.GenerateKey`, `aead/aes256gcm.Key`, `aead/aes256gcm.KeyFromBytes`, `aead/aes256gcm.Open`, `aead/aes256gcm.Seal`
 - **TypeScript:** `Aes256GcmKey`, `aeadAes256gcmGenerateKey`, `aeadAes256gcmOpen`, `aeadAes256gcmSeal`
 - **Example:** [`examples/encrypt-aes-gcm/rust/main.rs`](../../examples/encrypt-aes-gcm/rust/main.rs)
+- **Example (C):** [`examples/encrypt-aes-gcm/c/main.c`](../../examples/encrypt-aes-gcm/c/main.c)
+- **Example (Go):** [`examples/encrypt-aes-gcm/go/main.go`](../../examples/encrypt-aes-gcm/go/main.go)
+- **Example (TypeScript):** [`examples/encrypt-aes-gcm/ts/main.ts`](../../examples/encrypt-aes-gcm/ts/main.ts)
 
 <a id="hash"></a>
 
@@ -58,6 +63,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `hash.Digest`, `hash/blake3.Digest`, `hash/sha256.Digest`, `hash/sha3256.Digest`, `hash/sha512.Digest`
 - **TypeScript:** `hashBlake3Digest`, `hashDigest`, `hashSha256Digest`, `hashSha3256Digest`, `hashSha512Digest`
 - **Example:** [`examples/hash/rust/main.rs`](../../examples/hash/rust/main.rs)
+- **Example (C):** [`examples/hash/c/main.c`](../../examples/hash/c/main.c)
+- **Example (Go):** [`examples/hash/go/main.go`](../../examples/hash/go/main.go)
+- **Example (TypeScript):** [`examples/hash/ts/main.ts`](../../examples/hash/ts/main.ts)
 
 <a id="hash-password"></a>
 
@@ -74,6 +82,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `password.Hash`, `password.Verify`, `password/argon2id.Hash`, `password/argon2id.Verify`
 - **TypeScript:** `passwordArgon2idHash`, `passwordArgon2idVerify`, `passwordHash`, `passwordVerify`
 - **Example:** [`examples/hash-password/rust/main.rs`](../../examples/hash-password/rust/main.rs)
+- **Example (C):** [`examples/hash-password/c/main.c`](../../examples/hash-password/c/main.c)
+- **Example (Go):** [`examples/hash-password/go/main.go`](../../examples/hash-password/go/main.go)
+- **Example (TypeScript):** [`examples/hash-password/ts/main.ts`](../../examples/hash-password/ts/main.ts)
 
 <a id="authenticate-message"></a>
 
@@ -96,6 +107,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `mac.Compute`, `mac.GenerateKey`, `mac.Key`, `mac.KeyFromBytes`, `mac.Tag`, `mac.Verify`, `mac/hmacsha256.Compute`, `mac/hmacsha256.GenerateKey`, `mac/hmacsha256.Key`, `mac/hmacsha256.KeyFromBytes`, `mac/hmacsha256.Tag`, `mac/hmacsha256.TagFromBytes`, `mac/hmacsha256.Verify`
 - **TypeScript:** `HmacSha256Key`, `macCompute`, `macGenerateKey`, `macHmacSha256Compute`, `macHmacSha256GenerateKey`, `macHmacSha256Verify`, `macVerify`
 - **Example:** [`examples/authenticate-message/rust/main.rs`](../../examples/authenticate-message/rust/main.rs)
+- **Example (C):** [`examples/authenticate-message/c/main.c`](../../examples/authenticate-message/c/main.c)
+- **Example (Go):** [`examples/authenticate-message/go/main.go`](../../examples/authenticate-message/go/main.go)
+- **Example (TypeScript):** [`examples/authenticate-message/ts/main.ts`](../../examples/authenticate-message/ts/main.ts)
 
 <a id="derive-keys"></a>
 
@@ -109,6 +123,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kdf.Derive`
 - **TypeScript:** `kdfDerive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
+- **Example (C):** [`examples/derive-keys/c/main.c`](../../examples/derive-keys/c/main.c)
+- **Example (Go):** [`examples/derive-keys/go/main.go`](../../examples/derive-keys/go/main.go)
+- **Example (TypeScript):** [`examples/derive-keys/ts/main.ts`](../../examples/derive-keys/ts/main.ts)
 
 <a id="seal-to-public-key"></a>
 
