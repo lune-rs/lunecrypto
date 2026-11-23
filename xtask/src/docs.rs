@@ -48,9 +48,8 @@ const C_HEADER: &str = "bindings/c/include/lunecrypto.h";
 const GO_ROOT: &str = "bindings/go";
 const TS_TYPES: &str = "bindings/js/types/lunecrypto.d.ts";
 /// Whether every task that is not Rust-only must have a C, a Go and a TypeScript example.
-/// It is switched on in the last commit of the examples step; until then an example a task
-/// names must exist, and a task without one is accepted.
-pub const REQUIRE_BINDING_EXAMPLES: bool = false;
+/// It was switched on in the last commit of the examples step (M4 step 8).
+pub const REQUIRE_BINDING_EXAMPLES: bool = true;
 /// The loader types wasm-bindgen writes into every `.d.ts` without a comment. The file is
 /// generated and compared byte for byte with the committed copy, so they cannot be edited
 /// there; every other export needs a JSDoc comment.

@@ -59,17 +59,39 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [derive-keys (Go)](examples/derive-keys/go/main.go): runnable Go example
 - [derive-keys (TypeScript)](examples/derive-keys/ts/main.ts): runnable TypeScript example
 - [seal-to-public-key](examples/seal-to-public-key/rust/main.rs): runnable Rust example
+- [seal-to-public-key (C)](examples/seal-to-public-key/c/main.c): runnable C example
+- [seal-to-public-key (Go)](examples/seal-to-public-key/go/main.go): runnable Go example
+- [seal-to-public-key (TypeScript)](examples/seal-to-public-key/ts/main.ts): runnable TypeScript example
 - [exchange-key](examples/exchange-key/rust/main.rs): runnable Rust example
 - [exchange-key (C)](examples/exchange-key/c/main.c): runnable C example
 - [exchange-key (Go)](examples/exchange-key/go/main.go): runnable Go example
 - [exchange-key (TypeScript)](examples/exchange-key/ts/main.ts): runnable TypeScript example
 - [encapsulate](examples/encapsulate/rust/main.rs): runnable Rust example
+- [encapsulate (C)](examples/encapsulate/c/main.c): runnable C example
+- [encapsulate (Go)](examples/encapsulate/go/main.go): runnable Go example
+- [encapsulate (TypeScript)](examples/encapsulate/ts/main.ts): runnable TypeScript example
 - [encapsulate-mlkem](examples/encapsulate-mlkem/rust/main.rs): runnable Rust example
+- [encapsulate-mlkem (C)](examples/encapsulate-mlkem/c/main.c): runnable C example
+- [encapsulate-mlkem (Go)](examples/encapsulate-mlkem/go/main.go): runnable Go example
+- [encapsulate-mlkem (TypeScript)](examples/encapsulate-mlkem/ts/main.ts): runnable TypeScript example
 - [sign](examples/sign/rust/main.rs): runnable Rust example
+- [sign (C)](examples/sign/c/main.c): runnable C example
+- [sign (Go)](examples/sign/go/main.go): runnable Go example
+- [sign (TypeScript)](examples/sign/ts/main.ts): runnable TypeScript example
 - [sign-mldsa87](examples/sign-mldsa87/rust/main.rs): runnable Rust example
+- [sign-mldsa87 (C)](examples/sign-mldsa87/c/main.c): runnable C example
+- [sign-mldsa87 (Go)](examples/sign-mldsa87/go/main.go): runnable Go example
+- [sign-mldsa87 (TypeScript)](examples/sign-mldsa87/ts/main.ts): runnable TypeScript example
 - [sign-ed25519](examples/sign-ed25519/rust/main.rs): runnable Rust example
+- [sign-ed25519 (C)](examples/sign-ed25519/c/main.c): runnable C example
+- [sign-ed25519 (Go)](examples/sign-ed25519/go/main.go): runnable Go example
+- [sign-ed25519 (TypeScript)](examples/sign-ed25519/ts/main.ts): runnable TypeScript example
 - [agree-x25519](examples/agree-x25519/rust/main.rs): runnable Rust example
+- [agree-x25519 (C)](examples/agree-x25519/c/main.c): runnable C example
+- [agree-x25519 (Go)](examples/agree-x25519/go/main.go): runnable Go example
+- [agree-x25519 (TypeScript)](examples/agree-x25519/ts/main.ts): runnable TypeScript example
 - [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
 - [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example
+- [secrets-and-errors (C)](examples/secrets-and-errors/c/main.c): runnable C example
 - [secrets-and-errors (Go)](examples/secrets-and-errors/go/main.go): runnable Go example
 - [secrets-and-errors (TypeScript)](examples/secrets-and-errors/ts/main.ts): runnable TypeScript example

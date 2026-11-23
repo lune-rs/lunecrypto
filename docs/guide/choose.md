@@ -146,6 +146,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sealed.GenerateKey`, `sealed.Open`, `sealed.PublicKey`, `sealed.PublicKeyFromBytes`, `sealed.Seal`, `sealed.SecretKey`, `sealed.SecretKeyFromBytes`
 - **TypeScript:** `sealedGenerateKey`, `sealedOpen`, `sealedPublicKey`, `sealedSeal`, `XWingDecapsulationKey`, `XWingEncapsulationKey`
 - **Example:** [`examples/seal-to-public-key/rust/main.rs`](../../examples/seal-to-public-key/rust/main.rs)
+- **Example (C):** [`examples/seal-to-public-key/c/main.c`](../../examples/seal-to-public-key/c/main.c)
+- **Example (Go):** [`examples/seal-to-public-key/go/main.go`](../../examples/seal-to-public-key/go/main.go)
+- **Example (TypeScript):** [`examples/seal-to-public-key/ts/main.ts`](../../examples/seal-to-public-key/ts/main.ts)
 
 <a id="exchange-key"></a>
 
@@ -196,6 +199,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kem.Decapsulate`, `kem.DecapsulationKey`, `kem.DecapsulationKeyFromBytes`, `kem.Encapsulate`, `kem.EncapsulationKey`, `kem.EncapsulationKeyFromBytes`, `kem.GenerateKey`, `kem.SharedSecret`, `kem/xwing.Decapsulate`, `kem/xwing.DecapsulationKey`, `kem/xwing.DecapsulationKeyFromBytes`, `kem/xwing.Encapsulate`, `kem/xwing.EncapsulationKey`, `kem/xwing.EncapsulationKeyFromBytes`, `kem/xwing.GenerateKey`, `kem/xwing.SharedSecret`
 - **TypeScript:** `KemEncapsulation`, `XWingDecapsulationKey`, `XWingEncapsulationKey`, `kemDecapsulate`, `kemEncapsulate`, `kemEncapsulationKey`, `kemGenerateKey`, `kemXwingDecapsulate`, `kemXwingEncapsulate`, `kemXwingEncapsulationKey`, `kemXwingGenerateKey`
 - **Example:** [`examples/encapsulate/rust/main.rs`](../../examples/encapsulate/rust/main.rs)
+- **Example (C):** [`examples/encapsulate/c/main.c`](../../examples/encapsulate/c/main.c)
+- **Example (Go):** [`examples/encapsulate/go/main.go`](../../examples/encapsulate/go/main.go)
+- **Example (TypeScript):** [`examples/encapsulate/ts/main.ts`](../../examples/encapsulate/ts/main.ts)
 
 <a id="encapsulate-mlkem"></a>
 
@@ -222,6 +228,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kem/mlkem1024.Decapsulate`, `kem/mlkem1024.DecapsulationKey`, `kem/mlkem1024.DecapsulationKeyFromBytes`, `kem/mlkem1024.Encapsulate`, `kem/mlkem1024.EncapsulationKey`, `kem/mlkem1024.EncapsulationKeyFromBytes`, `kem/mlkem1024.GenerateKey`, `kem/mlkem1024.SharedSecret`, `kem/mlkem768.Decapsulate`, `kem/mlkem768.DecapsulationKey`, `kem/mlkem768.DecapsulationKeyFromBytes`, `kem/mlkem768.Encapsulate`, `kem/mlkem768.EncapsulationKey`, `kem/mlkem768.EncapsulationKeyFromBytes`, `kem/mlkem768.GenerateKey`, `kem/mlkem768.SharedSecret`
 - **TypeScript:** `MlKem1024DecapsulationKey`, `MlKem1024EncapsulationKey`, `MlKem768DecapsulationKey`, `MlKem768EncapsulationKey`, `kemMlkem1024Decapsulate`, `kemMlkem1024Encapsulate`, `kemMlkem1024EncapsulationKey`, `kemMlkem1024GenerateKey`, `kemMlkem768Decapsulate`, `kemMlkem768Encapsulate`, `kemMlkem768EncapsulationKey`, `kemMlkem768GenerateKey`
 - **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
+- **Example (C):** [`examples/encapsulate-mlkem/c/main.c`](../../examples/encapsulate-mlkem/c/main.c)
+- **Example (Go):** [`examples/encapsulate-mlkem/go/main.go`](../../examples/encapsulate-mlkem/go/main.go)
+- **Example (TypeScript):** [`examples/encapsulate-mlkem/ts/main.ts`](../../examples/encapsulate-mlkem/ts/main.ts)
 
 <a id="sign"></a>
 
@@ -246,6 +255,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sign.GenerateKey`, `sign.Sign`, `sign.SigningKey`, `sign.SigningKeyFromBytes`, `sign.Verify`, `sign.VerifyingKey`, `sign.VerifyingKeyFromBytes`, `sign/mldsa65.GenerateKey`, `sign/mldsa65.Sign`, `sign/mldsa65.SigningKey`, `sign/mldsa65.SigningKeyFromBytes`, `sign/mldsa65.Verify`, `sign/mldsa65.VerifyingKey`, `sign/mldsa65.VerifyingKeyFromBytes`
 - **TypeScript:** `MlDsa65SigningKey`, `MlDsa65VerifyingKey`, `signGenerateKey`, `signMldsa65GenerateKey`, `signMldsa65Sign`, `signMldsa65Verify`, `signMldsa65VerifyingKey`, `signSign`, `signVerify`, `signVerifyingKey`
 - **Example:** [`examples/sign/rust/main.rs`](../../examples/sign/rust/main.rs)
+- **Example (C):** [`examples/sign/c/main.c`](../../examples/sign/c/main.c)
+- **Example (Go):** [`examples/sign/go/main.go`](../../examples/sign/go/main.go)
+- **Example (TypeScript):** [`examples/sign/ts/main.ts`](../../examples/sign/ts/main.ts)
 
 <a id="sign-mldsa87"></a>
 
@@ -264,6 +276,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sign/mldsa87.GenerateKey`, `sign/mldsa87.Sign`, `sign/mldsa87.SigningKey`, `sign/mldsa87.SigningKeyFromBytes`, `sign/mldsa87.Verify`, `sign/mldsa87.VerifyingKey`, `sign/mldsa87.VerifyingKeyFromBytes`
 - **TypeScript:** `MlDsa87SigningKey`, `MlDsa87VerifyingKey`, `signMldsa87GenerateKey`, `signMldsa87Sign`, `signMldsa87Verify`, `signMldsa87VerifyingKey`
 - **Example:** [`examples/sign-mldsa87/rust/main.rs`](../../examples/sign-mldsa87/rust/main.rs)
+- **Example (C):** [`examples/sign-mldsa87/c/main.c`](../../examples/sign-mldsa87/c/main.c)
+- **Example (Go):** [`examples/sign-mldsa87/go/main.go`](../../examples/sign-mldsa87/go/main.go)
+- **Example (TypeScript):** [`examples/sign-mldsa87/ts/main.ts`](../../examples/sign-mldsa87/ts/main.ts)
 
 <a id="sign-ed25519"></a>
 
@@ -282,6 +297,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sign/ed25519.GenerateKey`, `sign/ed25519.Sign`, `sign/ed25519.SigningKey`, `sign/ed25519.SigningKeyFromBytes`, `sign/ed25519.Verify`, `sign/ed25519.VerifyingKey`, `sign/ed25519.VerifyingKeyFromBytes`
 - **TypeScript:** `Ed25519SigningKey`, `Ed25519VerifyingKey`, `signEd25519GenerateKey`, `signEd25519Sign`, `signEd25519Verify`, `signEd25519VerifyingKey`
 - **Example:** [`examples/sign-ed25519/rust/main.rs`](../../examples/sign-ed25519/rust/main.rs)
+- **Example (C):** [`examples/sign-ed25519/c/main.c`](../../examples/sign-ed25519/c/main.c)
+- **Example (Go):** [`examples/sign-ed25519/go/main.go`](../../examples/sign-ed25519/go/main.go)
+- **Example (TypeScript):** [`examples/sign-ed25519/ts/main.ts`](../../examples/sign-ed25519/ts/main.ts)
 
 <a id="agree-x25519"></a>
 
@@ -299,6 +317,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kex/x25519.DiffieHellman`, `kex/x25519.GenerateKey`, `kex/x25519.PublicKey`, `kex/x25519.PublicKeyFromBytes`, `kex/x25519.SecretKey`, `kex/x25519.SecretKeyFromBytes`, `kex/x25519.SharedSecret`
 - **TypeScript:** `X25519PublicKey`, `X25519SecretKey`, `kexX25519DiffieHellman`, `kexX25519GenerateKey`, `kexX25519PublicKey`
 - **Example:** [`examples/agree-x25519/rust/main.rs`](../../examples/agree-x25519/rust/main.rs)
+- **Example (C):** [`examples/agree-x25519/c/main.c`](../../examples/agree-x25519/c/main.c)
+- **Example (Go):** [`examples/agree-x25519/go/main.go`](../../examples/agree-x25519/go/main.go)
+- **Example (TypeScript):** [`examples/agree-x25519/ts/main.ts`](../../examples/agree-x25519/ts/main.ts)
 
 <a id="inject-randomness"></a>
 
@@ -355,6 +376,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `lunecrypto.ErrInvalidParameter`, `lunecrypto.ErrRejected`, `lunecrypto.ErrRng`, `lunecrypto.Error`, `lunecrypto.Wipe`
 - **TypeScript:** `ErrorCode`, `errorMessage`
 - **Example:** [`examples/secrets-and-errors/rust/main.rs`](../../examples/secrets-and-errors/rust/main.rs)
+- **Example (C):** [`examples/secrets-and-errors/c/main.c`](../../examples/secrets-and-errors/c/main.c)
 - **Example (Go):** [`examples/secrets-and-errors/go/main.go`](../../examples/secrets-and-errors/go/main.go)
 - **Example (TypeScript):** [`examples/secrets-and-errors/ts/main.ts`](../../examples/secrets-and-errors/ts/main.ts)
 

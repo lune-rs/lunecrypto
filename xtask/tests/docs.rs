@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use xtask::docs::{Mode, run, run_with};
+use xtask::docs::{Mode, run_with};
 
 type TestResult = Result<(), String>;
 
@@ -74,8 +74,10 @@ impl Repo {
         self.write(relative, &text.replacen(from, to, 1))
     }
 
+    /// Runs without the "every task has all three binding examples" rule: the fixtures are
+    /// small, and the tests of that rule set it explicitly (`check_requiring_examples`).
     fn run(&self, mode: Mode) -> Result<Vec<String>, String> {
-        run(&self.root, &self.metadata, &self.table, mode)
+        run_with(&self.root, &self.metadata, &self.table, mode, false)
     }
 
     /// Like `generate_then_check` with the rule "every task has all three binding examples"

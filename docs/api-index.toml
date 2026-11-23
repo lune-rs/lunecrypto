@@ -318,6 +318,9 @@ ts = [
   "XWingEncapsulationKey",
 ]
 example_rust = "examples/seal-to-public-key/rust/main.rs"
+example_c = "examples/seal-to-public-key/c/main.c"
+example_go = "examples/seal-to-public-key/go/main.go"
+example_ts = "examples/seal-to-public-key/ts/main.ts"
 
 [[task]]
 id = "exchange-key"
@@ -446,6 +449,9 @@ ts = [
   "kemXwingGenerateKey",
 ]
 example_rust = "examples/encapsulate/rust/main.rs"
+example_c = "examples/encapsulate/c/main.c"
+example_go = "examples/encapsulate/go/main.go"
+example_ts = "examples/encapsulate/ts/main.ts"
 
 [[task]]
 id = "encapsulate-mlkem"
@@ -525,6 +531,9 @@ ts = [
   "kemMlkem768GenerateKey",
 ]
 example_rust = "examples/encapsulate-mlkem/rust/main.rs"
+example_c = "examples/encapsulate-mlkem/c/main.c"
+example_go = "examples/encapsulate-mlkem/go/main.go"
+example_ts = "examples/encapsulate-mlkem/ts/main.ts"
 
 [[task]]
 id = "sign"
@@ -594,6 +603,9 @@ ts = [
   "signVerifyingKey",
 ]
 example_rust = "examples/sign/rust/main.rs"
+example_c = "examples/sign/c/main.c"
+example_go = "examples/sign/go/main.go"
+example_ts = "examples/sign/ts/main.ts"
 
 [[task]]
 id = "sign-mldsa87"
@@ -637,6 +649,9 @@ ts = [
   "signMldsa87VerifyingKey",
 ]
 example_rust = "examples/sign-mldsa87/rust/main.rs"
+example_c = "examples/sign-mldsa87/c/main.c"
+example_go = "examples/sign-mldsa87/go/main.go"
+example_ts = "examples/sign-mldsa87/ts/main.ts"
 
 [[task]]
 id = "sign-ed25519"
@@ -680,6 +695,9 @@ ts = [
   "signEd25519VerifyingKey",
 ]
 example_rust = "examples/sign-ed25519/rust/main.rs"
+example_c = "examples/sign-ed25519/c/main.c"
+example_go = "examples/sign-ed25519/go/main.go"
+example_ts = "examples/sign-ed25519/ts/main.ts"
 
 [[task]]
 id = "agree-x25519"
@@ -721,6 +739,9 @@ ts = [
   "kexX25519PublicKey",
 ]
 example_rust = "examples/agree-x25519/rust/main.rs"
+example_c = "examples/agree-x25519/c/main.c"
+example_go = "examples/agree-x25519/go/main.go"
+example_ts = "examples/agree-x25519/ts/main.ts"
 
 [[task]]
 id = "inject-randomness"
@@ -793,6 +814,7 @@ ts = [
   "errorMessage",
 ]
 example_rust = "examples/secrets-and-errors/rust/main.rs"
+example_c = "examples/secrets-and-errors/c/main.c"
 example_go = "examples/secrets-and-errors/go/main.go"
 example_ts = "examples/secrets-and-errors/ts/main.ts"
 

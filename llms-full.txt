@@ -275,6 +275,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sealed.GenerateKey`, `sealed.Open`, `sealed.PublicKey`, `sealed.PublicKeyFromBytes`, `sealed.Seal`, `sealed.SecretKey`, `sealed.SecretKeyFromBytes`
 - **TypeScript:** `sealedGenerateKey`, `sealedOpen`, `sealedPublicKey`, `sealedSeal`, `XWingDecapsulationKey`, `XWingEncapsulationKey`
 - **Example:** [`examples/seal-to-public-key/rust/main.rs`](../../examples/seal-to-public-key/rust/main.rs)
+- **Example (C):** [`examples/seal-to-public-key/c/main.c`](../../examples/seal-to-public-key/c/main.c)
+- **Example (Go):** [`examples/seal-to-public-key/go/main.go`](../../examples/seal-to-public-key/go/main.go)
+- **Example (TypeScript):** [`examples/seal-to-public-key/ts/main.ts`](../../examples/seal-to-public-key/ts/main.ts)
 
 <a id="exchange-key"></a>
 
@@ -325,6 +328,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kem.Decapsulate`, `kem.DecapsulationKey`, `kem.DecapsulationKeyFromBytes`, `kem.Encapsulate`, `kem.EncapsulationKey`, `kem.EncapsulationKeyFromBytes`, `kem.GenerateKey`, `kem.SharedSecret`, `kem/xwing.Decapsulate`, `kem/xwing.DecapsulationKey`, `kem/xwing.DecapsulationKeyFromBytes`, `kem/xwing.Encapsulate`, `kem/xwing.EncapsulationKey`, `kem/xwing.EncapsulationKeyFromBytes`, `kem/xwing.GenerateKey`, `kem/xwing.SharedSecret`
 - **TypeScript:** `KemEncapsulation`, `XWingDecapsulationKey`, `XWingEncapsulationKey`, `kemDecapsulate`, `kemEncapsulate`, `kemEncapsulationKey`, `kemGenerateKey`, `kemXwingDecapsulate`, `kemXwingEncapsulate`, `kemXwingEncapsulationKey`, `kemXwingGenerateKey`
 - **Example:** [`examples/encapsulate/rust/main.rs`](../../examples/encapsulate/rust/main.rs)
+- **Example (C):** [`examples/encapsulate/c/main.c`](../../examples/encapsulate/c/main.c)
+- **Example (Go):** [`examples/encapsulate/go/main.go`](../../examples/encapsulate/go/main.go)
+- **Example (TypeScript):** [`examples/encapsulate/ts/main.ts`](../../examples/encapsulate/ts/main.ts)
 
 <a id="encapsulate-mlkem"></a>
 
@@ -351,6 +357,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kem/mlkem1024.Decapsulate`, `kem/mlkem1024.DecapsulationKey`, `kem/mlkem1024.DecapsulationKeyFromBytes`, `kem/mlkem1024.Encapsulate`, `kem/mlkem1024.EncapsulationKey`, `kem/mlkem1024.EncapsulationKeyFromBytes`, `kem/mlkem1024.GenerateKey`, `kem/mlkem1024.SharedSecret`, `kem/mlkem768.Decapsulate`, `kem/mlkem768.DecapsulationKey`, `kem/mlkem768.DecapsulationKeyFromBytes`, `kem/mlkem768.Encapsulate`, `kem/mlkem768.EncapsulationKey`, `kem/mlkem768.EncapsulationKeyFromBytes`, `kem/mlkem768.GenerateKey`, `kem/mlkem768.SharedSecret`
 - **TypeScript:** `MlKem1024DecapsulationKey`, `MlKem1024EncapsulationKey`, `MlKem768DecapsulationKey`, `MlKem768EncapsulationKey`, `kemMlkem1024Decapsulate`, `kemMlkem1024Encapsulate`, `kemMlkem1024EncapsulationKey`, `kemMlkem1024GenerateKey`, `kemMlkem768Decapsulate`, `kemMlkem768Encapsulate`, `kemMlkem768EncapsulationKey`, `kemMlkem768GenerateKey`
 - **Example:** [`examples/encapsulate-mlkem/rust/main.rs`](../../examples/encapsulate-mlkem/rust/main.rs)
+- **Example (C):** [`examples/encapsulate-mlkem/c/main.c`](../../examples/encapsulate-mlkem/c/main.c)
+- **Example (Go):** [`examples/encapsulate-mlkem/go/main.go`](../../examples/encapsulate-mlkem/go/main.go)
+- **Example (TypeScript):** [`examples/encapsulate-mlkem/ts/main.ts`](../../examples/encapsulate-mlkem/ts/main.ts)
 
 <a id="sign"></a>
 
@@ -375,6 +384,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sign.GenerateKey`, `sign.Sign`, `sign.SigningKey`, `sign.SigningKeyFromBytes`, `sign.Verify`, `sign.VerifyingKey`, `sign.VerifyingKeyFromBytes`, `sign/mldsa65.GenerateKey`, `sign/mldsa65.Sign`, `sign/mldsa65.SigningKey`, `sign/mldsa65.SigningKeyFromBytes`, `sign/mldsa65.Verify`, `sign/mldsa65.VerifyingKey`, `sign/mldsa65.VerifyingKeyFromBytes`
 - **TypeScript:** `MlDsa65SigningKey`, `MlDsa65VerifyingKey`, `signGenerateKey`, `signMldsa65GenerateKey`, `signMldsa65Sign`, `signMldsa65Verify`, `signMldsa65VerifyingKey`, `signSign`, `signVerify`, `signVerifyingKey`
 - **Example:** [`examples/sign/rust/main.rs`](../../examples/sign/rust/main.rs)
+- **Example (C):** [`examples/sign/c/main.c`](../../examples/sign/c/main.c)
+- **Example (Go):** [`examples/sign/go/main.go`](../../examples/sign/go/main.go)
+- **Example (TypeScript):** [`examples/sign/ts/main.ts`](../../examples/sign/ts/main.ts)
 
 <a id="sign-mldsa87"></a>
 
@@ -393,6 +405,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sign/mldsa87.GenerateKey`, `sign/mldsa87.Sign`, `sign/mldsa87.SigningKey`, `sign/mldsa87.SigningKeyFromBytes`, `sign/mldsa87.Verify`, `sign/mldsa87.VerifyingKey`, `sign/mldsa87.VerifyingKeyFromBytes`
 - **TypeScript:** `MlDsa87SigningKey`, `MlDsa87VerifyingKey`, `signMldsa87GenerateKey`, `signMldsa87Sign`, `signMldsa87Verify`, `signMldsa87VerifyingKey`
 - **Example:** [`examples/sign-mldsa87/rust/main.rs`](../../examples/sign-mldsa87/rust/main.rs)
+- **Example (C):** [`examples/sign-mldsa87/c/main.c`](../../examples/sign-mldsa87/c/main.c)
+- **Example (Go):** [`examples/sign-mldsa87/go/main.go`](../../examples/sign-mldsa87/go/main.go)
+- **Example (TypeScript):** [`examples/sign-mldsa87/ts/main.ts`](../../examples/sign-mldsa87/ts/main.ts)
 
 <a id="sign-ed25519"></a>
 
@@ -411,6 +426,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `sign/ed25519.GenerateKey`, `sign/ed25519.Sign`, `sign/ed25519.SigningKey`, `sign/ed25519.SigningKeyFromBytes`, `sign/ed25519.Verify`, `sign/ed25519.VerifyingKey`, `sign/ed25519.VerifyingKeyFromBytes`
 - **TypeScript:** `Ed25519SigningKey`, `Ed25519VerifyingKey`, `signEd25519GenerateKey`, `signEd25519Sign`, `signEd25519Verify`, `signEd25519VerifyingKey`
 - **Example:** [`examples/sign-ed25519/rust/main.rs`](../../examples/sign-ed25519/rust/main.rs)
+- **Example (C):** [`examples/sign-ed25519/c/main.c`](../../examples/sign-ed25519/c/main.c)
+- **Example (Go):** [`examples/sign-ed25519/go/main.go`](../../examples/sign-ed25519/go/main.go)
+- **Example (TypeScript):** [`examples/sign-ed25519/ts/main.ts`](../../examples/sign-ed25519/ts/main.ts)
 
 <a id="agree-x25519"></a>
 
@@ -428,6 +446,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kex/x25519.DiffieHellman`, `kex/x25519.GenerateKey`, `kex/x25519.PublicKey`, `kex/x25519.PublicKeyFromBytes`, `kex/x25519.SecretKey`, `kex/x25519.SecretKeyFromBytes`, `kex/x25519.SharedSecret`
 - **TypeScript:** `X25519PublicKey`, `X25519SecretKey`, `kexX25519DiffieHellman`, `kexX25519GenerateKey`, `kexX25519PublicKey`
 - **Example:** [`examples/agree-x25519/rust/main.rs`](../../examples/agree-x25519/rust/main.rs)
+- **Example (C):** [`examples/agree-x25519/c/main.c`](../../examples/agree-x25519/c/main.c)
+- **Example (Go):** [`examples/agree-x25519/go/main.go`](../../examples/agree-x25519/go/main.go)
+- **Example (TypeScript):** [`examples/agree-x25519/ts/main.ts`](../../examples/agree-x25519/ts/main.ts)
 
 <a id="inject-randomness"></a>
 
@@ -484,6 +505,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `lunecrypto.ErrInvalidParameter`, `lunecrypto.ErrRejected`, `lunecrypto.ErrRng`, `lunecrypto.Error`, `lunecrypto.Wipe`
 - **TypeScript:** `ErrorCode`, `errorMessage`
 - **Example:** [`examples/secrets-and-errors/rust/main.rs`](../../examples/secrets-and-errors/rust/main.rs)
+- **Example (C):** [`examples/secrets-and-errors/c/main.c`](../../examples/secrets-and-errors/c/main.c)
 - **Example (Go):** [`examples/secrets-and-errors/go/main.go`](../../examples/secrets-and-errors/go/main.go)
 - **Example (TypeScript):** [`examples/secrets-and-errors/ts/main.ts`](../../examples/secrets-and-errors/ts/main.ts)
 
@@ -2597,6 +2619,339 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Encrypt a message to someone's public key (`seal-to-public-key`), C
+
+Source: `examples/seal-to-public-key/c/main.c`
+
+```c
+/* Task `seal-to-public-key`: encrypt one message to someone's public key (HPKE, X-Wing) (C).
+ *
+ * The same scenario as examples/seal-to-public-key/rust/main.rs. The recipient publishes the
+ * public key (1216 bytes); anyone can seal to it; only the holder of the secret key opens.
+ *
+ * Secrets: both secret keys and every opened plaintext are wiped with `lc_wipe` before exit and
+ * nothing secret is printed. Plaintexts are never compared with `memcmp`: a successful
+ * `lc_sealed_open` already proves the box is authentic, so only the (public) length is checked.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "seal-to-public-key"
+#define MESSAGE "attack at dawn"
+#define AAD "report v1"
+#define BOX_LEN (sizeof MESSAGE - 1 + LC_SEALED_OVERHEAD)
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+/* Opens `box` with `secret` and `aad`; the plaintext is wiped before returning. */
+static int32_t open_status(const lc_sealed_secret_key_t *secret, const uint8_t *box,
+                           size_t box_len, const uint8_t *aad, size_t aad_len) {
+    uint8_t plaintext[sizeof MESSAGE - 1];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status = lc_sealed_open(secret, box, box_len, aad, aad_len, plaintext, &plaintext_len);
+    lc_wipe(plaintext, sizeof plaintext);
+    return status;
+}
+
+int main(void) {
+    lc_sealed_secret_key_t secret;
+    lc_sealed_secret_key_t other;
+    lc_sealed_public_key_t public_key;
+    lc_sealed_public_key_t received;
+    uint8_t boxed[BOX_LEN];
+    size_t boxed_len = sizeof boxed; /* in: capacity; out: bytes written */
+    uint8_t opened[sizeof MESSAGE - 1];
+    size_t opened_len = sizeof opened;
+    int32_t status;
+    int result = 0;
+
+    memset(&secret, 0, sizeof secret);
+    memset(&other, 0, sizeof other);
+    memset(opened, 0, sizeof opened);
+
+    /* The recipient generates a key pair and publishes the public key (1216 bytes). */
+    TRY(lc_sealed_generate_key(&secret));
+    TRY(lc_sealed_public_key(&secret, &public_key));
+    if (sizeof public_key.bytes != 1216) {
+        fprintf(stderr, TASK ": unexpected public key size\n");
+        result = 1;
+        goto cleanup;
+    }
+
+    /* The sender gets the public key as bytes and seals a message to it. `aad` is bound to the
+     * box but not stored: the recipient must supply the same one. */
+    memcpy(received.bytes, public_key.bytes, sizeof received.bytes);
+    TRY(lc_sealed_seal(&received, BYTES(MESSAGE), BYTES(AAD), boxed, &boxed_len));
+    /* The box is LC_SEALED_OVERHEAD (1139) bytes longer than the plaintext: the plaintext length
+     * is not hidden. */
+    if (boxed_len != BOX_LEN) {
+        fprintf(stderr, TASK ": the box is %zu bytes, expected %zu\n", boxed_len, BOX_LEN);
+        result = 1;
+        goto cleanup;
+    }
+
+    /* The recipient opens it, offline, whenever it likes. */
+    TRY(lc_sealed_open(&secret, boxed, boxed_len, BYTES(AAD), opened, &opened_len));
+    if (opened_len != sizeof MESSAGE - 1) {
+        fprintf(stderr, TASK ": opened %zu bytes, expected %zu\n", opened_len,
+                sizeof MESSAGE - 1);
+        result = 1;
+        goto cleanup;
+    }
+
+    /* Anyone with the public key can seal, so a box does not say who made it. A wrong key, a
+     * wrong `aad` or any modified byte gives `LC_ERROR_REJECTED` and nothing more. */
+    TRY(lc_sealed_generate_key(&other));
+    EXPECT(open_status(&other, boxed, boxed_len, BYTES(AAD)), LC_ERROR_REJECTED);
+    EXPECT(open_status(&secret, boxed, boxed_len, BYTES("report v2")), LC_ERROR_REJECTED);
+    boxed[boxed_len - 1] ^= 1;
+    EXPECT(open_status(&secret, boxed, boxed_len, BYTES(AAD)), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&other, sizeof other);
+    lc_wipe(opened, sizeof opened);
+    return result;
+}
+```
+
+## Encrypt a message to someone's public key (`seal-to-public-key`), Go
+
+Source: `examples/seal-to-public-key/go/main.go`
+
+```go
+// Task `seal-to-public-key`: encrypt one message to someone's public key (HPKE, X-Wing) (Go).
+//
+// The same scenario as examples/seal-to-public-key/rust/main.rs. The recipient publishes the
+// public key (1216 bytes); anyone can seal to it; only the holder of the secret key opens.
+//
+// Secrets: both secret keys and every plaintext are wiped before the program ends and nothing
+// secret is printed. Plaintexts are never compared with bytes.Equal: a successful Open already
+// proves the box is authentic, so only the (public) length is checked.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sealed"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "seal-to-public-key:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// The recipient generates a key pair and publishes the public key (1216 bytes).
+	secret, err := sealed.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer secret.Wipe()
+	public := secret.PublicKey()
+	if len(public.Bytes()) != 1216 {
+		return fmt.Errorf("the public key is %d bytes, expected 1216", len(public.Bytes()))
+	}
+
+	// The sender gets the public key as bytes and seals a message to it. aad is bound to the
+	// box but not stored: the recipient must supply the same one.
+	received, err := sealed.PublicKeyFromBytes(public.Bytes())
+	if err != nil {
+		return fmt.Errorf("PublicKeyFromBytes: %w", err)
+	}
+	message := []byte("attack at dawn")
+	defer lunecrypto.Wipe(message)
+	boxed, err := sealed.Seal(received, message, []byte("report v1"))
+	if err != nil {
+		return fmt.Errorf("Seal: %w", err)
+	}
+	// The box is 1139 bytes longer than the plaintext: the plaintext length is not hidden.
+	if len(boxed) != len(message)+1139 {
+		return fmt.Errorf("the box is %d bytes, expected %d", len(boxed), len(message)+1139)
+	}
+
+	// The recipient opens it, offline, whenever it likes.
+	opened, err := sealed.Open(secret, boxed, []byte("report v1"))
+	if err != nil {
+		return fmt.Errorf("Open: %w", err)
+	}
+	defer lunecrypto.Wipe(opened)
+	if len(opened) != len(message) {
+		return fmt.Errorf("opened %d bytes, expected %d", len(opened), len(message))
+	}
+
+	// Anyone with the public key can seal, so a box does not say who made it.
+	// A wrong key, a wrong aad or any modified byte gives ErrRejected and nothing more.
+	other, err := sealed.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (other): %w", err)
+	}
+	defer other.Wipe()
+	refused := func(what string, key *sealed.SecretKey, box, aad []byte) error {
+		plaintext, err := sealed.Open(key, box, aad)
+		lunecrypto.Wipe(plaintext)
+		if !errors.Is(err, lunecrypto.ErrRejected) {
+			return fmt.Errorf("%s gave %v, expected ErrRejected", what, err)
+		}
+		return nil
+	}
+	if err := refused("another key", other, boxed, []byte("report v1")); err != nil {
+		return err
+	}
+	if err := refused("another aad", secret, boxed, []byte("report v2")); err != nil {
+		return err
+	}
+	modified := append([]byte(nil), boxed...)
+	modified[len(modified)-1] ^= 1
+	if err := refused("a modified box", secret, modified, []byte("report v1")); err != nil {
+		return err
+	}
+	fmt.Println("seal-to-public-key: ok")
+	return nil
+}
+```
+
+## Encrypt a message to someone's public key (`seal-to-public-key`), TypeScript
+
+Source: `examples/seal-to-public-key/ts/main.ts`
+
+```ts
+// Task `seal-to-public-key`: encrypt one message to someone's public key (HPKE, X-Wing) (TypeScript).
+//
+// The same scenario as examples/seal-to-public-key/rust/main.rs. The recipient publishes the
+// public key (1216 bytes); anyone can seal to it; only the holder of the secret key opens.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) and every Uint8Array copy
+// of a secret is overwritten with fill(0) before the program ends; nothing secret is printed.
+// Plaintexts are never compared byte by byte: a successful sealedOpen already proves the box is
+// authentic, so only the (public) length is checked.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`seal-to-public-key: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('seal-to-public-key: expected a LunecryptoError, but the call succeeded');
+}
+
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  // The recipient generates a key pair and publishes the public key (1216 bytes).
+  const secret = lc.sealedGenerateKey();
+  objects.push(secret);
+  const publicKey = lc.sealedPublicKey(secret);
+  objects.push(publicKey);
+  const publicBytes = publicKey.toBytes();
+  check(publicBytes.length === 1216, `the public key is ${publicBytes.length} bytes`);
+
+  // The sender gets the public key as bytes and seals a message to it. aad is bound to the box
+  // but not stored: the recipient must supply the same one.
+  const received = lc.XWingEncapsulationKey.fromBytes(publicBytes);
+  objects.push(received);
+  const message = encoder.encode('attack at dawn');
+  secrets.push(message);
+  const boxed = lc.sealedSeal(received, message, encoder.encode('report v1'));
+  // The box is 1139 bytes longer than the plaintext: the plaintext length is not hidden.
+  check(boxed.length === message.length + 1139, `the box is ${boxed.length} bytes`);
+
+  // The recipient opens it, offline, whenever it likes.
+  const opened = lc.sealedOpen(secret, boxed, encoder.encode('report v1'));
+  secrets.push(opened);
+  check(opened.length === message.length, 'the opened message has the wrong length');
+
+  // Anyone with the public key can seal, so a box does not say who made it.
+  // A wrong key, a wrong aad or any modified byte throws code 1 (Rejected) and nothing more.
+  const other = lc.sealedGenerateKey();
+  objects.push(other);
+  check(
+    codeOf(() => lc.sealedOpen(other, boxed, encoder.encode('report v1'))) ===
+      lc.ErrorCode.Rejected,
+    'another key must be Rejected',
+  );
+  check(
+    codeOf(() => lc.sealedOpen(secret, boxed, encoder.encode('report v2'))) ===
+      lc.ErrorCode.Rejected,
+    'another aad must be Rejected',
+  );
+  const modified = boxed.slice();
+  modified[modified.length - 1] ^= 1;
+  check(
+    codeOf(() => lc.sealedOpen(secret, modified, encoder.encode('report v1'))) ===
+      lc.ErrorCode.Rejected,
+    'a modified box must be Rejected',
+  );
+  console.log('seal-to-public-key: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
 ## Agree a key between two parties (`exchange-key`)
 
 Source: `examples/exchange-key/rust/main.rs`
@@ -3095,6 +3450,391 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Send a shared secret to a public key (`encapsulate`), C
+
+Source: `examples/encapsulate/c/main.c`
+
+```c
+/* Task `encapsulate`: send a fresh shared secret to the holder of a public key (X-Wing) (C).
+ *
+ * The same scenario as examples/encapsulate/rust/main.rs. `lc_kem_encapsulate` has two outputs
+ * (the ciphertext and the shared secret): both are written only on success.
+ *
+ * Secrets: both shared secrets, the decapsulation key and the derived AEAD keys are wiped with
+ * `lc_wipe` before exit and nothing secret is printed. Shared secrets are never compared with
+ * `memcmp` (not constant time): agreement is shown by using them (a box sealed under a key
+ * derived from one opens under a key derived from the other).
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "encapsulate"
+#define GREETING "hello"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+/* The secret is not a key for one use: derive one with a KDF, then protect data with it. */
+static int32_t derive_aead_key(lc_aead_key_t *key, const lc_kem_shared_secret_t *secret) {
+    return lc_kdf_derive(secret->bytes, sizeof secret->bytes, BYTES("salt"),
+                         BYTES("example v1 aead"), key->bytes, sizeof key->bytes);
+}
+
+/* Opens `box` under the key derived from `secret`; returns the status of `lc_aead_open`. */
+static int32_t open_with(const lc_kem_shared_secret_t *secret, const uint8_t *box,
+                         size_t box_len) {
+    lc_aead_key_t key;
+    uint8_t plaintext[sizeof GREETING - 1];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status;
+    memset(&key, 0, sizeof key);
+    status = derive_aead_key(&key, secret);
+    if (status == LC_OK) {
+        status = lc_aead_open(&key, box, box_len, NULL, 0, plaintext, &plaintext_len);
+    }
+    lc_wipe(&key, sizeof key);
+    lc_wipe(plaintext, sizeof plaintext);
+    return status;
+}
+
+int main(void) {
+    lc_kem_decapsulation_key_t key;
+    lc_kem_encapsulation_key_t public_key;
+    lc_kem_encapsulation_key_t received;
+    uint8_t ciphertext[LC_KEM_CIPHERTEXT_LEN];
+    size_t ciphertext_len = sizeof ciphertext; /* in: capacity; out: bytes written */
+    lc_kem_shared_secret_t sender_secret;
+    lc_kem_shared_secret_t receiver_secret;
+    lc_kem_shared_secret_t other;
+    lc_aead_key_t aead_key;
+    uint8_t box[sizeof GREETING - 1 + LC_AEAD_OVERHEAD];
+    size_t box_len = sizeof box;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+    memset(&sender_secret, 0, sizeof sender_secret);
+    memset(&receiver_secret, 0, sizeof receiver_secret);
+    memset(&other, 0, sizeof other);
+    memset(&aead_key, 0, sizeof aead_key);
+
+    /* The receiver generates a key pair and publishes the encapsulation key (1216 bytes). */
+    TRY(lc_kem_generate_key(&key));
+    TRY(lc_kem_encapsulation_key(&key, &public_key));
+    if (sizeof public_key.bytes != 1216) {
+        fprintf(stderr, TASK ": unexpected public key size\n");
+        result = 1;
+        goto cleanup;
+    }
+
+    /* The sender gets the public key as bytes, creates a secret and a ciphertext (1120 bytes)
+     * for it, and sends the ciphertext. */
+    memcpy(received.bytes, public_key.bytes, sizeof received.bytes);
+    TRY(lc_kem_encapsulate(&received, ciphertext, &ciphertext_len, &sender_secret));
+    if (ciphertext_len != 1120) {
+        fprintf(stderr, TASK ": the ciphertext is %zu bytes, expected 1120\n", ciphertext_len);
+        result = 1;
+        goto cleanup;
+    }
+
+    /* The receiver recovers the same secret. */
+    TRY(lc_kem_decapsulate(&key, ciphertext, ciphertext_len, &receiver_secret));
+
+    /* The sender protects data with a key derived from its secret; the receiver opens it with a
+     * key derived from the secret it recovered. */
+    TRY(derive_aead_key(&aead_key, &sender_secret));
+    TRY(lc_aead_seal(&aead_key, BYTES(GREETING), NULL, 0, box, &box_len));
+    TRY(open_with(&receiver_secret, box, box_len));
+
+    /* A modified ciphertext is not an error here: it gives a different secret, and the mismatch
+     * shows up where the secret is used (`lc_aead_open` is rejected). */
+    ciphertext[0] ^= 1;
+    TRY(lc_kem_decapsulate(&key, ciphertext, ciphertext_len, &other));
+    EXPECT(open_with(&other, box, box_len), LC_ERROR_REJECTED);
+
+    /* A ciphertext of the wrong length is refused. */
+    EXPECT(lc_kem_decapsulate(&key, ciphertext, 5, &other), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    lc_wipe(&sender_secret, sizeof sender_secret);
+    lc_wipe(&receiver_secret, sizeof receiver_secret);
+    lc_wipe(&other, sizeof other);
+    lc_wipe(&aead_key, sizeof aead_key);
+    return result;
+}
+```
+
+## Send a shared secret to a public key (`encapsulate`), Go
+
+Source: `examples/encapsulate/go/main.go`
+
+```go
+// Task `encapsulate`: send a fresh shared secret to the holder of a public key (X-Wing) (Go).
+//
+// The same scenario as examples/encapsulate/rust/main.rs.
+//
+// Secrets: both shared secrets, the decapsulation key and every derived key (and Bytes copy) are
+// wiped before the program ends and nothing secret is printed. Shared secrets are never compared
+// with == or bytes.Equal: agreement is shown by using them (a box sealed under a key derived
+// from one opens under a key derived from the other).
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/kdf"
+	"lunecrypto/go/kem"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "encapsulate:", err)
+		os.Exit(1)
+	}
+}
+
+// aeadKey derives an AEAD key from a shared secret: the secret is not a key for one use.
+func aeadKey(secret *kem.SharedSecret) (*aead.Key, error) {
+	raw := secret.Bytes()
+	defer lunecrypto.Wipe(raw)
+	derived, err := kdf.Derive(raw, []byte("salt"), []byte("example v1 aead"), 32)
+	if err != nil {
+		return nil, err
+	}
+	defer lunecrypto.Wipe(derived)
+	return aead.KeyFromBytes(derived)
+}
+
+// openWith opens box under the key derived from secret and returns the error of aead.Open.
+func openWith(secret *kem.SharedSecret, box []byte) error {
+	key, err := aeadKey(secret)
+	if err != nil {
+		return err
+	}
+	defer key.Wipe()
+	plaintext, err := aead.Open(key, box, nil)
+	lunecrypto.Wipe(plaintext)
+	return err
+}
+
+func run() error {
+	// The receiver generates a key pair and publishes the encapsulation key (1216 bytes).
+	key, err := kem.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	public := key.EncapsulationKey()
+	if len(public.Bytes()) != 1216 {
+		return fmt.Errorf("the public key is %d bytes, expected 1216", len(public.Bytes()))
+	}
+
+	// The sender gets the public key as bytes, creates a secret and a ciphertext (1120 bytes)
+	// for it, and sends the ciphertext.
+	received, err := kem.EncapsulationKeyFromBytes(public.Bytes())
+	if err != nil {
+		return fmt.Errorf("EncapsulationKeyFromBytes: %w", err)
+	}
+	ciphertext, senderSecret, err := kem.Encapsulate(received)
+	if err != nil {
+		return fmt.Errorf("Encapsulate: %w", err)
+	}
+	defer senderSecret.Wipe()
+	if len(ciphertext) != 1120 {
+		return fmt.Errorf("the ciphertext is %d bytes, expected 1120", len(ciphertext))
+	}
+
+	// The receiver recovers the same secret.
+	receiverSecret, err := kem.Decapsulate(key, ciphertext)
+	if err != nil {
+		return fmt.Errorf("Decapsulate: %w", err)
+	}
+	defer receiverSecret.Wipe()
+
+	// The sender protects data with a key derived from its secret; the receiver opens it with a
+	// key derived from the secret it recovered.
+	sealKey, err := aeadKey(senderSecret)
+	if err != nil {
+		return fmt.Errorf("sender key: %w", err)
+	}
+	defer sealKey.Wipe()
+	sealed, err := aead.Seal(sealKey, []byte("hello"), nil)
+	if err != nil {
+		return fmt.Errorf("Seal: %w", err)
+	}
+	if err := openWith(receiverSecret, sealed); err != nil {
+		return fmt.Errorf("Open (receiver secret): %w", err)
+	}
+
+	// A modified ciphertext is not an error here: it gives a different secret, and the mismatch
+	// shows up where the secret is used (Open is ErrRejected).
+	modified := append([]byte(nil), ciphertext...)
+	modified[0] ^= 1
+	other, err := kem.Decapsulate(key, modified)
+	if err != nil {
+		return fmt.Errorf("Decapsulate (modified): %w", err)
+	}
+	defer other.Wipe()
+	if err := openWith(other, sealed); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a modified ciphertext gave %v, expected ErrRejected", err)
+	}
+
+	// A ciphertext of the wrong length is refused.
+	if _, err := kem.Decapsulate(key, make([]byte, 5)); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a short ciphertext gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("encapsulate: ok")
+	return nil
+}
+```
+
+## Send a shared secret to a public key (`encapsulate`), TypeScript
+
+Source: `examples/encapsulate/ts/main.ts`
+
+```ts
+// Task `encapsulate`: send a fresh shared secret to the holder of a public key (X-Wing) (TypeScript).
+//
+// The same scenario as examples/encapsulate/rust/main.rs.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) and every Uint8Array copy
+// of a secret (shared secrets, derived keys) is overwritten with fill(0) before the program
+// ends; nothing secret is printed. Shared secrets are never compared byte by byte: agreement is
+// shown by using them (a box sealed under a key derived from one opens under a key derived from
+// the other).
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`encapsulate: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('encapsulate: expected a LunecryptoError, but the call succeeded');
+}
+
+/** The secret is not a key for one use: derive one, then protect data with it. */
+function aeadKey(secret: Uint8Array): lc.XChaCha20Poly1305Key {
+  const derived = lc.kdfDerive(secret, encoder.encode('salt'), encoder.encode('example v1 aead'), 32);
+  secrets.push(derived);
+  const key = lc.XChaCha20Poly1305Key.fromBytes(derived);
+  objects.push(key);
+  return key;
+}
+
+try {
+  // The receiver generates a key pair and publishes the encapsulation key (1216 bytes).
+  const key = lc.kemGenerateKey();
+  objects.push(key);
+  const publicKey = lc.kemEncapsulationKey(key);
+  objects.push(publicKey);
+  const publicBytes = publicKey.toBytes();
+  check(publicBytes.length === 1216, `the public key is ${publicBytes.length} bytes`);
+
+  // The sender gets the public key as bytes, creates a secret and a ciphertext (1120 bytes)
+  // for it, and sends the ciphertext.
+  const received = lc.XWingEncapsulationKey.fromBytes(publicBytes);
+  objects.push(received);
+  const { ciphertext, sharedSecret: senderSecret } = lc.kemEncapsulate(received);
+  secrets.push(senderSecret);
+  check(ciphertext.length === 1120, `the ciphertext is ${ciphertext.length} bytes`);
+
+  // The receiver recovers the same secret.
+  const receiverSecret = lc.kemDecapsulate(key, ciphertext);
+  secrets.push(receiverSecret);
+
+  // The sender protects data with a key derived from its secret; the receiver opens it with a
+  // key derived from the secret it recovered (a mismatch would throw).
+  const none = new Uint8Array(0);
+  const sealed = lc.aeadSeal(aeadKey(senderSecret), encoder.encode('hello'), none);
+  secrets.push(lc.aeadOpen(aeadKey(receiverSecret), sealed, none));
+
+  // A modified ciphertext is not an error here: it gives a different secret, and the mismatch
+  // shows up where the secret is used (aeadOpen throws code 1, Rejected).
+  const modified = ciphertext.slice();
+  modified[0] ^= 1;
+  const other = lc.kemDecapsulate(key, modified);
+  secrets.push(other);
+  check(
+    codeOf(() => lc.aeadOpen(aeadKey(other), sealed, none)) === lc.ErrorCode.Rejected,
+    'a modified ciphertext must make aeadOpen fail with Rejected',
+  );
+
+  // A ciphertext of the wrong length is refused.
+  check(
+    codeOf(() => lc.kemDecapsulate(key, new Uint8Array(5))) === lc.ErrorCode.Rejected,
+    'a short ciphertext must be Rejected',
+  );
+  console.log('encapsulate: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
 ## Send a shared secret to a public key with ML-KEM (`encapsulate-mlkem`)
 
 Source: `examples/encapsulate-mlkem/rust/main.rs`
@@ -3137,6 +3877,427 @@ fn main() -> Result<(), Error> {
     assert_ne!(mlkem1024::decapsulate(&key, &modified)?, secret);
     println!("encapsulate-mlkem: ok");
     Ok(())
+}
+```
+
+## Send a shared secret to a public key with ML-KEM (`encapsulate-mlkem`), C
+
+Source: `examples/encapsulate-mlkem/c/main.c`
+
+```c
+/* Task `encapsulate-mlkem`: key encapsulation with plain ML-KEM, for a protocol that names it (C).
+ *
+ * The same scenario as examples/encapsulate-mlkem/rust/main.rs, with ML-KEM-768 and ML-KEM-1024.
+ *
+ * Secrets: every secret and decapsulation key is wiped with `lc_wipe` before exit and nothing
+ * secret is printed. Shared secrets are never compared with `memcmp` (not constant time):
+ * agreement is shown by using them (`agree` seals under a key derived from one and opens under a
+ * key derived from the other).
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "encapsulate-mlkem"
+#define SECRET_LEN 32
+#define GREETING "hello"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+/* Seals under a key derived from `sender` and opens under a key derived from `receiver`;
+ * returns the status of the open (`LC_OK` when the two secrets are equal). */
+static int32_t agree(const uint8_t sender[SECRET_LEN], const uint8_t receiver[SECRET_LEN]) {
+    lc_aead_key_t key;
+    uint8_t box[sizeof GREETING - 1 + LC_AEAD_OVERHEAD];
+    size_t box_len = sizeof box;
+    uint8_t plaintext[sizeof GREETING - 1];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status;
+    memset(&key, 0, sizeof key);
+    status = lc_kdf_derive(sender, SECRET_LEN, BYTES("salt"), BYTES("example v1 aead"),
+                           key.bytes, sizeof key.bytes);
+    if (status == LC_OK) {
+        status = lc_aead_seal(&key, BYTES(GREETING), NULL, 0, box, &box_len);
+    }
+    if (status == LC_OK) {
+        status = lc_kdf_derive(receiver, SECRET_LEN, BYTES("salt"), BYTES("example v1 aead"),
+                               key.bytes, sizeof key.bytes);
+    }
+    if (status == LC_OK) {
+        status = lc_aead_open(&key, box, box_len, NULL, 0, plaintext, &plaintext_len);
+    }
+    lc_wipe(&key, sizeof key);
+    lc_wipe(plaintext, sizeof plaintext);
+    return status;
+}
+
+int main(void) {
+    lc_kem_mlkem768_decapsulation_key_t key768;
+    lc_kem_mlkem768_encapsulation_key_t public768;
+    uint8_t ciphertext768[LC_KEM_MLKEM768_CIPHERTEXT_LEN];
+    size_t ciphertext768_len = sizeof ciphertext768;
+    lc_kem_mlkem768_shared_secret_t sender768;
+    lc_kem_mlkem768_shared_secret_t receiver768;
+    lc_kem_mlkem1024_decapsulation_key_t key1024;
+    lc_kem_mlkem1024_encapsulation_key_t public1024;
+    lc_kem_mlkem1024_encapsulation_key_t bad;
+    uint8_t ciphertext1024[LC_KEM_MLKEM1024_CIPHERTEXT_LEN];
+    size_t ciphertext1024_len = sizeof ciphertext1024;
+    lc_kem_mlkem1024_shared_secret_t sender1024;
+    lc_kem_mlkem1024_shared_secret_t receiver1024;
+    lc_kem_mlkem1024_shared_secret_t other;
+    int32_t status;
+    int result = 0;
+
+    memset(&key768, 0, sizeof key768);
+    memset(&sender768, 0, sizeof sender768);
+    memset(&receiver768, 0, sizeof receiver768);
+    memset(&key1024, 0, sizeof key1024);
+    memset(&sender1024, 0, sizeof sender1024);
+    memset(&receiver1024, 0, sizeof receiver1024);
+    memset(&other, 0, sizeof other);
+
+    /* ML-KEM-768: 1184-byte encapsulation key, 1088-byte ciphertext. */
+    TRY(lc_kem_mlkem768_generate_key(&key768));
+    TRY(lc_kem_mlkem768_encapsulation_key(&key768, &public768));
+    TRY(lc_kem_mlkem768_encapsulate(&public768, ciphertext768, &ciphertext768_len, &sender768));
+    TRY(lc_kem_mlkem768_decapsulate(&key768, ciphertext768, ciphertext768_len, &receiver768));
+    if (sizeof public768.bytes != 1184 || ciphertext768_len != 1088) {
+        fprintf(stderr, TASK ": unexpected ML-KEM-768 sizes\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(agree(sender768.bytes, receiver768.bytes));
+
+    /* ML-KEM-1024: 1568-byte encapsulation key, 1568-byte ciphertext. */
+    TRY(lc_kem_mlkem1024_generate_key(&key1024));
+    TRY(lc_kem_mlkem1024_encapsulation_key(&key1024, &public1024));
+    TRY(lc_kem_mlkem1024_encapsulate(&public1024, ciphertext1024, &ciphertext1024_len,
+                                     &sender1024));
+    TRY(lc_kem_mlkem1024_decapsulate(&key1024, ciphertext1024, ciphertext1024_len,
+                                     &receiver1024));
+    if (sizeof public1024.bytes != 1568 || ciphertext1024_len != 1568) {
+        fprintf(stderr, TASK ": unexpected ML-KEM-1024 sizes\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(agree(sender1024.bytes, receiver1024.bytes));
+
+    /* A key that is not valid is refused before anything is drawn. */
+    memset(bad.bytes, 0xff, sizeof bad.bytes);
+    EXPECT(lc_kem_mlkem1024_encapsulate(&bad, ciphertext1024, &ciphertext1024_len, &other),
+           LC_ERROR_REJECTED);
+
+    /* A modified ciphertext gives a different secret, not an error (implicit rejection). */
+    ciphertext1024[0] ^= 1;
+    TRY(lc_kem_mlkem1024_decapsulate(&key1024, ciphertext1024, sizeof ciphertext1024, &other));
+    EXPECT(agree(sender1024.bytes, other.bytes), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key768, sizeof key768);
+    lc_wipe(&sender768, sizeof sender768);
+    lc_wipe(&receiver768, sizeof receiver768);
+    lc_wipe(&key1024, sizeof key1024);
+    lc_wipe(&sender1024, sizeof sender1024);
+    lc_wipe(&receiver1024, sizeof receiver1024);
+    lc_wipe(&other, sizeof other);
+    return result;
+}
+```
+
+## Send a shared secret to a public key with ML-KEM (`encapsulate-mlkem`), Go
+
+Source: `examples/encapsulate-mlkem/go/main.go`
+
+```go
+// Task `encapsulate-mlkem`: key encapsulation with plain ML-KEM, for a protocol that names it (Go).
+//
+// The same scenario as examples/encapsulate-mlkem/rust/main.rs, with ML-KEM-768 and ML-KEM-1024.
+//
+// Secrets: every shared secret, decapsulation key and Bytes copy is wiped before the program
+// ends and nothing secret is printed. Shared secrets are never compared with == or bytes.Equal:
+// agreement is shown by using them (agree seals under a key derived from one and opens under a
+// key derived from the other).
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/kdf"
+	"lunecrypto/go/kem/mlkem1024"
+	"lunecrypto/go/kem/mlkem768"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "encapsulate-mlkem:", err)
+		os.Exit(1)
+	}
+}
+
+// secretBytes is what both ML-KEM shared secret types offer.
+type secretBytes interface{ Bytes() []byte }
+
+// aeadKey derives an AEAD key from a shared secret: the secret is not a key for one use.
+func aeadKey(secret secretBytes) (*aead.Key, error) {
+	raw := secret.Bytes()
+	defer lunecrypto.Wipe(raw)
+	derived, err := kdf.Derive(raw, []byte("salt"), []byte("example v1 aead"), 32)
+	if err != nil {
+		return nil, err
+	}
+	defer lunecrypto.Wipe(derived)
+	return aead.KeyFromBytes(derived)
+}
+
+// agree seals under a key derived from sender and opens under a key derived from receiver. It
+// returns nil when the two secrets are equal and the error of aead.Open otherwise.
+func agree(sender, receiver secretBytes) error {
+	sealKey, err := aeadKey(sender)
+	if err != nil {
+		return err
+	}
+	defer sealKey.Wipe()
+	sealed, err := aead.Seal(sealKey, []byte("hello"), nil)
+	if err != nil {
+		return err
+	}
+	openKey, err := aeadKey(receiver)
+	if err != nil {
+		return err
+	}
+	defer openKey.Wipe()
+	plaintext, err := aead.Open(openKey, sealed, nil)
+	lunecrypto.Wipe(plaintext)
+	return err
+}
+
+func run() error {
+	// ML-KEM-768: 1184-byte encapsulation key, 1088-byte ciphertext.
+	key768, err := mlkem768.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("mlkem768.GenerateKey: %w", err)
+	}
+	defer key768.Wipe()
+	public768 := key768.EncapsulationKey()
+	ciphertext768, sender768, err := mlkem768.Encapsulate(public768)
+	if err != nil {
+		return fmt.Errorf("mlkem768.Encapsulate: %w", err)
+	}
+	defer sender768.Wipe()
+	if len(public768.Bytes()) != 1184 || len(ciphertext768) != 1088 {
+		return fmt.Errorf("unexpected ML-KEM-768 sizes")
+	}
+	receiver768, err := mlkem768.Decapsulate(key768, ciphertext768)
+	if err != nil {
+		return fmt.Errorf("mlkem768.Decapsulate: %w", err)
+	}
+	defer receiver768.Wipe()
+	if err := agree(sender768, receiver768); err != nil {
+		return fmt.Errorf("ML-KEM-768 secrets differ: %w", err)
+	}
+
+	// ML-KEM-1024: 1568-byte encapsulation key, 1568-byte ciphertext.
+	key1024, err := mlkem1024.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("mlkem1024.GenerateKey: %w", err)
+	}
+	defer key1024.Wipe()
+	public1024 := key1024.EncapsulationKey()
+	ciphertext1024, sender1024, err := mlkem1024.Encapsulate(public1024)
+	if err != nil {
+		return fmt.Errorf("mlkem1024.Encapsulate: %w", err)
+	}
+	defer sender1024.Wipe()
+	if len(public1024.Bytes()) != 1568 || len(ciphertext1024) != 1568 {
+		return fmt.Errorf("unexpected ML-KEM-1024 sizes")
+	}
+	receiver1024, err := mlkem1024.Decapsulate(key1024, ciphertext1024)
+	if err != nil {
+		return fmt.Errorf("mlkem1024.Decapsulate: %w", err)
+	}
+	defer receiver1024.Wipe()
+	if err := agree(sender1024, receiver1024); err != nil {
+		return fmt.Errorf("ML-KEM-1024 secrets differ: %w", err)
+	}
+
+	// A key that is not valid is refused before anything is drawn.
+	bad, err := mlkem1024.EncapsulationKeyFromBytes(bytes.Repeat([]byte{0xff}, 1568))
+	if err != nil {
+		return fmt.Errorf("EncapsulationKeyFromBytes: %w", err)
+	}
+	if _, _, err := mlkem1024.Encapsulate(bad); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("an invalid key gave %v, expected ErrRejected", err)
+	}
+
+	// A modified ciphertext gives a different secret, not an error (implicit rejection).
+	modified := append([]byte(nil), ciphertext1024...)
+	modified[0] ^= 1
+	other, err := mlkem1024.Decapsulate(key1024, modified)
+	if err != nil {
+		return fmt.Errorf("Decapsulate (modified): %w", err)
+	}
+	defer other.Wipe()
+	if err := agree(sender1024, other); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a modified ciphertext gave %v, expected a different secret", err)
+	}
+	fmt.Println("encapsulate-mlkem: ok")
+	return nil
+}
+```
+
+## Send a shared secret to a public key with ML-KEM (`encapsulate-mlkem`), TypeScript
+
+Source: `examples/encapsulate-mlkem/ts/main.ts`
+
+```ts
+// Task `encapsulate-mlkem`: key encapsulation with plain ML-KEM, for a protocol that names it (TypeScript).
+//
+// The same scenario as examples/encapsulate-mlkem/rust/main.rs, with ML-KEM-768 and ML-KEM-1024.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) and every Uint8Array copy
+// of a secret (shared secrets, derived keys) is overwritten with fill(0) before the program
+// ends; nothing secret is printed. Shared secrets are never compared byte by byte: agreement is
+// shown by using them (agree seals under a key derived from one and opens under a key derived
+// from the other).
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`encapsulate-mlkem: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; 0 if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  return 0;
+}
+
+/** The secret is not a key for one use: derive one, then protect data with it. */
+function aeadKey(secret: Uint8Array): lc.XChaCha20Poly1305Key {
+  const derived = lc.kdfDerive(secret, encoder.encode('salt'), encoder.encode('example v1 aead'), 32);
+  secrets.push(derived);
+  const key = lc.XChaCha20Poly1305Key.fromBytes(derived);
+  objects.push(key);
+  return key;
+}
+
+/** Seals under a key derived from `sender`, opens under one derived from `receiver`; throws on a mismatch. */
+function agree(sender: Uint8Array, receiver: Uint8Array): void {
+  const none = new Uint8Array(0);
+  const sealed = lc.aeadSeal(aeadKey(sender), encoder.encode('hello'), none);
+  secrets.push(lc.aeadOpen(aeadKey(receiver), sealed, none));
+}
+
+try {
+  // ML-KEM-768: 1184-byte encapsulation key, 1088-byte ciphertext.
+  const key768 = lc.kemMlkem768GenerateKey();
+  objects.push(key768);
+  const public768 = lc.kemMlkem768EncapsulationKey(key768);
+  objects.push(public768);
+  const encapsulated768 = lc.kemMlkem768Encapsulate(public768);
+  secrets.push(encapsulated768.sharedSecret);
+  check(public768.toBytes().length === 1184, 'the ML-KEM-768 key must be 1184 bytes');
+  check(encapsulated768.ciphertext.length === 1088, 'the ML-KEM-768 ciphertext must be 1088 bytes');
+  const receiver768 = lc.kemMlkem768Decapsulate(key768, encapsulated768.ciphertext);
+  secrets.push(receiver768);
+  agree(encapsulated768.sharedSecret, receiver768);
+
+  // ML-KEM-1024: 1568-byte encapsulation key, 1568-byte ciphertext.
+  const key1024 = lc.kemMlkem1024GenerateKey();
+  objects.push(key1024);
+  const public1024 = lc.kemMlkem1024EncapsulationKey(key1024);
+  objects.push(public1024);
+  const encapsulated1024 = lc.kemMlkem1024Encapsulate(public1024);
+  secrets.push(encapsulated1024.sharedSecret);
+  check(public1024.toBytes().length === 1568, 'the ML-KEM-1024 key must be 1568 bytes');
+  check(encapsulated1024.ciphertext.length === 1568, 'the ML-KEM-1024 ciphertext must be 1568 bytes');
+  const receiver1024 = lc.kemMlkem1024Decapsulate(key1024, encapsulated1024.ciphertext);
+  secrets.push(receiver1024);
+  agree(encapsulated1024.sharedSecret, receiver1024);
+
+  // A key that is not valid is refused before anything is drawn.
+  const bad = lc.MlKem1024EncapsulationKey.fromBytes(new Uint8Array(1568).fill(0xff));
+  objects.push(bad);
+  check(
+    codeOf(() => lc.kemMlkem1024Encapsulate(bad)) === lc.ErrorCode.Rejected,
+    'an invalid key must be Rejected',
+  );
+
+  // A modified ciphertext gives a different secret, not an error (implicit rejection).
+  const modified = encapsulated1024.ciphertext.slice();
+  modified[0] ^= 1;
+  const other = lc.kemMlkem1024Decapsulate(key1024, modified);
+  secrets.push(other);
+  check(
+    codeOf(() => agree(encapsulated1024.sharedSecret, other)) === lc.ErrorCode.Rejected,
+    'a modified ciphertext must give a different secret',
+  );
+  console.log('encapsulate-mlkem: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 
@@ -3191,6 +4352,330 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Sign data with a key pair (post-quantum default) (`sign`), C
+
+Source: `examples/sign/c/main.c`
+
+```c
+/* Task `sign`: sign a message with the default post-quantum signature (ML-DSA-65) (C).
+ *
+ * The same scenario as examples/sign/rust/main.rs. The signer keeps the signing key; the
+ * verifier needs only the verifying key. A signature is `uint8_t` bytes with a length; the
+ * verifying key is a typed struct.
+ *
+ * Secrets: the signing keys are wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public; the one `memcmp` below compares two public
+ * signatures to show that signing is hedged.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign"
+#define MESSAGE "release v1.2.3"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_signing_key_t key;
+    lc_sign_signing_key_t other_key;
+    lc_sign_verifying_key_t verifying_key;
+    lc_sign_verifying_key_t other;
+    lc_sign_verifying_key_t received;
+    uint8_t signature[LC_SIGN_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    uint8_t second[LC_SIGN_SIGNATURE_LEN];
+    size_t second_len = sizeof second;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+    memset(&other_key, 0, sizeof other_key);
+
+    /* The signer keeps the signing key; the verifier needs only the verifying key. */
+    TRY(lc_sign_generate_key(&key));
+    TRY(lc_sign_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    /* An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
+     * Ed25519 (task sign-ed25519). */
+    if (signature_len != 3309 || sizeof verifying_key.bytes != 1952) {
+        fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* Signing is hedged: a second signature of the same message differs, and verifies too. */
+    TRY(lc_sign_sign(&key, BYTES(MESSAGE), second, &second_len));
+    if (second_len == signature_len && memcmp(signature, second, signature_len) == 0) {
+        fprintf(stderr, TASK ": two signatures of one message are equal\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_verify(&verifying_key, BYTES(MESSAGE), second, second_len));
+
+    /* A changed message, a changed signature or another key is refused, with no detail. */
+    EXPECT(lc_sign_verify(&verifying_key, BYTES("release v1.2.4"), signature, signature_len),
+           LC_ERROR_REJECTED);
+    TRY(lc_sign_generate_key(&other_key));
+    TRY(lc_sign_verifying_key(&other_key, &other));
+    EXPECT(lc_sign_verify(&other, BYTES(MESSAGE), signature, signature_len), LC_ERROR_REJECTED);
+
+    /* The default is exactly `lc_sign_mldsa65_*`: the two interoperate. */
+    TRY(lc_sign_mldsa65_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* Keys travel as bytes: rebuild the verifying key on the other side. */
+    memcpy(received.bytes, verifying_key.bytes, sizeof received.bytes);
+    TRY(lc_sign_verify(&received, BYTES(MESSAGE), signature, signature_len));
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    lc_wipe(&other_key, sizeof other_key);
+    return result;
+}
+```
+
+## Sign data with a key pair (post-quantum default) (`sign`), Go
+
+Source: `examples/sign/go/main.go`
+
+```go
+// Task `sign`: sign a message with the default post-quantum signature (ML-DSA-65) (Go).
+//
+// The same scenario as examples/sign/rust/main.rs. The signer keeps the signing key; the
+// verifier needs only the verifying key.
+//
+// Secrets: the signing keys are wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public; the one comparison of two signatures (bytes.Equal)
+// is of public values, to show that signing is hedged.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign"
+	"lunecrypto/go/sign/mldsa65"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// The signer keeps the signing key; the verifier needs only the verifying key.
+	key, err := sign.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey := key.VerifyingKey()
+
+	message := []byte("release v1.2.3")
+	signature, err := sign.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
+	// Ed25519 (task sign-ed25519).
+	if len(signature) != 3309 || len(verifyingKey.Bytes()) != 1952 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := sign.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// Signing is hedged: a second signature of the same message differs, and verifies too.
+	second, err := sign.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign (second): %w", err)
+	}
+	if bytes.Equal(signature, second) {
+		return fmt.Errorf("two signatures of one message are equal")
+	}
+	if err := sign.Verify(verifyingKey, message, second); err != nil {
+		return fmt.Errorf("Verify (second): %w", err)
+	}
+
+	// A changed message, a changed signature or another key is refused, with no detail.
+	if err := sign.Verify(verifyingKey, []byte("release v1.2.4"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	otherKey, err := sign.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (other): %w", err)
+	}
+	defer otherKey.Wipe()
+	if err := sign.Verify(otherKey.VerifyingKey(), message, signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("another key gave %v, expected ErrRejected", err)
+	}
+
+	// The default is exactly sign/mldsa65: the two interoperate.
+	if err := mldsa65.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("mldsa65.Verify: %w", err)
+	}
+	viaMldsa65, err := mldsa65.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("mldsa65.Sign: %w", err)
+	}
+	if err := sign.Verify(verifyingKey, message, viaMldsa65); err != nil {
+		return fmt.Errorf("Verify (mldsa65 signature): %w", err)
+	}
+
+	// Keys travel as bytes: rebuild the verifying key on the other side.
+	received, err := sign.VerifyingKeyFromBytes(verifyingKey.Bytes())
+	if err != nil {
+		return fmt.Errorf("VerifyingKeyFromBytes: %w", err)
+	}
+	if err := sign.Verify(received, message, signature); err != nil {
+		return fmt.Errorf("Verify (received key): %w", err)
+	}
+	fmt.Println("sign: ok")
+	return nil
+}
+```
+
+## Sign data with a key pair (post-quantum default) (`sign`), TypeScript
+
+Source: `examples/sign/ts/main.ts`
+
+```ts
+// Task `sign`: sign a message with the default post-quantum signature (ML-DSA-65) (TypeScript).
+//
+// The same scenario as examples/sign/rust/main.rs. The signer keeps the signing key; the
+// verifier needs only the verifying key. signVerify returns nothing and throws on a bad
+// signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public; the one comparison of
+// two signatures is of public values, to show that signing is hedged.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign: expected a LunecryptoError, but the call succeeded');
+}
+
+/** True when two public signatures are equal byte for byte. */
+function sameSignature(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  // The signer keeps the signing key; the verifier needs only the verifying key.
+  const key = lc.signGenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signVerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('release v1.2.3');
+  const signature = lc.signSign(key, message);
+  // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
+  // Ed25519 (task sign-ed25519).
+  check(signature.length === 3309, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 1952, 'the verifying key must be 1952 bytes');
+  lc.signVerify(verifyingKey, message, signature);
+
+  // Signing is hedged: a second signature of the same message differs, and verifies too.
+  const second = lc.signSign(key, message);
+  check(!sameSignature(signature, second), 'two signatures of one message are equal');
+  lc.signVerify(verifyingKey, message, second);
+
+  // A changed message, a changed signature or another key is refused, with no detail.
+  check(
+    codeOf(() => lc.signVerify(verifyingKey, encoder.encode('release v1.2.4'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  const otherKey = lc.signGenerateKey();
+  objects.push(otherKey);
+  const other = lc.signVerifyingKey(otherKey);
+  objects.push(other);
+  check(
+    codeOf(() => lc.signVerify(other, message, signature)) === lc.ErrorCode.Rejected,
+    'another key must be Rejected',
+  );
+
+  // The default is exactly signMldsa65*: the two interoperate.
+  lc.signMldsa65Verify(verifyingKey, message, signature);
+  lc.signVerify(verifyingKey, message, lc.signMldsa65Sign(key, message));
+
+  // Keys travel as bytes: rebuild the verifying key on the other side.
+  const received = lc.MlDsa65VerifyingKey.fromBytes(verifyingKey.toBytes());
+  objects.push(received);
+  lc.signVerify(received, message, signature);
+  console.log('sign: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
 ## Sign data with ML-DSA-87 (`sign-mldsa87`)
 
 Source: `examples/sign-mldsa87/rust/main.rs`
@@ -3225,6 +4710,262 @@ fn main() -> Result<(), Error> {
     );
     println!("sign-mldsa87: ok");
     Ok(())
+}
+```
+
+## Sign data with ML-DSA-87 (`sign-mldsa87`), C
+
+Source: `examples/sign-mldsa87/c/main.c`
+
+```c
+/* Task `sign-mldsa87`: sign a message with ML-DSA-87, for a policy that demands security
+ * category 5 or a protocol that names it (C).
+ *
+ * The same scenario as examples/sign-mldsa87/rust/main.rs.
+ *
+ * Secrets: the signing key is wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public; the one `memcmp` below compares two public
+ * signatures to show that signing is hedged.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign-mldsa87"
+#define MESSAGE "release v1.2.3"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_mldsa87_signing_key_t key;
+    lc_sign_mldsa87_verifying_key_t verifying_key;
+    uint8_t signature[LC_SIGN_MLDSA87_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    uint8_t second[LC_SIGN_MLDSA87_SIGNATURE_LEN];
+    size_t second_len = sizeof second;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+
+    TRY(lc_sign_mldsa87_generate_key(&key));
+    TRY(lc_sign_mldsa87_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_mldsa87_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    /* An ML-DSA-87 signature is 4627 bytes and a verifying key 2592. */
+    if (signature_len != 4627 || sizeof verifying_key.bytes != 2592) {
+        fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_mldsa87_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* Signing is hedged: a second signature differs, and verifies too. */
+    TRY(lc_sign_mldsa87_sign(&key, BYTES(MESSAGE), second, &second_len));
+    if (second_len == signature_len && memcmp(signature, second, signature_len) == 0) {
+        fprintf(stderr, TASK ": two signatures of one message are equal\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_mldsa87_verify(&verifying_key, BYTES(MESSAGE), second, second_len));
+
+    /* A changed message is refused, with no detail. */
+    EXPECT(lc_sign_mldsa87_verify(&verifying_key, BYTES("release v1.2.4"), signature,
+                                  signature_len),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    return result;
+}
+```
+
+## Sign data with ML-DSA-87 (`sign-mldsa87`), Go
+
+Source: `examples/sign-mldsa87/go/main.go`
+
+```go
+// Task `sign-mldsa87`: sign a message with ML-DSA-87, for a policy that demands security
+// category 5 or a protocol that names it (Go).
+//
+// The same scenario as examples/sign-mldsa87/rust/main.rs.
+//
+// Secrets: the signing key is wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public; the one comparison of two signatures (bytes.Equal)
+// is of public values, to show that signing is hedged.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign/mldsa87"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign-mldsa87:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := mldsa87.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey := key.VerifyingKey()
+
+	message := []byte("release v1.2.3")
+	signature, err := mldsa87.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// An ML-DSA-87 signature is 4627 bytes and a verifying key 2592.
+	if len(signature) != 4627 || len(verifyingKey.Bytes()) != 2592 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := mldsa87.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// Signing is hedged: a second signature differs, and verifies too.
+	second, err := mldsa87.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign (second): %w", err)
+	}
+	if bytes.Equal(signature, second) {
+		return fmt.Errorf("two signatures of one message are equal")
+	}
+	if err := mldsa87.Verify(verifyingKey, message, second); err != nil {
+		return fmt.Errorf("Verify (second): %w", err)
+	}
+
+	// A changed message is refused, with no detail.
+	if err := mldsa87.Verify(verifyingKey, []byte("release v1.2.4"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("sign-mldsa87: ok")
+	return nil
+}
+```
+
+## Sign data with ML-DSA-87 (`sign-mldsa87`), TypeScript
+
+Source: `examples/sign-mldsa87/ts/main.ts`
+
+```ts
+// Task `sign-mldsa87`: sign a message with ML-DSA-87, for a policy that demands security
+// category 5 or a protocol that names it (TypeScript).
+//
+// The same scenario as examples/sign-mldsa87/rust/main.rs. signMldsa87Verify returns nothing
+// and throws on a bad signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public; the one comparison of
+// two signatures is of public values, to show that signing is hedged.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign-mldsa87: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign-mldsa87: expected a LunecryptoError, but the call succeeded');
+}
+
+/** True when two public signatures are equal byte for byte. */
+function sameSignature(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const key = lc.signMldsa87GenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signMldsa87VerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('release v1.2.3');
+  const signature = lc.signMldsa87Sign(key, message);
+  // An ML-DSA-87 signature is 4627 bytes and a verifying key 2592.
+  check(signature.length === 4627, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 2592, 'the verifying key must be 2592 bytes');
+  lc.signMldsa87Verify(verifyingKey, message, signature);
+
+  // Signing is hedged: a second signature differs, and verifies too.
+  const second = lc.signMldsa87Sign(key, message);
+  check(!sameSignature(signature, second), 'two signatures of one message are equal');
+  lc.signMldsa87Verify(verifyingKey, message, second);
+
+  // A changed message is refused, with no detail.
+  check(
+    codeOf(() => lc.signMldsa87Verify(verifyingKey, encoder.encode('release v1.2.4'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  console.log('sign-mldsa87: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 
@@ -3270,6 +5011,271 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Sign data with Ed25519 (`sign-ed25519`), C
+
+Source: `examples/sign-ed25519/c/main.c`
+
+```c
+/* Task `sign-ed25519`: sign a message with Ed25519 and verify it (C).
+ *
+ * The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
+ * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+ *
+ * Secrets: the signing keys are wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public and never compared.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign-ed25519"
+#define MESSAGE "release v1.2.3"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_ed25519_signing_key_t key;
+    lc_sign_ed25519_signing_key_t other_key;
+    lc_sign_ed25519_verifying_key_t verifying_key;
+    lc_sign_ed25519_verifying_key_t other;
+    lc_sign_ed25519_verifying_key_t received;
+    uint8_t signature[LC_SIGN_ED25519_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+    memset(&other_key, 0, sizeof other_key);
+
+    /* The signer keeps the signing key; the verifier needs only the verifying key. */
+    TRY(lc_sign_ed25519_generate_key(&key));
+    TRY(lc_sign_ed25519_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_ed25519_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    /* An Ed25519 signature is 64 bytes and a verifying key 32. */
+    if (signature_len != 64 || sizeof verifying_key.bytes != 32) {
+        fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_ed25519_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* A changed message, a changed signature or another key is refused, with no detail. */
+    EXPECT(lc_sign_ed25519_verify(&verifying_key, BYTES("release v1.2.4"), signature,
+                                  signature_len),
+           LC_ERROR_REJECTED);
+    TRY(lc_sign_ed25519_generate_key(&other_key));
+    TRY(lc_sign_ed25519_verifying_key(&other_key, &other));
+    EXPECT(lc_sign_ed25519_verify(&other, BYTES(MESSAGE), signature, signature_len),
+           LC_ERROR_REJECTED);
+
+    /* Keys travel as bytes: rebuild the verifying key on the other side. */
+    memcpy(received.bytes, verifying_key.bytes, sizeof received.bytes);
+    TRY(lc_sign_ed25519_verify(&received, BYTES(MESSAGE), signature, signature_len));
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    lc_wipe(&other_key, sizeof other_key);
+    return result;
+}
+```
+
+## Sign data with Ed25519 (`sign-ed25519`), Go
+
+Source: `examples/sign-ed25519/go/main.go`
+
+```go
+// Task `sign-ed25519`: sign a message with Ed25519 and verify it (Go).
+//
+// The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
+// package sign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+//
+// Secrets: the signing keys are wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public and never compared.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign/ed25519"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign-ed25519:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// The signer keeps the signing key; the verifier needs only the verifying key.
+	key, err := ed25519.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey := key.VerifyingKey()
+
+	message := []byte("release v1.2.3")
+	signature, err := ed25519.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// An Ed25519 signature is 64 bytes and a verifying key 32.
+	if len(signature) != 64 || len(verifyingKey.Bytes()) != 32 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := ed25519.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// A changed message, a changed signature or another key is refused, with no detail.
+	if err := ed25519.Verify(verifyingKey, []byte("release v1.2.4"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	otherKey, err := ed25519.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (other): %w", err)
+	}
+	defer otherKey.Wipe()
+	if err := ed25519.Verify(otherKey.VerifyingKey(), message, signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("another key gave %v, expected ErrRejected", err)
+	}
+
+	// Keys travel as bytes: rebuild the verifying key on the other side.
+	received, err := ed25519.VerifyingKeyFromBytes(verifyingKey.Bytes())
+	if err != nil {
+		return fmt.Errorf("VerifyingKeyFromBytes: %w", err)
+	}
+	if err := ed25519.Verify(received, message, signature); err != nil {
+		return fmt.Errorf("Verify (received key): %w", err)
+	}
+	fmt.Println("sign-ed25519: ok")
+	return nil
+}
+```
+
+## Sign data with Ed25519 (`sign-ed25519`), TypeScript
+
+Source: `examples/sign-ed25519/ts/main.ts`
+
+```ts
+// Task `sign-ed25519`: sign a message with Ed25519 and verify it (TypeScript).
+//
+// The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
+// signSign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+// signEd25519Verify returns nothing and throws on a bad signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public and never compared.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign-ed25519: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign-ed25519: expected a LunecryptoError, but the call succeeded');
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  // The signer keeps the signing key; the verifier needs only the verifying key.
+  const key = lc.signEd25519GenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signEd25519VerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('release v1.2.3');
+  const signature = lc.signEd25519Sign(key, message);
+  // An Ed25519 signature is 64 bytes and a verifying key 32.
+  check(signature.length === 64, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 32, 'the verifying key must be 32 bytes');
+  lc.signEd25519Verify(verifyingKey, message, signature);
+
+  // A changed message, a changed signature or another key is refused, with no detail.
+  check(
+    codeOf(() => lc.signEd25519Verify(verifyingKey, encoder.encode('release v1.2.4'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  const otherKey = lc.signEd25519GenerateKey();
+  objects.push(otherKey);
+  const other = lc.signEd25519VerifyingKey(otherKey);
+  objects.push(other);
+  check(
+    codeOf(() => lc.signEd25519Verify(other, message, signature)) === lc.ErrorCode.Rejected,
+    'another key must be Rejected',
+  );
+
+  // Keys travel as bytes: rebuild the verifying key on the other side.
+  const received = lc.Ed25519VerifyingKey.fromBytes(verifyingKey.toBytes());
+  objects.push(received);
+  lc.signEd25519Verify(received, message, signature);
+  console.log('sign-ed25519: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
 ## Agree a shared secret with X25519 (`agree-x25519`)
 
 Source: `examples/agree-x25519/rust/main.rs`
@@ -3306,6 +5312,345 @@ fn main() -> Result<(), Error> {
     );
     println!("agree-x25519: ok");
     Ok(())
+}
+```
+
+## Agree a shared secret with X25519 (`agree-x25519`), C
+
+Source: `examples/agree-x25519/c/main.c`
+
+```c
+/* Task `agree-x25519`: two parties compute the same X25519 shared secret (C).
+ *
+ * The same scenario as examples/agree-x25519/rust/main.rs. X25519 authenticates nobody: use it
+ * only with public keys you have authenticated, and run the secret through a KDF before use.
+ *
+ * Secrets: the secret keys, the raw shared secrets and the session keys are wiped with `lc_wipe`
+ * before exit and nothing secret is printed. Shared secrets and session keys are never compared
+ * with `memcmp` (not constant time): agreement is shown by using the keys (a box sealed under
+ * Alice's session key opens under Bob's).
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "agree-x25519"
+#define INFO_PREFIX "example v1 session "
+#define GREETING "hello"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+/* The raw secret is not a key: derive one, binding both public keys. */
+static int32_t session_key(lc_aead_key_t *key, const lc_kex_x25519_shared_secret_t *shared,
+                           const lc_kex_x25519_public_key_t *alice_public,
+                           const lc_kex_x25519_public_key_t *bob_public) {
+    uint8_t info[sizeof INFO_PREFIX - 1 + 2 * LC_KEX_X25519_PUBLIC_KEY_LEN];
+    memcpy(info, INFO_PREFIX, sizeof INFO_PREFIX - 1);
+    memcpy(info + sizeof INFO_PREFIX - 1, alice_public->bytes, sizeof alice_public->bytes);
+    memcpy(info + sizeof INFO_PREFIX - 1 + sizeof alice_public->bytes, bob_public->bytes,
+           sizeof bob_public->bytes);
+    return lc_kdf_derive(shared->bytes, sizeof shared->bytes, BYTES("salt"), info, sizeof info,
+                         key->bytes, sizeof key->bytes);
+}
+
+int main(void) {
+    lc_kex_x25519_secret_key_t alice;
+    lc_kex_x25519_secret_key_t bob;
+    lc_kex_x25519_public_key_t alice_public;
+    lc_kex_x25519_public_key_t bob_public;
+    lc_kex_x25519_public_key_t weak;
+    lc_kex_x25519_shared_secret_t alice_shared;
+    lc_kex_x25519_shared_secret_t bob_shared;
+    lc_aead_key_t alice_key;
+    lc_aead_key_t bob_key;
+    uint8_t box[sizeof GREETING - 1 + LC_AEAD_OVERHEAD];
+    size_t box_len = sizeof box;
+    uint8_t plaintext[sizeof GREETING - 1];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status;
+    int result = 0;
+
+    memset(&alice, 0, sizeof alice);
+    memset(&bob, 0, sizeof bob);
+    memset(&alice_shared, 0, sizeof alice_shared);
+    memset(&bob_shared, 0, sizeof bob_shared);
+    memset(&alice_key, 0, sizeof alice_key);
+    memset(&bob_key, 0, sizeof bob_key);
+    memset(plaintext, 0, sizeof plaintext);
+
+    /* Each side keeps its secret key and sends its public key to the other. */
+    TRY(lc_kex_x25519_generate_key(&alice));
+    TRY(lc_kex_x25519_generate_key(&bob));
+    TRY(lc_kex_x25519_public_key(&alice, &alice_public));
+    TRY(lc_kex_x25519_public_key(&bob, &bob_public));
+
+    TRY(lc_kex_x25519_diffie_hellman(&alice, &bob_public, &alice_shared));
+    TRY(lc_kex_x25519_diffie_hellman(&bob, &alice_public, &bob_shared));
+
+    /* Both sides derive the session key the same way; a box sealed by Alice opens for Bob only
+     * when the two shared secrets are equal. */
+    TRY(session_key(&alice_key, &alice_shared, &alice_public, &bob_public));
+    TRY(session_key(&bob_key, &bob_shared, &alice_public, &bob_public));
+    TRY(lc_aead_seal(&alice_key, BYTES(GREETING), NULL, 0, box, &box_len));
+    TRY(lc_aead_open(&bob_key, box, box_len, NULL, 0, plaintext, &plaintext_len));
+
+    /* A public key of small order is refused, with no detail. */
+    memset(weak.bytes, 0, sizeof weak.bytes);
+    EXPECT(lc_kex_x25519_diffie_hellman(&alice, &weak, &bob_shared), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&alice, sizeof alice);
+    lc_wipe(&bob, sizeof bob);
+    lc_wipe(&alice_shared, sizeof alice_shared);
+    lc_wipe(&bob_shared, sizeof bob_shared);
+    lc_wipe(&alice_key, sizeof alice_key);
+    lc_wipe(&bob_key, sizeof bob_key);
+    lc_wipe(plaintext, sizeof plaintext);
+    return result;
+}
+```
+
+## Agree a shared secret with X25519 (`agree-x25519`), Go
+
+Source: `examples/agree-x25519/go/main.go`
+
+```go
+// Task `agree-x25519`: two parties compute the same X25519 shared secret (Go).
+//
+// The same scenario as examples/agree-x25519/rust/main.rs. X25519 authenticates nobody: use it
+// only with public keys you have authenticated, and run the secret through a KDF before use.
+//
+// Secrets: the secret keys, the raw shared secrets, the session keys and every Bytes copy are
+// wiped before the program ends and nothing secret is printed. Shared secrets and session keys
+// are never compared with == or bytes.Equal: agreement is shown by using the keys (a box sealed
+// under Alice's session key opens under Bob's).
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/kdf"
+	"lunecrypto/go/kex/x25519"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "agree-x25519:", err)
+		os.Exit(1)
+	}
+}
+
+// sessionKey turns the raw shared secret into an AEAD key, binding both public keys. The raw
+// secret is not a key.
+func sessionKey(shared *x25519.SharedSecret, alicePublic, bobPublic *x25519.PublicKey) (*aead.Key, error) {
+	info := append([]byte("example v1 session "), alicePublic.Bytes()...)
+	info = append(info, bobPublic.Bytes()...)
+	raw := shared.Bytes()
+	defer lunecrypto.Wipe(raw)
+	derived, err := kdf.Derive(raw, []byte("salt"), info, 32)
+	if err != nil {
+		return nil, err
+	}
+	defer lunecrypto.Wipe(derived)
+	return aead.KeyFromBytes(derived)
+}
+
+func run() error {
+	// Each side keeps its secret key and sends its public key to the other.
+	alice, err := x25519.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (alice): %w", err)
+	}
+	defer alice.Wipe()
+	bob, err := x25519.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (bob): %w", err)
+	}
+	defer bob.Wipe()
+	alicePublic := alice.PublicKey()
+	bobPublic := bob.PublicKey()
+
+	aliceShared, err := x25519.DiffieHellman(alice, bobPublic)
+	if err != nil {
+		return fmt.Errorf("DiffieHellman (alice): %w", err)
+	}
+	defer aliceShared.Wipe()
+	bobShared, err := x25519.DiffieHellman(bob, alicePublic)
+	if err != nil {
+		return fmt.Errorf("DiffieHellman (bob): %w", err)
+	}
+	defer bobShared.Wipe()
+
+	// Both sides derive the session key the same way; a box sealed by Alice opens for Bob only
+	// when the two shared secrets are equal.
+	aliceKey, err := sessionKey(aliceShared, alicePublic, bobPublic)
+	if err != nil {
+		return fmt.Errorf("alice's session key: %w", err)
+	}
+	defer aliceKey.Wipe()
+	bobKey, err := sessionKey(bobShared, alicePublic, bobPublic)
+	if err != nil {
+		return fmt.Errorf("bob's session key: %w", err)
+	}
+	defer bobKey.Wipe()
+	sealed, err := aead.Seal(aliceKey, []byte("hello"), nil)
+	if err != nil {
+		return fmt.Errorf("Seal: %w", err)
+	}
+	plaintext, err := aead.Open(bobKey, sealed, nil)
+	if err != nil {
+		return fmt.Errorf("Open (bob's session key): %w", err)
+	}
+	lunecrypto.Wipe(plaintext)
+
+	// A public key of small order is refused, with no detail.
+	weak, err := x25519.PublicKeyFromBytes(make([]byte, 32))
+	if err != nil {
+		return fmt.Errorf("PublicKeyFromBytes: %w", err)
+	}
+	if _, err := x25519.DiffieHellman(alice, weak); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a small-order key gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("agree-x25519: ok")
+	return nil
+}
+```
+
+## Agree a shared secret with X25519 (`agree-x25519`), TypeScript
+
+Source: `examples/agree-x25519/ts/main.ts`
+
+```ts
+// Task `agree-x25519`: two parties compute the same X25519 shared secret (TypeScript).
+//
+// The same scenario as examples/agree-x25519/rust/main.rs. X25519 authenticates nobody: use it
+// only with public keys you have authenticated, and run the secret through a KDF before use.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) and every Uint8Array copy
+// of a secret (raw shared secrets, session keys) is overwritten with fill(0) before the program
+// ends; nothing secret is printed. Shared secrets and session keys are never compared byte by
+// byte: agreement is shown by using the keys (a box sealed under Alice's session key opens
+// under Bob's).
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`agree-x25519: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('agree-x25519: expected a LunecryptoError, but the call succeeded');
+}
+
+/** The raw secret is not a key: derive one, binding both public keys. */
+function sessionKey(shared: Uint8Array, info: Uint8Array): lc.XChaCha20Poly1305Key {
+  const derived = lc.kdfDerive(shared, encoder.encode('salt'), info, 32);
+  secrets.push(derived);
+  const key = lc.XChaCha20Poly1305Key.fromBytes(derived);
+  objects.push(key);
+  return key;
+}
+
+try {
+  // Each side keeps its secret key and sends its public key to the other.
+  const alice = lc.kexX25519GenerateKey();
+  objects.push(alice);
+  const bob = lc.kexX25519GenerateKey();
+  objects.push(bob);
+  const alicePublic = lc.kexX25519PublicKey(alice);
+  objects.push(alicePublic);
+  const bobPublic = lc.kexX25519PublicKey(bob);
+  objects.push(bobPublic);
+
+  const aliceShared = lc.kexX25519DiffieHellman(alice, bobPublic);
+  secrets.push(aliceShared);
+  const bobShared = lc.kexX25519DiffieHellman(bob, alicePublic);
+  secrets.push(bobShared);
+
+  // Both sides derive the session key the same way, binding both public keys; a box sealed by
+  // Alice opens for Bob only when the two shared secrets are equal (a mismatch would throw).
+  const prefix = encoder.encode('example v1 session ');
+  const info = new Uint8Array(prefix.length + 64);
+  info.set(prefix, 0);
+  info.set(alicePublic.toBytes(), prefix.length);
+  info.set(bobPublic.toBytes(), prefix.length + 32);
+  const none = new Uint8Array(0);
+  const sealed = lc.aeadSeal(sessionKey(aliceShared, info), encoder.encode('hello'), none);
+  secrets.push(lc.aeadOpen(sessionKey(bobShared, info), sealed, none));
+
+  // A public key of small order is refused, with no detail.
+  const weak = lc.X25519PublicKey.fromBytes(new Uint8Array(32));
+  objects.push(weak);
+  check(
+    codeOf(() => lc.kexX25519DiffieHellman(alice, weak)) === lc.ErrorCode.Rejected,
+    'a small-order key must be Rejected',
+  );
+  console.log('agree-x25519: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 
@@ -3387,6 +5732,130 @@ fn main() -> Result<(), Error> {
     assert_eq!(Error::from_code(2), Some(Error::Rng));
     println!("secrets-and-errors: ok");
     Ok(())
+}
+```
+
+## Handle secrets and errors (`secrets-and-errors`), C
+
+Source: `examples/secrets-and-errors/c/main.c`
+
+```c
+/* Task `secrets-and-errors`: handle secrets and the error type (C).
+ *
+ * The same scenario as examples/secrets-and-errors/rust/main.rs. Every function returns an
+ * `int32_t` status: exactly `LC_OK` (0) or an error code, never anything else. The code maps to
+ * a fixed message with `lc_error_message` (static text, never freed). Do not branch on causes:
+ * a wrong key, a wrong `aad` and a damaged box all give the same `LC_ERROR_REJECTED`, and there
+ * is no other signal to look for.
+ *
+ * Secrets: a key is a plain struct of bytes, so C cannot stop you printing it: never pass one to
+ * `printf`, a log or a debugger helper. This example wipes the key and the plaintext with
+ * `lc_wipe` (a write the compiler may not remove) and prints only the error code and message.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "secrets-and-errors"
+#define GREETING "hello"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_aead_key_t key;
+    uint8_t sealed[sizeof GREETING - 1 + LC_AEAD_OVERHEAD];
+    size_t sealed_len = sizeof sealed; /* in: capacity of `sealed`; out: bytes written */
+    uint8_t plaintext[sizeof GREETING - 1];
+    size_t plaintext_len = sizeof plaintext;
+    const char *message;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+    memset(plaintext, 0, sizeof plaintext);
+
+    TRY(lc_aead_generate_key(&key));
+    TRY(lc_aead_seal(&key, BYTES(GREETING), NULL, 0, sealed, &sealed_len));
+
+    /* The plaintext is a caller buffer: wipe it when done (below). */
+    TRY(lc_aead_open(&key, sealed, sealed_len, NULL, 0, plaintext, &plaintext_len));
+
+    /* Errors have fixed numeric codes and messages. Open with the wrong aad is
+     * `LC_ERROR_REJECTED` (1): a wrong key, a wrong aad and a damaged box all give this one
+     * code, so do not try to tell the causes apart, and do not retry with other inputs to find
+     * out. */
+    plaintext_len = sizeof plaintext;
+    status = lc_aead_open(&key, sealed, sealed_len, BYTES("other aad"), plaintext, &plaintext_len);
+    if (status != LC_ERROR_REJECTED) {
+        result = unexpected("lc_aead_open (wrong aad)", status, LC_ERROR_REJECTED);
+        goto cleanup;
+    }
+    message = lc_error_message(status);
+    if (status != 1 || message == NULL || strcmp(message, "rejected") != 0) {
+        fprintf(stderr, TASK ": code %d, message \"%s\"; expected 1 and \"rejected\"\n",
+                (int)status, message != NULL ? message : "(null)");
+        result = 1;
+        goto cleanup;
+    }
+
+    /* The codes and messages are fixed: `lc_error_message` answers NULL for a code the library
+     * does not define (0 is success). */
+    message = lc_error_message(LC_ERROR_RNG);
+    if (message == NULL || strcmp(message, "randomness source failed") != 0) {
+        fprintf(stderr, TASK ": unexpected message for code %d\n", LC_ERROR_RNG);
+        result = 1;
+        goto cleanup;
+    }
+    if (lc_error_message(LC_OK) != NULL) {
+        fprintf(stderr, TASK ": code 0 must have no message\n");
+        result = 1;
+        goto cleanup;
+    }
+    printf(TASK ": ok (code %d: %s)\n", (int)LC_ERROR_REJECTED,
+           lc_error_message(LC_ERROR_REJECTED));
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    lc_wipe(plaintext, sizeof plaintext);
+    return result;
 }
 ```
 
