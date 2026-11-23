@@ -1,18 +1,40 @@
 //! Every exported `lc_*` function. The only module tree in the workspace that may contain
 //! `unsafe` (D15).
+//!
+//! Every pointer rule of the buffer protocol (D60 B1–B9) lives in the private helpers of
+//! this file: `input` (byte inputs), `read_struct` (typed inputs, read by copy),
+//! `out_struct` and `write_struct` (typed outputs), and `OutBuf` with `with_out`
+//! (library-sized byte outputs). Each exported function only validates through them,
+//! calls the facade, then writes through them.
 #![allow(unsafe_code)]
 
 use core::ffi::{CStr, c_char};
+use core::mem::{align_of, size_of};
 
 use lunecrypto::Error;
+use zeroize::Zeroize;
 
-/// Success status. Every other status is an `Error::code()`.
+pub mod aead;
+pub mod kdf;
+pub mod kem;
+pub mod password;
+pub mod sealed;
+pub mod types;
+
+#[cfg(test)]
+mod tests;
+
+/// Success status. Every other status is an error code: `LC_ERROR_REJECTED`,
+/// `LC_ERROR_RNG` or `LC_ERROR_INVALID_PARAMETER`.
 pub const LC_OK: i32 = 0;
-/// `Error::Rejected`: input from outside was refused.
+/// Input from outside was refused: a failed decrypt or verify, a malformed box, key or
+/// ciphertext. Deliberately carries no cause.
 pub const LC_ERROR_REJECTED: i32 = 1;
-/// `Error::Rng`: the randomness source failed.
+/// The operating system's randomness source failed; nothing was produced.
 pub const LC_ERROR_RNG: i32 = 2;
-/// `Error::InvalidParameter`: a caller-chosen parameter is out of range.
+/// A caller mistake: a NULL pointer where one is not allowed, an output buffer that is
+/// too small, or a caller-chosen length out of range. Never returned for bytes received
+/// from a peer.
 pub const LC_ERROR_INVALID_PARAMETER: i32 = 3;
 
 /// The static message of an error code, as a NUL-terminated string. Each text equals the
@@ -30,12 +52,14 @@ const fn message(error: Error) -> &'static CStr {
 /// The message of the status `code` as a static NUL-terminated string, or NULL when
 /// `code` is 0 or not a known error code.
 ///
+/// # Safety
+///
+/// No pointer arguments. The returned pointer is valid for the life of the program and
+/// must not be written through or freed.
+///
 /// # Errors
 ///
 /// Never fails; NULL is the "no such code" answer.
-///
-/// The returned pointer is valid for the life of the program and must not be written
-/// through or freed.
 #[unsafe(no_mangle)]
 pub extern "C" fn lc_error_message(code: i32) -> *const c_char {
     match Error::from_code(code) {
@@ -44,46 +68,210 @@ pub extern "C" fn lc_error_message(code: i32) -> *const c_char {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use core::ffi::CStr;
+/// Overwrites the `n` bytes at `p` with zeros, in a way the compiler does not remove.
+/// Use it on key structs and plaintext buffers once they are no longer needed. `p` NULL
+/// or `n` 0 is a no-op, and so is `n` larger than `PTRDIFF_MAX`.
+///
+/// # Safety
+///
+/// If `p` is not NULL and `n` is not 0, `p` must be valid for writes of `n` bytes, and no
+/// other thread may access those bytes during the call.
+///
+/// # Errors
+///
+/// None; the function returns nothing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_wipe(p: *mut core::ffi::c_void, n: usize) {
+    if p.is_null() || n == 0 || isize::try_from(n).is_err() {
+        return;
+    }
+    // SAFETY: `p` is non-NULL, the caller guarantees `n` writable bytes not accessed by
+    // anyone else during the call, and `n <= isize::MAX`.
+    let bytes = unsafe { core::slice::from_raw_parts_mut(p.cast::<u8>(), n) };
+    bytes.zeroize();
+}
 
-    use super::*;
+/// The status of a result: `LC_OK` or the error's code. The only way a status is made, so
+/// every function returns exactly 0 or an `Error::code()` (D60).
+pub(crate) const fn status(result: Result<(), Error>) -> i32 {
+    match result {
+        Ok(()) => LC_OK,
+        Err(error) => error.code(),
+    }
+}
 
-    fn text(code: i32) -> Option<String> {
-        let ptr = lc_error_message(code);
-        if ptr.is_null() {
-            return None;
+/// A byte input `(ptr, len)` (D60 B1): NULL only with `len == 0`; `len > isize::MAX` is
+/// refused. The slice borrows caller memory for the call only; the caller of this helper
+/// must not use it after the first write to an output.
+///
+/// # Safety
+///
+/// If `ptr` is not NULL and `len` is not 0, `ptr` must be valid for reads of `len` bytes
+/// for `'a`, and no one may write those bytes while the slice is used.
+pub(crate) unsafe fn input<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], Error> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() || isize::try_from(len).is_err() {
+        return Err(Error::InvalidParameter);
+    }
+    // SAFETY: `ptr` is non-NULL, the caller guarantees `len` readable bytes not written
+    // while the slice lives, and `len <= isize::MAX` (the `from_raw_parts` precondition;
+    // the element size is 1).
+    Ok(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+/// A typed input struct (D60 B2), read by copy so no borrow of caller memory survives.
+/// Secret struct types zeroize the copy when it drops (see `types`).
+///
+/// # Safety
+///
+/// If `p` is not NULL it must be valid for reads of `size_of::<T>()` bytes, and those
+/// bytes must be a valid `T` (true for every `types` struct: a byte array).
+pub(crate) unsafe fn read_struct<T>(p: *const T) -> Result<T, Error> {
+    const { assert!(align_of::<T>() == 1) };
+    if p.is_null() {
+        return Err(Error::InvalidParameter);
+    }
+    // SAFETY: `p` is non-NULL and readable for `size_of::<T>()` bytes (caller); `T` has
+    // alignment 1 (asserted at compile time), so `read_unaligned` is exact.
+    Ok(unsafe { core::ptr::read_unaligned(p) })
+}
+
+/// A typed output struct pointer (D60 B2): must not be NULL. Checked before any work, so a
+/// NULL output never costs a key generation.
+pub(crate) fn out_struct<T>(p: *mut T) -> Result<*mut T, Error> {
+    if p.is_null() {
+        Err(Error::InvalidParameter)
+    } else {
+        Ok(p)
+    }
+}
+
+/// Writes `bytes` into the output struct `p` (D60 B4, B5): only on success, after every
+/// input is consumed, by `ptr::copy`, without forming a reference to caller memory.
+///
+/// # Safety
+///
+/// `p` must come from `out_struct` (non-NULL) and be valid for writes of
+/// `size_of::<T>()` bytes.
+pub(crate) unsafe fn write_struct<T, const N: usize>(p: *mut T, bytes: &[u8; N]) {
+    const { assert!(size_of::<T>() == N && align_of::<T>() == 1) };
+    // SAFETY: `p` is non-NULL and writable for `size_of::<T>() == N` bytes (caller, and the
+    // compile-time assertion); `bytes` is a Rust array of `N` bytes; `copy` is memmove.
+    unsafe { core::ptr::copy(bytes.as_ptr(), p.cast::<u8>(), N) };
+}
+
+/// Why a function with a library-sized output failed.
+pub(crate) enum Fail {
+    /// The capacity was below the required length R; `*out_len` already holds R.
+    TooSmall,
+    /// Any other failure; `*out_len` is set to 0.
+    Lib(Error),
+}
+
+impl From<Error> for Fail {
+    fn from(error: Error) -> Self {
+        Self::Lib(error)
+    }
+}
+
+/// A library-sized output `(uint8_t *out, size_t *out_len)` (D60 B3). `*out_len` is read
+/// once, here, as the capacity, and written only through `write_unaligned`.
+pub(crate) struct OutBuf {
+    ptr: *mut u8,
+    len_ptr: *mut usize,
+    cap: usize,
+}
+
+impl OutBuf {
+    /// Stores the length of the output.
+    fn set_len(&self, n: usize) {
+        // SAFETY: `len_ptr` was checked non-NULL in `with_out`, whose caller guarantees it
+        // is valid for reads and writes of a `size_t` and overlaps no other argument.
+        unsafe { core::ptr::write_unaligned(self.len_ptr, n) };
+    }
+
+    /// Checks the capacity against the exact required length `needed`, computed from public
+    /// lengths before any cryptographic work. Too small: `*out_len = needed`, `out`
+    /// untouched, `TooSmall`. `out` NULL with `needed > 0` (and enough claimed capacity):
+    /// `InvalidParameter`.
+    pub(crate) fn require(&self, needed: usize) -> Result<(), Fail> {
+        if isize::try_from(needed).is_err() {
+            return Err(Fail::Lib(Error::InvalidParameter));
         }
-        // SAFETY: a non-NULL result of `lc_error_message` points at a static NUL-terminated
-        // string.
-        Some(
-            unsafe { CStr::from_ptr(ptr) }
-                .to_string_lossy()
-                .into_owned(),
-        )
+        if self.cap < needed {
+            self.set_len(needed);
+            return Err(Fail::TooSmall);
+        }
+        if needed > 0 && self.ptr.is_null() {
+            return Err(Fail::Lib(Error::InvalidParameter));
+        }
+        Ok(())
     }
 
-    #[test]
-    fn messages_equal_display_text() {
-        for code in [LC_ERROR_REJECTED, LC_ERROR_RNG, LC_ERROR_INVALID_PARAMETER] {
-            let expected = Error::from_code(code).map(|error| error.to_string());
-            assert!(expected.is_some(), "code {code} is known");
-            assert_eq!(text(code), expected);
+    /// Writes the output on success: memmove, so an output overlapping an input is still
+    /// correct; skipped when `bytes` is empty; never forms a reference to caller memory.
+    /// Callers have no live reference into the input bytes in the frame that calls this.
+    pub(crate) fn write(&self, bytes: &[u8]) -> Result<(), Fail> {
+        if bytes.len() > self.cap || (!bytes.is_empty() && self.ptr.is_null()) {
+            return Err(Fail::Lib(Error::InvalidParameter));
+        }
+        if !bytes.is_empty() {
+            // SAFETY: `ptr` is non-NULL and the caller of `with_out` guarantees it is
+            // writable for `cap >= bytes.len()` bytes; `copy` is memmove, so overlap with
+            // an input (consumed by now) is allowed.
+            unsafe { core::ptr::copy(bytes.as_ptr(), self.ptr, bytes.len()) };
+        }
+        self.set_len(bytes.len());
+        Ok(())
+    }
+}
+
+/// Runs `body` with the library-sized output `(out, out_len)` and maps its result to a
+/// status: `Ok` → `LC_OK` (`body` wrote through `OutBuf::write`); `TooSmall` →
+/// `LC_ERROR_INVALID_PARAMETER` with `*out_len = R`; any other error → its code with
+/// `*out_len = 0` and `out` untouched. `out_len` NULL → `LC_ERROR_INVALID_PARAMETER`,
+/// nothing written.
+///
+/// `body` must create its input slices itself (as locals), so no reference to caller
+/// memory is a protected argument while `OutBuf::write` runs.
+///
+/// # Safety
+///
+/// If `out_len` is not NULL it must be valid for reads and writes of a `size_t`; if `out`
+/// is not NULL it must be valid for writes of `*out_len` bytes. `out_len` must not overlap
+/// `out` or any input.
+pub(crate) unsafe fn with_out(
+    out: *mut u8,
+    out_len: *mut usize,
+    body: impl FnOnce(&OutBuf) -> Result<(), Fail>,
+) -> i32 {
+    if out_len.is_null() {
+        return Error::InvalidParameter.code();
+    }
+    // SAFETY: `out_len` is non-NULL and readable for a `size_t` (caller); unaligned read
+    // because C does not promise more than the caller's own alignment.
+    let cap = unsafe { core::ptr::read_unaligned(out_len) };
+    let buf = OutBuf {
+        ptr: out,
+        len_ptr: out_len,
+        cap,
+    };
+    match body(&buf) {
+        Ok(()) => LC_OK,
+        Err(Fail::TooSmall) => Error::InvalidParameter.code(),
+        Err(Fail::Lib(error)) => {
+            buf.set_len(0);
+            error.code()
         }
     }
+}
 
-    #[test]
-    fn unknown_codes_have_no_message() {
-        for code in [LC_OK, 4, 255, -1, i32::MIN, i32::MAX] {
-            assert_eq!(text(code), None, "code {code}");
-        }
-    }
-
-    #[test]
-    fn constants_match_the_library() {
-        assert_eq!(LC_ERROR_REJECTED, Error::Rejected.code());
-        assert_eq!(LC_ERROR_RNG, Error::Rng.code());
-        assert_eq!(LC_ERROR_INVALID_PARAMETER, Error::InvalidParameter.code());
-    }
+/// `a + b` for a required output length; overflow or a result above `isize::MAX` is a
+/// caller mistake (D60 B6).
+pub(crate) fn add_len(a: usize, b: usize) -> Result<usize, Error> {
+    a.checked_add(b)
+        .filter(|n| isize::try_from(*n).is_ok())
+        .ok_or(Error::InvalidParameter)
 }
