@@ -150,8 +150,18 @@ section_ffi() {
 
 section_go() {
     check_go
-    echo "== go: vet and test"
-    (cd bindings/go && go vet ./... && go test -count=1 ./...)
+    # The cgo pointer checks stay at their default (on); a GODEBUG that disables them would
+    # hide exactly the mistakes this section exists to find.
+    case ",${GODEBUG:-}," in
+        *cgocheck=0*) die "GODEBUG=${GODEBUG} turns the cgo pointer checks off" ;;
+    esac
+    echo "== go: gofmt, vet and test -race"
+    local unformatted
+    unformatted="$(cd bindings/go && gofmt -l .)"
+    [ -z "$unformatted" ] || die "gofmt would change: $unformatted"
+    # `import "C"` and `unsafe` outside internal/ffi are refused by TestNoUnsafeOrCgoOutsideInternalFFI
+    # (it parses the imports, so a mention in a comment or a string does not count).
+    (cd bindings/go && go vet ./... && go test -race -count=1 ./...)
 }
 
 pnpm_install() {

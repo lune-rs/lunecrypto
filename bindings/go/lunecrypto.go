@@ -1,32 +1,37 @@
-// Package lunecrypto is the root of the Go binding of lunecrypto: the error type shared
-// by every package of the module (D61). The cryptographic packages live below it.
+// Package lunecrypto is the root of the Go binding of lunecrypto, a cryptography library
+// over audited Rust crates: the error type shared by every package of the module and Wipe.
+// The cryptographic packages live below it, one per module of the Rust facade:
+//
+//	lunecrypto/go/aead      authenticated encryption (aead/xchacha20poly1305, aead/aes256gcm)
+//	lunecrypto/go/hash      hashing (hash/sha256, hash/sha512, hash/sha3256, hash/blake3)
+//	lunecrypto/go/mac       message authentication (mac/hmacsha256)
+//	lunecrypto/go/kdf       key derivation (kdf/hkdfsha256)
+//	lunecrypto/go/password  password hashing (password/argon2id)
+//	lunecrypto/go/sign      signatures (sign/mldsa65, sign/mldsa87, sign/ed25519)
+//	lunecrypto/go/kem       key encapsulation (kem/xwing, kem/mlkem768, kem/mlkem1024)
+//	lunecrypto/go/kex       key exchange (kex/x25519)
+//	lunecrypto/go/sealed    sealed boxes (encrypt to a public key)
+//
+// The module is a thin layer over the C ABI of the static library (cgo lives in the
+// internal/ffi package only): it never makes a cryptographic decision, draws randomness only
+// from the operating system's generator and never lets a caller choose a nonce. It needs cgo
+// and the static library built by `scripts/check-bindings.sh build` (docs/guide/bindings.md).
+//
+// # Secrets in Go
+//
+// Keys and shared secrets are values of key types with Bytes and Wipe methods, and plaintexts
+// and derived keys are []byte. The Go runtime copies memory and the garbage collector does
+// not erase what it frees, so wiping is best effort: Wipe and lunecrypto.Wipe zero the memory
+// you hand them and nothing a copy left behind. Wipe secrets as soon as you are done with
+// them, never print or log them (key types print "[redacted]"), and compare secrets with
+// crypto/subtle.ConstantTimeCompare.
 package lunecrypto
 
 import "lunecrypto/go/internal/ffi"
 
-// Error is a failure reported by the library: Code is the library's numeric status
-// (1 rejected, 2 randomness source failed, 3 invalid parameter).
-type Error struct {
-	Code int32
-}
-
-// Sentinels for errors.Is, one per library error code.
-var (
-	ErrRejected         = &Error{Code: 1}
-	ErrRng              = &Error{Code: 2}
-	ErrInvalidParameter = &Error{Code: 3}
-)
-
-// Error returns the library's message for the code.
-func (e *Error) Error() string {
-	if msg, ok := ffi.ErrorMessage(e.Code); ok {
-		return msg
-	}
-	return "unknown error"
-}
-
-// Is reports whether target is an *Error with the same code.
-func (e *Error) Is(target error) bool {
-	t, ok := target.(*Error)
-	return ok && t.Code == e.Code
+// Wipe overwrites b with zeros in a way the compiler does not remove. Use it on plaintexts,
+// derived keys and the copies returned by the Bytes methods once they are no longer needed.
+// It is best effort: it cannot reach copies the Go runtime made earlier.
+func Wipe(b []byte) {
+	ffi.Wipe(b)
 }
