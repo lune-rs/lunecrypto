@@ -326,3 +326,62 @@ url = "https://raw.githubusercontent.com/RustCrypto/KEMs/086c295975026cc9fcecc50
 commit = "086c295975026cc9fcecc508f38cdcb9a08d4906"
 sha256 = "d0fb27c23e807f1fc6f506d161984b294a1f05c9888ae31f056d1712685948ad"
 license = "MIT (licence text)"
+
+# ---- M3 vectors (plan D55; provenance amended by the orchestrator's licence ruling, Q24) ----
+#
+# HPKE test vectors. Their IETF origins are hpkewg/hpke-pq @6433c8fce0b8b749dfc86c1095081a88698ccfab
+# (test-vectors.json) and cfrg/draft-irtf-cfrg-hpke @5f503c564da00b0687b3de75f1dfbdfc4079ad31
+# (test-vectors.json), but those repositories' LICENSE.md grant no public licence (GitHub:
+# NOASSERTION). The files are vendored byte for byte from rozbb/rust-hpke (the `hpke` crate's
+# repository, MIT OR Apache-2.0), tag v0.15.1 = 7992688f3fa03fc2d26cd6a7e2363b51481d229a, where
+# they are `test-vectors/pq-6433c8f.json` and `test-vectors/origrfc-5f503c5.json`; their SHA-256
+# equals the values computed from the upstream IETF files (D55). The repo's two licence files
+# are vendored beside each of them.
+
+[[file]]
+path = "hpke-pq/test-vectors.json"
+source = "hpke-rust-hpke"
+url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a7e2363b51481d229a/test-vectors/pq-6433c8f.json"
+commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
+sha256 = "35c59f4a0132e5631e50ac039d8ca3a72e99f5e92dfd94d45338d6ae243f613c"
+license = "MIT OR Apache-2.0"
+
+[[file]]
+path = "hpke-pq/LICENSE-MIT"
+source = "hpke-rust-hpke"
+url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a7e2363b51481d229a/LICENSE-MIT"
+commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
+sha256 = "0967d697f9129783cb9393d02db2840182e24adf100f34f74f13d4c30f482be9"
+license = "MIT (licence text)"
+
+[[file]]
+path = "hpke-pq/LICENSE-APACHE"
+source = "hpke-rust-hpke"
+url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a7e2363b51481d229a/LICENSE-APACHE"
+commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
+sha256 = "a84d077b0e89c9322485227b8ab5b3c7b7733add58d53124212013865d30b025"
+license = "Apache-2.0 (licence text)"
+
+[[file]]
+path = "hpke-rfc9180/test-vectors.json"
+source = "hpke-rust-hpke"
+url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a7e2363b51481d229a/test-vectors/origrfc-5f503c5.json"
+commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
+sha256 = "61fc662f01996cd06d713dacf5e133167bd309a1f329442d53f1e21a47b3ede6"
+license = "MIT OR Apache-2.0"
+
+[[file]]
+path = "hpke-rfc9180/LICENSE-MIT"
+source = "hpke-rust-hpke"
+url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a7e2363b51481d229a/LICENSE-MIT"
+commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
+sha256 = "0967d697f9129783cb9393d02db2840182e24adf100f34f74f13d4c30f482be9"
+license = "MIT (licence text)"
+
+[[file]]
+path = "hpke-rfc9180/LICENSE-APACHE"
+source = "hpke-rust-hpke"
+url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a7e2363b51481d229a/LICENSE-APACHE"
+commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
+sha256 = "a84d077b0e89c9322485227b8ab5b3c7b7733add58d53124212013865d30b025"
+license = "Apache-2.0 (licence text)"
