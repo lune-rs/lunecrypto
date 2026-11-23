@@ -16,6 +16,7 @@ mod kem;
 mod kex;
 mod mac;
 mod password;
+mod sealed;
 mod sign;
 
 pub use aead::aead;
@@ -25,6 +26,7 @@ pub use kem::kem;
 pub use kex::kex;
 pub use mac::mac;
 pub use password::password;
+pub use sealed::sealed;
 pub use sign::{SignRandomness, sign};
 
 /// Returns `Err(message)` from the enclosing function unless the condition holds.
