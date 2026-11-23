@@ -15,10 +15,14 @@ use lunecrypto::Error;
 use zeroize::Zeroize;
 
 pub mod aead;
+pub mod hash;
 pub mod kdf;
 pub mod kem;
+pub mod kex;
+pub mod mac;
 pub mod password;
 pub mod sealed;
+pub mod sign;
 pub mod types;
 
 #[cfg(test)]

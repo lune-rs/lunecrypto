@@ -91,10 +91,61 @@ section_build() {
     BUILT=1
 }
 
+# The libraries the Rust standard library needs when a C program links the static library,
+# read from rustc at run time (they differ per host), duplicates dropped in order. The C
+# driver links libc (libSystem on macOS) itself, so those two are left out.
+native_static_libs() {
+    local line
+    line="$(cargo rustc -p lunecrypto-ffi --release --lib --crate-type staticlib -- --print native-static-libs 2>&1 \
+        | sed -n 's/^note: native-static-libs: //p' | tail -n 1)"
+    [ -n "$line" ] || die "rustc printed no native-static-libs for lunecrypto-ffi"
+    printf '%s\n' "$line" | sed 's/-framework /-framework_/g' | tr ' ' '\n' | awk 'NF && !seen[$0]++ && $0 != "-lc" && $0 != "-lSystem"' \
+        | sed 's/^-framework_/-framework /' | tr '\n' ' '
+}
+
 section_ffi() {
     check_cbindgen
+    command -v "${CC:-cc}" >/dev/null || die "no C compiler (cc)"
+    command -v "${CXX:-c++}" >/dev/null || die "no C++ compiler (c++)"
+    local header=bindings/c/include/lunecrypto.h
+    echo "== ffi: cbindgen --verify (the committed header is what cbindgen generates)"
+    cbindgen --config crates/lunecrypto-ffi/cbindgen.toml --crate lunecrypto-ffi --output "$header" --verify
     echo "== ffi: cargo test -p lunecrypto-ffi"
     cargo test -p lunecrypto-ffi
+    echo "== ffi: C and C++ suites"
+    local lib libs tmp
+    lib="$(target_dir)/release/liblunecrypto_ffi.a"
+    [ -f "$lib" ] || die "missing $lib (run the build section)"
+    # shellcheck disable=SC2207
+    libs=($(native_static_libs))
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" RETURN
+    local cflags=(-std=c11 -Wall -Wextra -Werror -pedantic -Ibindings/c/include)
+    "${CC:-cc}" "${cflags[@]}" bindings/c/tests/abi.c "$lib" "${libs[@]}" -o "$tmp/abi"
+    "${CC:-cc}" "${cflags[@]}" bindings/c/tests/vectors.c "$lib" "${libs[@]}" -o "$tmp/vectors"
+    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Ibindings/c/include bindings/c/tests/cpp_smoke.cpp "$lib" "${libs[@]}" -o "$tmp/cpp_smoke"
+    "$tmp/abi"
+    "$tmp/cpp_smoke"
+    local vectors=crates/lunecrypto-testkit/goldens/cross_language_v1.txt
+    local lines ran
+    lines="$(grep -vc '^#' "$vectors")"
+    ran="$("$tmp/vectors" "$vectors" | sed -n 's/^cases: //p')"
+    [ "$ran" = "$lines" ] || die "the C runner ran $ran cases, the file has $lines"
+    echo "vectors (C): $ran cases"
+    # Instrument checks: the runner must refuse an unknown op, a wrong expectation and a
+    # malformed line, and accept an unchanged line (so a green run means something).
+    grep -v '^#' "$vectors" | awk '$1 == "hash_sha256_digest" { print; exit }' > "$tmp/good.txt"
+    "$tmp/vectors" "$tmp/good.txt" >/dev/null || die "the C runner refused a good line"
+    sed 's/^hash_sha256_digest/hash_sha257_digest/' "$tmp/good.txt" > "$tmp/unknown.txt"
+    awk '{ $NF = "00"; print }' "$tmp/good.txt" > "$tmp/wrong.txt"
+    printf 'hash_sha256_digest\n' > "$tmp/short.txt"
+    local bad
+    for bad in unknown wrong short; do
+        if "$tmp/vectors" "$tmp/$bad.txt" >/dev/null 2>&1; then
+            die "the C runner accepted a $bad line"
+        fi
+    done
 }
 
 section_go() {
