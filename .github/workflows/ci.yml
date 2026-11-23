@@ -10,10 +10,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install   # installs what rust-toolchain.toml names (components + wasm target)
+      - run: rustup toolchain install   # installs what rust-toolchain.toml names (components, wasm32 and the two mobile targets)
       - run: rustup toolchain install 1.91.0 --profile minimal   # MSRV check (D36)
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.20.2,wasm-bindgen@0.2.130   # wasm-bindgen = the version in Cargo.lock (the gate checks it)
+      - run: cargo install --locked cbindgen@0.29.4   # the C header is drift-checked against this exact version (D60, D65)
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'   # the Go binding needs >= 1.26 (D61)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'   # the JS binding and the TypeScript examples need >= 22.18 (D62, D65)
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.6.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: bindings/js
+      - run: pnpm exec playwright-core install --with-deps chromium   # the browser section of check-bindings.sh (D65); Playwright's own Chromium, never a system browser
+        working-directory: bindings/js
       - uses: Swatinem/rust-cache@v2
       - run: scripts/gate.sh

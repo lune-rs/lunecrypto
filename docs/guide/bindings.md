@@ -1,8 +1,194 @@
 # Using lunecrypto from C, Go and JavaScript
 
-<!-- Stub: the build and link instructions, naming rules, buffer protocol, error handling and
-the notes on what is wiped arrive with the guide pages of the bindings milestone. -->
-
 The C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
-and the npm package `lunecrypto` (`bindings/js`) expose the same stateless surface as the
-Rust crate. The names per task are in [which function do I use](choose.md).
+and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) expose the same
+stateless surface as the Rust crate: `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
+`kex` and `sealed`. They are thin: none of them makes a cryptographic decision, they all call the
+same Rust code, and they all draw randomness from the operating system. The names per task are
+in [which function do I use](choose.md); a runnable example of every task in each language is in
+[`examples/`](../../examples/) (`examples/<task>/c/main.c`, `go/main.go`, `ts/main.ts`).
+
+Everything here is 0.x: names, struct layouts and the buffer protocol may change until the
+freeze, and nothing is published (no crates.io, Go proxy or npm release yet).
+
+Read the [rules](rules.md) first; every rule there holds in every language. What differs is the
+form: a key is a typed struct in C, a typed value in Go and a class in TypeScript, a failure is
+a status code in C and an error value in Go and JavaScript, and **wiping memory works
+differently in each** (see [What is wiped](#what-is-wiped)).
+
+## What is not exposed
+
+- The 32 `_with_rng` functions and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are
+  Rust only. A binding never takes a random source from its caller and never takes a nonce;
+  randomness is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
+  browser).
+- `Secret` and `SecretVec` become each language's byte value (a caller buffer or a typed struct
+  in C, a typed value or `[]byte` in Go, a `Uint8Array` in JavaScript), and `Error` becomes each
+  language's error form.
+
+## Build and link
+
+One script builds everything the bindings need and runs their tests (run it from anywhere in
+the repository):
+
+```
+scripts/check-bindings.sh build     # the static library and the wasm package only
+scripts/check-bindings.sh           # build, then the C/C++, Go, JS, browser and mobile checks
+```
+
+`build` makes `target/release/liblunecrypto_ffi.a` (the C ABI, a static library) and
+`bindings/js/dist/` (the wasm package, one build for Node and one for browsers). It rebuilds
+every time (cargo is incremental, so an unchanged tree costs seconds), so a later step never
+reads a leftover artefact. The tools are checked and a missing or wrong one stops the script:
+the toolchain in `rust-toolchain.toml` (a distribution's `cargo` on `PATH` is refused), cbindgen
+0.29.4, `wasm-bindgen` at the version in `Cargo.lock`, Go 1.26 or later with cgo, Node 22.18 or
+later and pnpm.
+
+### C and C++
+
+Include `bindings/c/include/lunecrypto.h` (it has `extern "C"` guards, and compiles as C11 and
+as C++17 without warnings) and link `target/release/liblunecrypto_ffi.a` plus the libraries the
+Rust standard library needs on your platform. Those differ per host, so read them instead of
+hard-coding them:
+
+```
+scripts/check-bindings.sh libs      # prints the extra link flags for this host
+cc -std=c11 -Wall -Wextra -Werror -pedantic -Ibindings/c/include main.c \
+   target/release/liblunecrypto_ffi.a $(scripts/check-bindings.sh libs) -o main
+```
+
+### Go
+
+Module `lunecrypto/go`, `go 1.26`, standard library only (no `require`). The module uses cgo and
+links the static library by a path relative to its own source (`target/release/liblunecrypto_ffi.a`
+in this repository), so build the library first and keep the module where it is; another
+module uses it with a `replace` directive (see `examples/go.mod`). cgo and `unsafe` appear in
+one package only, `internal/ffi`.
+
+### JavaScript and TypeScript
+
+Package `lunecrypto` (`bindings/js`, `"private": true`, no runtime dependencies), built twice by
+wasm-bindgen: a Node build behind an ES-module shim (`node.mjs`), and a web build for browsers.
+`exports` picks the build (`node` condition, then `default`) and the types come from the committed
+`bindings/js/types/lunecrypto.d.ts`, so the same code runs under Node, in a browser and under
+`tsc`. Use it by path (the examples declare `"lunecrypto": "link:../bindings/js"`):
+
+```ts
+import init, * as lc from 'lunecrypto';
+
+await init(); // loads the wasm module; a no-op under Node, so the code is the same everywhere
+```
+
+Node 22.18 or later runs TypeScript files directly (type stripping); `tsc --noEmit` checks them.
+A browser serves `bindings/js/dist/web/` as ES modules; the tests load it in headless Chromium
+(never a system browser).
+
+## Naming
+
+| | C | Go | JavaScript / TypeScript |
+|---|---|---|---|
+| function | `lc_<rust path>`: `lc_aead_seal`, `lc_aead_aes256gcm_seal`, `lc_hash_sha3_256_digest`, `lc_kex_x25519_diffie_hellman` | PascalCase in a package per facade module: `aead.Seal`, `aes256gcm.Seal`, `sha3256.Digest`, `x25519.DiffieHellman` | camelCase of the Rust path: `aeadSeal`, `aeadAes256gcmSeal`, `hashSha3256Digest`, `kexX25519DiffieHellman` |
+| key type | `lc_<rust path>_t`, a struct with `bytes[N]` (`lc_aead_xchacha20poly1305_key_t`); Rust aliases are `typedef`s (`lc_aead_key_t`) | the Rust name (`aead.Key`, `xwing.DecapsulationKey`); aliases are Go aliases | a class named by the core type (`XChaCha20Poly1305Key`, `XWingDecapsulationKey`) |
+| derive the public key | a function: `lc_sign_verifying_key`, `lc_kex_public_key` | a method on the secret key: `key.VerifyingKey()`, `key.PublicKey()`, `key.EncapsulationKey()` | a function: `signVerifyingKey(key)` |
+| constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
+
+Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
+`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
+`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`. The package of a
+module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
+it, as in Rust.
+
+Typed keys are the binding's form of hard rule 7: a 32-byte AEAD key and a 32-byte MAC key are
+different types, so one cannot be passed for the other. Every key type is built from bytes
+(`<Type>FromBytes` in Go, `static fromBytes` in TypeScript, a `memcpy` into the struct in C), and
+that only checks the length: the real check happens in `verify`, `encapsulate`,
+`diffie_hellman` and the like, which fail with `Rejected`.
+
+## C: the buffer protocol
+
+Every function returns an `int32_t` status: exactly `LC_OK` (0) or an error code, never anything
+else. The rules below hold for every `lc_*` function; the header documents each function's
+`Safety` and `Errors` sections.
+
+- **Byte inputs** are `(const uint8_t *ptr, size_t len)`. `ptr` may be NULL only when `len` is 0
+  (an empty `aad` is `NULL, 0`). A non-zero length with a NULL pointer, or a length above
+  `PTRDIFF_MAX`, is `LC_ERROR_INVALID_PARAMETER`.
+- **Structs** (keys, digests, tags, shared secrets) are passed by pointer, which must not be NULL
+  (`LC_ERROR_INVALID_PARAMETER`). A struct output is written only on success.
+- **Library-sized outputs** (a sealed box, a signature, a ciphertext, a PHC string) are
+  `(uint8_t *out, size_t *out_len)`. On entry `*out_len` is the capacity of `out`. The exact
+  length R the call will write is known from public lengths and constants before any
+  cryptographic work, so: capacity below R is `LC_ERROR_INVALID_PARAMETER` with `*out_len = R` and
+  `out` untouched (pass `out = NULL, *out_len = 0` to ask for R); an input too short to be valid
+  (a box shorter than its overhead) is `LC_ERROR_REJECTED` with `*out_len = 0`; success writes
+  exactly R bytes and sets `*out_len = R`; any other failure leaves `out` untouched and sets
+  `*out_len = 0`. Reset `*out_len` before every call.
+- **Caller-sized outputs** (`lc_kdf_derive`, `lc_kdf_hkdf_sha256_expand`) are `(uint8_t *out,
+  size_t len)`; a `len` above `LC_KDF_MAX_OUTPUT_LEN` is `LC_ERROR_INVALID_PARAMETER`.
+  Functions that only check something (`lc_*_verify`) have no output.
+- **Overlap.** A byte output may overlap any byte input, exactly or partially, so a box can be
+  opened in place: every input is read before the first byte of output is written. `out_len`,
+  every struct output and every pair of distinct outputs of one call (the two outputs of
+  `lc_kem_encapsulate` and `lc_kex_initiate`) must not overlap each other or any input; that is
+  undefined behaviour, stated in each function's `Safety` section.
+- **Lengths** are checked: arithmetic that would overflow (`plaintext_len + LC_AEAD_OVERHEAD`) is
+  `LC_ERROR_INVALID_PARAMETER`. A peer's input of the wrong length or encoding (a signature, a
+  ciphertext, a PHC string) is `LC_ERROR_REJECTED`, never `LC_ERROR_INVALID_PARAMETER`.
+- **PHC strings** travel as bytes with a length and no NUL terminator (`LC_PASSWORD_HASH_LEN`
+  bytes from `lc_password_hash`).
+- **Threads.** There is no global mutable state: every function is reentrant and thread-safe, and
+  none unwinds.
+- **Extras.** `lc_error_message(code)` returns a static NUL-terminated message for a known
+  code and NULL otherwise (0 is success and has none); never free it. `lc_wipe(p, n)` zeroes `n`
+  bytes in a way the compiler does not remove; `p` NULL, `n` 0 or `n` above `PTRDIFF_MAX` is a
+  no-op.
+
+## Errors
+
+Every language has the same three failures, with the same numeric code:
+
+| code | meaning | C | Go (`errors.Is`) | JavaScript |
+|---|---|---|---|---|
+| 1 | rejected: a failed decrypt or verify, or any malformed input from a peer; no cause is given | `LC_ERROR_REJECTED` | `lunecrypto.ErrRejected` | `error.code === lc.ErrorCode.Rejected` |
+| 2 | the randomness source failed; nothing was produced | `LC_ERROR_RNG` | `lunecrypto.ErrRng` | `lc.ErrorCode.Rng` |
+| 3 | a caller mistake: a NULL or nil key, an output buffer that is too small, a length out of range | `LC_ERROR_INVALID_PARAMETER` | `lunecrypto.ErrInvalidParameter` | `lc.ErrorCode.InvalidParameter` |
+
+- **C:** compare the status with the constants, and print `lc_error_message(status)`.
+- **Go:** every error the module returns is a `*lunecrypto.Error` with a `Code` field; match with
+  `errors.Is(err, lunecrypto.ErrRejected)`, never with `==` on the message. A code the library does
+  not define still gives an `*Error`.
+- **JavaScript:** a failed call throws an `Error` with `name === 'LunecryptoError'`, a numeric `code`
+  and the library's message. Check the `code` (`lc.ErrorCode` is an exported enum) or the name;
+  `lc.errorMessage(code)` maps a code to its message and answers `undefined` for an unknown one.
+
+As in Rust, treat `Rejected` as the only signal from an open or a verify. Do not branch on, log or
+retry to tell the causes apart: a wrong key, a wrong `aad`, a damaged box and a truncated box give
+the same code, and that is the point. Task `secrets-and-errors` shows it in each language.
+
+## What is wiped
+
+Rust zeroizes a secret when it is dropped. A binding hands bytes to a language with different
+rules, and what you can promise differs.
+
+| | what the library does | what you must do |
+|---|---|---|
+| **C** | Copies of secrets it makes internally are zeroized after use. Everything you pass in and out lives in your memory. | `lc_wipe` every key struct, shared secret, derived key and plaintext buffer when you are done, on every path (a `goto cleanup` block does this). The compiler may not remove `lc_wipe`; it can remove a plain `memset`. |
+| **Go** | Copies made on the C side are zeroized after use. Key types print `[redacted]` and cannot be compared with `==`. | `Wipe()` on a key, shared secret or private value, and `lunecrypto.Wipe(b)` on a `[]byte` that holds a plaintext, a derived key or the copy returned by `Bytes()`. This is best effort: the Go runtime may have copied the memory (stack growth, escape to the heap) and the garbage collector does not erase what it frees, so a wipe reaches only the copy you hold. Compare secrets with `crypto/subtle.ConstantTimeCompare`. |
+| **JavaScript** | A key class keeps its bytes in wasm memory and zeroizes them when you call `free()`. Every byte input is copied into a zeroizing buffer inside wasm, and the wasm-side copy is zeroized after the call. | Call `free()` on every key object (in a `finally`); do not rely on the garbage collector to do it. Every secret you receive as a `Uint8Array` (a plaintext, a shared secret, a derived key, the result of `exposeSecret()`) is a copy in the JavaScript heap: overwrite it with `fill(0)` when done. This is best effort: the engine may have moved the copy before you overwrite it, and the inputs you passed in (a plaintext or password `Uint8Array`) are yours to overwrite too. |
+
+None of the three can wipe what a language runtime has copied. If an attacker who can read process
+memory is in your threat model, keep secrets out of the Go and JavaScript heaps as far as you can
+(derive them in one call, use them at once, wipe) and prefer the C binding for the key-handling
+core. [Security](security.md) lists what each binding adds to the trusted base.
+
+Never print, log or serialize a secret in any language, and never compare secrets or tags with a
+byte-equality operator (`memcmp`, `bytes.Equal`, `===` over bytes): use `*_verify`, or show two
+secrets agree by using them. Comparing public values (a digest, a signature, a public key) is
+fine.
+
+## Determinism and tests
+
+All three bindings run one vector file, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`,
+produced by the library itself: the Rust, C, Go and JavaScript runners each check that they ran
+every line. `cargo xtask examples` builds and runs every task's example in all four languages.
