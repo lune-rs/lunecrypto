@@ -35,6 +35,7 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 ## Examples
 
 - [encrypt](examples/encrypt/rust/main.rs): runnable Rust example
+- [encrypt (C)](examples/encrypt/c/main.c): runnable C example
 - [encrypt-aes-gcm](examples/encrypt-aes-gcm/rust/main.rs): runnable Rust example
 - [hash](examples/hash/rust/main.rs): runnable Rust example
 - [hash-password](examples/hash-password/rust/main.rs): runnable Rust example
@@ -42,6 +43,9 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
 - [seal-to-public-key](examples/seal-to-public-key/rust/main.rs): runnable Rust example
 - [exchange-key](examples/exchange-key/rust/main.rs): runnable Rust example
+- [exchange-key (C)](examples/exchange-key/c/main.c): runnable C example
+- [exchange-key (Go)](examples/exchange-key/go/main.go): runnable Go example
+- [exchange-key (TypeScript)](examples/exchange-key/ts/main.ts): runnable TypeScript example
 - [encapsulate](examples/encapsulate/rust/main.rs): runnable Rust example
 - [encapsulate-mlkem](examples/encapsulate-mlkem/rust/main.rs): runnable Rust example
 - [sign](examples/sign/rust/main.rs): runnable Rust example
@@ -50,3 +54,5 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [agree-x25519](examples/agree-x25519/rust/main.rs): runnable Rust example
 - [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
 - [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example
+- [secrets-and-errors (Go)](examples/secrets-and-errors/go/main.go): runnable Go example
+- [secrets-and-errors (TypeScript)](examples/secrets-and-errors/ts/main.ts): runnable TypeScript example

@@ -69,6 +69,7 @@ ts = [
   "aeadXchacha20poly1305Seal",
 ]
 example_rust = "examples/encrypt/rust/main.rs"
+example_c = "examples/encrypt/c/main.c"
 
 [[task]]
 id = "encrypt-aes-gcm"
@@ -350,6 +351,9 @@ ts = [
   "XWingEncapsulationKey",
 ]
 example_rust = "examples/exchange-key/rust/main.rs"
+example_c = "examples/exchange-key/c/main.c"
+example_go = "examples/exchange-key/go/main.go"
+example_ts = "examples/exchange-key/ts/main.ts"
 
 [[task]]
 id = "encapsulate"
@@ -772,6 +776,8 @@ ts = [
   "errorMessage",
 ]
 example_rust = "examples/secrets-and-errors/rust/main.rs"
+example_go = "examples/secrets-and-errors/go/main.go"
+example_ts = "examples/secrets-and-errors/ts/main.ts"
 
 # Items for people who need more control than a task offers. Every public facade item is in a
 # task or here, or `docs --check` fails.

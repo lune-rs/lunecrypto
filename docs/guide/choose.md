@@ -24,6 +24,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `aead.GenerateKey`, `aead.Key`, `aead.KeyFromBytes`, `aead.Open`, `aead.Seal`, `aead/xchacha20poly1305.GenerateKey`, `aead/xchacha20poly1305.Key`, `aead/xchacha20poly1305.KeyFromBytes`, `aead/xchacha20poly1305.Open`, `aead/xchacha20poly1305.Seal`
 - **TypeScript:** `XChaCha20Poly1305Key`, `aeadGenerateKey`, `aeadOpen`, `aeadSeal`, `aeadXchacha20poly1305GenerateKey`, `aeadXchacha20poly1305Open`, `aeadXchacha20poly1305Seal`
 - **Example:** [`examples/encrypt/rust/main.rs`](../../examples/encrypt/rust/main.rs)
+- **Example (C):** [`examples/encrypt/c/main.c`](../../examples/encrypt/c/main.c)
 
 <a id="encrypt-aes-gcm"></a>
 
@@ -149,6 +150,9 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `kex.GenerateKey`, `kex.Initiate`, `kex.PublicKey`, `kex.PublicKeyFromBytes`, `kex.Respond`, `kex.SecretKey`, `kex.SecretKeyFromBytes`, `kex.SharedKey`
 - **TypeScript:** `KexInitiation`, `kexGenerateKey`, `kexInitiate`, `kexPublicKey`, `kexRespond`, `XWingDecapsulationKey`, `XWingEncapsulationKey`
 - **Example:** [`examples/exchange-key/rust/main.rs`](../../examples/exchange-key/rust/main.rs)
+- **Example (C):** [`examples/exchange-key/c/main.c`](../../examples/exchange-key/c/main.c)
+- **Example (Go):** [`examples/exchange-key/go/main.go`](../../examples/exchange-key/go/main.go)
+- **Example (TypeScript):** [`examples/exchange-key/ts/main.ts`](../../examples/exchange-key/ts/main.ts)
 
 <a id="encapsulate"></a>
 
@@ -334,6 +338,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Go:** `lunecrypto.ErrInvalidParameter`, `lunecrypto.ErrRejected`, `lunecrypto.ErrRng`, `lunecrypto.Error`, `lunecrypto.Wipe`
 - **TypeScript:** `ErrorCode`, `errorMessage`
 - **Example:** [`examples/secrets-and-errors/rust/main.rs`](../../examples/secrets-and-errors/rust/main.rs)
+- **Example (Go):** [`examples/secrets-and-errors/go/main.go`](../../examples/secrets-and-errors/go/main.go)
+- **Example (TypeScript):** [`examples/secrets-and-errors/ts/main.ts`](../../examples/secrets-and-errors/ts/main.ts)
 
 ## Advanced
 
