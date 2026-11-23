@@ -16,7 +16,12 @@
 //!    `vendor_dependency_kind`, `renamed_vendor`), a support or tooling crate only of its
 //!    listed owners (`support_owner`, `tooling_owner`), and anything else is
 //!    `unlisted_dependency`;
-//! 3. it inherits the workspace lints unless excepted (`lints_not_inherited`).
+//! 3. it inherits the workspace lints unless excepted (`lints_not_inherited`); the one
+//!    excepted crate (D15, the `[ffi]` section of the table) instead must have a `[lints]`
+//!    table equal to `[workspace.lints]` apart from the entries the table names
+//!    (`ffi_lint_table`), and the token `unsafe_code` may appear in exactly one place in its
+//!    sources, the inner `#![allow(unsafe_code)]` of the ABI module's root file
+//!    (`ffi_unsafe_code`).
 //!
 //! For each vendor's owner crate that is present, every `.rs` file under `src/`, `tests/`,
 //! `examples/`, `benches/` and `build.rs` is scanned: the vendor identifier may appear only
@@ -55,6 +60,12 @@ pub enum Kind {
     ToolingOwner,
     /// A member whose manifest does not set `[lints] workspace = true`.
     LintsNotInherited,
+    /// The excepted crate's `[lints]` table differs from the workspace table by more than
+    /// the entries D15 names.
+    FfiLintTable,
+    /// The token `unsafe_code` outside the one allowed place in the excepted crate, or that
+    /// place missing.
+    FfiUnsafeCode,
     /// A vendor identifier named outside its module path.
     VendorOutsideModule,
     /// A `mod` declaration named like a vendor identifier.
@@ -77,6 +88,8 @@ impl Kind {
             Self::SupportOwner => "support_owner",
             Self::ToolingOwner => "tooling_owner",
             Self::LintsNotInherited => "lints_not_inherited",
+            Self::FfiLintTable => "ffi_lint_table",
+            Self::FfiUnsafeCode => "ffi_unsafe_code",
             Self::VendorOutsideModule => "vendor_outside_module",
             Self::ModuleShadowsVendor => "module_shadows_vendor",
             Self::PathAttribute => "path_attribute",
@@ -114,6 +127,19 @@ pub struct Table {
     tooling: Vec<OwnedRow>,
     #[serde(default)]
     lint_exceptions: Vec<String>,
+    #[serde(default)]
+    ffi: Option<FfiRow>,
+}
+
+/// The D15 exception: which crate may contain `unsafe`, where, and how its lint table
+/// differs from the workspace one.
+#[derive(Debug, Deserialize)]
+struct FfiRow {
+    #[serde(rename = "crate")]
+    krate: String,
+    abi_module: String,
+    /// Lint groups (`rust`, `clippy`) to entries that replace or extend `[workspace.lints]`.
+    lints: toml::Table,
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,6 +193,24 @@ impl Table {
         if table.member.is_empty() || table.vendor.is_empty() {
             return Err("boundary table: it has no member rows or no vendor rows".to_string());
         }
+        // Fail closed: an excepted crate is checked against the `[ffi]` section, so the two
+        // must name the same crates.
+        let ffi_crate = table.ffi.as_ref().map(|ffi| ffi.krate.as_str());
+        for excepted in &table.lint_exceptions {
+            if ffi_crate != Some(excepted.as_str()) {
+                return Err(format!(
+                    "boundary table: `{excepted}` is a lint exception but has no matching [ffi] section"
+                ));
+            }
+        }
+        if let Some(ffi) = &table.ffi
+            && !table.lint_exceptions.contains(&ffi.krate)
+        {
+            return Err(format!(
+                "boundary table: the [ffi] section names `{}`, which is not in lint_exceptions",
+                ffi.krate
+            ));
+        }
         Ok(table)
     }
 }
@@ -187,6 +231,10 @@ fn matches_any(patterns: &[String], name: &str) -> bool {
 pub struct Metadata {
     packages: Vec<Package>,
     workspace_members: Vec<String>,
+    /// The directory of the workspace manifest (read only when an excepted crate is a
+    /// member, to compare its lint table with the workspace one).
+    #[serde(default)]
+    workspace_root: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -411,9 +459,21 @@ pub fn check(
     }
     let member_names: BTreeSet<&str> = members.iter().map(|m| m.name.as_str()).collect();
 
+    let workspace_manifest = if meta.workspace_root.is_empty() {
+        String::new()
+    } else {
+        format!("{}/Cargo.toml", meta.workspace_root)
+    };
     let mut violations = Vec::new();
     for package in &members {
-        check_member(package, table, &member_names, sources, &mut violations)?;
+        check_member(
+            package,
+            table,
+            &member_names,
+            &workspace_manifest,
+            sources,
+            &mut violations,
+        )?;
     }
     check_sources(&members, table, sources, &mut violations)?;
     violations.sort();
@@ -424,6 +484,7 @@ fn check_member(
     package: &Package,
     table: &Table,
     member_names: &BTreeSet<&str>,
+    workspace_manifest: &str,
     sources: &dyn Sources,
     violations: &mut Vec<Violation>,
 ) -> Result<(), String> {
@@ -483,11 +544,175 @@ fn check_member(
         }
     }
 
-    if !table.lint_exceptions.iter().any(|e| e == krate) {
+    if table.lint_exceptions.iter().any(|e| e == krate) {
+        check_excepted(package, table, workspace_manifest, sources, violations)?;
+    } else {
         let manifest = sources.manifest(&package.manifest_path)?;
         if !inherits_lints(&manifest).map_err(|e| format!("{}: {e}", package.manifest_path))? {
             report(Kind::LintsNotInherited, package.manifest_path.clone());
         }
+    }
+    Ok(())
+}
+
+/// The lint table the excepted crate must have: `[workspace.lints]` with the entries of the
+/// `[ffi]` section replaced or added.
+fn expected_lints(workspace_manifest: &str, ffi: &FfiRow) -> Result<toml::Table, String> {
+    let value: toml::Table =
+        toml::from_str(workspace_manifest).map_err(|e| format!("workspace manifest: {e}"))?;
+    let mut expected = value
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .and_then(|workspace| workspace.get("lints"))
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .ok_or_else(|| "the workspace manifest has no [workspace.lints] table".to_string())?;
+    for (group, entries) in &ffi.lints {
+        let entries = entries
+            .as_table()
+            .ok_or_else(|| format!("boundary table: [ffi.lints.{group}] is not a table"))?;
+        let target = expected
+            .entry(group.clone())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| format!("the workspace [lints.{group}] is not a table"))?;
+        for (name, level) in entries {
+            target.insert(name.clone(), level.clone());
+        }
+    }
+    Ok(expected)
+}
+
+/// How `actual` differs from `expected`, one line per differing entry (`group.name: ...`).
+/// Only lint names and levels are printed.
+fn lint_differences(expected: &toml::Table, actual: &toml::Table) -> Vec<String> {
+    let mut found = Vec::new();
+    let groups: BTreeSet<&String> = expected.keys().chain(actual.keys()).collect();
+    for group in groups {
+        match (expected.get(group), actual.get(group)) {
+            (Some(toml::Value::Table(e)), Some(toml::Value::Table(a))) => {
+                let names: BTreeSet<&String> = e.keys().chain(a.keys()).collect();
+                for name in names {
+                    match (e.get(name), a.get(name)) {
+                        (Some(want), Some(have)) if want == have => {}
+                        (Some(want), Some(have)) => {
+                            found.push(format!("{group}.{name}: expected {want}, found {have}"));
+                        }
+                        (Some(want), None) => {
+                            found.push(format!("{group}.{name}: missing (expected {want})"));
+                        }
+                        (None, Some(have)) => {
+                            found.push(format!(
+                                "{group}.{name}: not in the workspace table (found {have})"
+                            ));
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+            (Some(want), Some(have)) if want == have => {}
+            (Some(_), Some(_)) => found.push(format!("{group}: differs in shape")),
+            (Some(_), None) => found.push(format!("{group}: missing")),
+            (None, Some(_)) => found.push(format!("{group}: not in the workspace table")),
+            (None, None) => {}
+        }
+    }
+    found
+}
+
+/// Whether `file` (relative to the crate directory) is the root file of the ABI module.
+fn is_abi_root(file: &str, abi_module: &str) -> bool {
+    let base = format!("src/{}", abi_module.replace("::", "/"));
+    file == format!("{base}/mod.rs") || file == format!("{base}.rs")
+}
+
+/// D15 facts 2 and 3 for the excepted crate: its lint table, and where `unsafe_code` is named.
+fn check_excepted(
+    package: &Package,
+    table: &Table,
+    workspace_manifest: &str,
+    sources: &dyn Sources,
+    violations: &mut Vec<Violation>,
+) -> Result<(), String> {
+    let ffi = table
+        .ffi
+        .as_ref()
+        .ok_or_else(|| format!("{}: a lint exception with no [ffi] section", package.name))?;
+    let mut report = |kind: Kind, detail: String| {
+        violations.push(Violation {
+            kind,
+            krate: package.name.clone(),
+            detail,
+        });
+    };
+
+    // Fact 2: the lint table.
+    if workspace_manifest.is_empty() {
+        return Err(format!(
+            "{}: the metadata has no workspace_root, so the workspace lints cannot be read",
+            package.name
+        ));
+    }
+    let expected = expected_lints(&sources.manifest(workspace_manifest)?, ffi)?;
+    let manifest: toml::Table = toml::from_str(&sources.manifest(&package.manifest_path)?)
+        .map_err(|e| format!("{}: {e}", package.manifest_path))?;
+    let actual = manifest
+        .get("lints")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
+    for difference in lint_differences(&expected, &actual) {
+        report(Kind::FfiLintTable, difference);
+    }
+
+    // Fact 3: `unsafe_code` is named in exactly one place.
+    let files = sources.rust_files(&crate_dir(&package.manifest_path))?;
+    if files.is_empty() {
+        return Err(format!(
+            "{}: the excepted crate has no .rs files: the scan read nothing",
+            package.name
+        ));
+    }
+    let mut root_seen = false;
+    for file in &files {
+        let mentions = word_positions(&file.text, "unsafe_code").len();
+        if is_abi_root(&file.path, &ffi.abi_module) {
+            root_seen = true;
+            let allows = file
+                .text
+                .lines()
+                .filter(|line| {
+                    let squeezed: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+                    squeezed == "#![allow(unsafe_code)]"
+                })
+                .count();
+            if mentions != 1 || allows != 1 {
+                report(
+                    Kind::FfiUnsafeCode,
+                    format!(
+                        "{}: expected exactly one `#![allow(unsafe_code)]` line and no other mention of unsafe_code, found {allows} such line(s) and {mentions} mention(s)",
+                        file.path
+                    ),
+                );
+            }
+        } else if mentions > 0 {
+            report(
+                Kind::FfiUnsafeCode,
+                format!(
+                    "{}: names unsafe_code {mentions} time(s); only the ABI module root `src/{}/mod.rs` may",
+                    file.path, ffi.abi_module
+                ),
+            );
+        }
+    }
+    if !root_seen {
+        report(
+            Kind::FfiUnsafeCode,
+            format!(
+                "no ABI module root file (src/{0}/mod.rs or src/{0}.rs)",
+                ffi.abi_module
+            ),
+        );
     }
     Ok(())
 }

@@ -4,14 +4,34 @@
 #
 # Fail closed: every workspace member needs a `[[member]]` row, and every dependency of a
 # member must match a row below. A row for a crate that is absent from the workspace is
-# vacuous (session, mls, ffi and wasm do not exist yet). M5 and M6 add rows only; the
+# vacuous (session and mls do not exist yet). M5 and M6 add rows only; the
 # checker's logic does not change for them.
 #
 # Names are package names (`aes-gcm`, not `aes_gcm`). A trailing `*` matches any suffix.
 
 # Lint exceptions: members that need not inherit the workspace lints. `lunecrypto-ffi` is
-# the only one (it needs `unsafe`; its own table is checked in M4).
+# the only one (it needs `unsafe`); its own table and the one place `unsafe` may be allowed
+# are checked against the `[ffi]` section below (D15).
 lint_exceptions = ["lunecrypto-ffi"]
+
+# ---- The D15 exception: the one crate that may contain `unsafe` -----------------------
+# Three facts, all checked by `cargo xtask boundaries`: (1) every other member inherits the
+# workspace lints; (2) the excepted crate's `[lints]` table equals `[workspace.lints]` with
+# exactly the entries of `[ffi.lints.*]` below replaced or added (nothing else differs, and
+# no `workspace = true`); (3) the token `unsafe_code` appears in exactly one place in the
+# crate's sources: the inner `#![allow(unsafe_code)]` at the top of the ABI module's root
+# file (`src/<abi_module>/mod.rs` or `src/<abi_module>.rs`).
+[ffi]
+crate = "lunecrypto-ffi"
+abi_module = "abi"
+
+[ffi.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[ffi.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
 
 # ---- Allowed lunecrypto-to-lunecrypto edges ------------------------------------------
 # `deps` covers normal and build dependencies; `dev_deps` covers [dev-dependencies].
@@ -177,11 +197,20 @@ module = "openmls"
 
 [[support]]
 crate = "zeroize"
-owners = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto-session", "lunecrypto-mls", "lunecrypto"]
+owners = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto-session", "lunecrypto-mls", "lunecrypto", "lunecrypto-ffi"]
 
 [[support]]
 crate = "subtle"
 owners = ["lunecrypto-core", "lunecrypto-backend-*", "lunecrypto-session", "lunecrypto-mls", "lunecrypto"]
+
+# JS interop for the WASM binding (M4, D62): glue, not cryptography.
+[[support]]
+crate = "wasm-bindgen"
+owners = ["lunecrypto-wasm"]
+
+[[support]]
+crate = "js-sys"
+owners = ["lunecrypto-wasm"]
 
 # ---- Tooling crates (non-cryptographic; xtask and the testkit only) ---------------------
 

@@ -114,6 +114,66 @@ fn a_module_named_like_a_vendor() -> TestResult {
     )
 }
 
+#[test]
+fn a_clean_tree_with_the_ffi_and_wasm_crates_passes() -> TestResult {
+    // `clean/` holds both binding crates; the ffi crate's lint table is the workspace one
+    // plus the D15 entries, and its only `allow(unsafe_code)` is the ABI module's.
+    let dir = fixtures().join("clean");
+    let text = std::fs::read_to_string(dir.join("metadata.json")).map_err(|e| e.to_string())?;
+    let meta = Metadata::parse(&text)?;
+    assert!(
+        text.contains("lunecrypto-ffi") && text.contains("lunecrypto-wasm"),
+        "the clean fixture lost a binding crate"
+    );
+    let violations = check(&meta, &table()?, &FsSources::overlay(vec![dir]))?;
+    assert!(violations.is_empty(), "{violations:?}");
+    Ok(())
+}
+
+#[test]
+fn d15_fact_2_a_missing_added_lint_line() -> TestResult {
+    let violations = run_fixture("ffi-lint-line-missing")?;
+    expect_one(
+        &violations,
+        Kind::FfiLintTable,
+        "lunecrypto-ffi",
+        "clippy.undocumented_unsafe_blocks: missing",
+    )
+}
+
+#[test]
+fn d15_fact_2_unsafe_code_allow_in_the_lint_table() -> TestResult {
+    let violations = run_fixture("ffi-unsafe-code-allowed")?;
+    expect_one(
+        &violations,
+        Kind::FfiLintTable,
+        "lunecrypto-ffi",
+        "rust.unsafe_code: expected \"deny\", found \"allow\"",
+    )
+}
+
+#[test]
+fn d15_fact_3_a_second_allow_in_another_module() -> TestResult {
+    let violations = run_fixture("ffi-second-allow")?;
+    expect_one(
+        &violations,
+        Kind::FfiUnsafeCode,
+        "lunecrypto-ffi",
+        "src/other.rs: names unsafe_code 1 time(s)",
+    )
+}
+
+#[test]
+fn d15_fact_1_the_wasm_crate_without_inherited_lints() -> TestResult {
+    let violations = run_fixture("wasm-lints-not-inherited")?;
+    expect_one(
+        &violations,
+        Kind::LintsNotInherited,
+        "lunecrypto-wasm",
+        "crates/lunecrypto-wasm/Cargo.toml",
+    )
+}
+
 // ---- Fail closed, and finer cases, over in-memory input ---------------------------------
 
 /// In-memory sources: manifests by path, and the files of every crate directory.
@@ -536,6 +596,284 @@ fn rows_for_absent_crates_are_vacuous_and_present_ones_apply() -> TestResult {
     Ok(())
 }
 
+// ---- D15 over in-memory input: every way to get the lint table or the allow wrong ------
+
+const WORKSPACE: &str = r#"
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+"#;
+
+const FFI_LINTS: &str = r#"
+[package]
+name = "lunecrypto-ffi"
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+"#;
+
+const ALLOW: &str = "//! ABI.\n#![allow(unsafe_code)]\n";
+
+/// A workspace of core and the ffi crate, with the given ffi manifest and sources.
+fn ffi_violations(ffi_manifest: &str, files: Vec<SourceFile>) -> Result<Vec<String>, String> {
+    let meta = Metadata::parse(&format!(
+        r#"{{"packages":[{},{}],"workspace_members":["lunecrypto-core","lunecrypto-ffi"],"workspace_root":"."}}"#,
+        package("lunecrypto-core", ""),
+        package("lunecrypto-ffi", ""),
+    ))?;
+    let mut sources = mem(&["lunecrypto-core"]);
+    sources
+        .manifests
+        .insert("./Cargo.toml".to_string(), WORKSPACE.to_string());
+    sources.manifests.insert(
+        "lunecrypto-ffi/Cargo.toml".to_string(),
+        ffi_manifest.to_string(),
+    );
+    sources.files.insert("lunecrypto-ffi".to_string(), files);
+    let violations = check(&meta, &table()?, &sources)?;
+    Ok(violations.iter().map(ToString::to_string).collect())
+}
+
+fn abi_root(text: &str) -> SourceFile {
+    file("src/abi/mod.rs", text)
+}
+
+#[test]
+fn d15_the_correct_ffi_crate_passes() -> TestResult {
+    assert_eq!(
+        ffi_violations(
+            FFI_LINTS,
+            vec![file("src/lib.rs", "pub mod abi;"), abi_root(ALLOW)]
+        )?,
+        Vec::<String>::new()
+    );
+    // The module may also be a single file `src/abi.rs`.
+    assert_eq!(
+        ffi_violations(
+            FFI_LINTS,
+            vec![
+                file("src/lib.rs", "pub mod abi;"),
+                file("src/abi.rs", ALLOW)
+            ]
+        )?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn d15_fact_2_every_way_the_lint_table_can_differ() -> TestResult {
+    let ok = vec![file("src/lib.rs", ""), abi_root(ALLOW)];
+    let found = |manifest: &str| ffi_violations(manifest, ok.clone());
+    let one = |manifest: &str, needle: &str| -> TestResult {
+        let found = found(manifest)?;
+        if let [only] = found.as_slice()
+            && only.starts_with("ffi_lint_table: lunecrypto-ffi: ")
+            && only.contains(needle)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected one ffi_lint_table naming `{needle}`, got {found:?}"
+            ))
+        }
+    };
+    // Each added line missing.
+    for line in [
+        "unsafe_op_in_unsafe_fn",
+        "undocumented_unsafe_blocks",
+        "missing_safety_doc",
+    ] {
+        let manifest: String = FFI_LINTS
+            .lines()
+            .filter(|l| !l.starts_with(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        one(&manifest, &format!(".{line}: missing"))?;
+    }
+    // A lowered level, a raised level, a priority change.
+    one(
+        &FFI_LINTS.replace("missing_docs = \"deny\"", "missing_docs = \"warn\""),
+        "rust.missing_docs",
+    )?;
+    one(
+        &FFI_LINTS.replace("unsafe_code = \"deny\"", "unsafe_code = \"forbid\""),
+        "rust.unsafe_code",
+    )?;
+    one(
+        &FFI_LINTS.replace("priority = -1", "priority = 0"),
+        "clippy.all",
+    )?;
+    // An extra lint the workspace does not have, and a workspace line missing.
+    one(
+        &FFI_LINTS.replace("[lints.clippy]", "[lints.clippy]\ndbg_macro = \"allow\""),
+        "clippy.dbg_macro: not in the workspace table",
+    )?;
+    one(
+        &FFI_LINTS.replace("unwrap_used = \"deny\"\n", ""),
+        "clippy.unwrap_used: missing",
+    )?;
+    // Inheriting the workspace table does not satisfy fact 2 (it would forbid unsafe).
+    let inherited = found("[lints]\nworkspace = true\n")?;
+    assert!(
+        inherited
+            .iter()
+            .any(|v| v.ends_with("workspace: not in the workspace table"))
+            && inherited.iter().any(|v| v.ends_with("rust: missing")),
+        "{inherited:?}"
+    );
+    // No [lints] table at all: every entry is missing, several violations, never zero.
+    let none = found("[package]\nname = \"lunecrypto-ffi\"\n")?;
+    assert!(
+        !none.is_empty() && none.iter().all(|v| v.starts_with("ffi_lint_table")),
+        "{none:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn d15_fact_3_every_form_of_naming_unsafe_code() -> TestResult {
+    let hit = |detail: &str| format!("ffi_unsafe_code: lunecrypto-ffi: {detail}");
+    // Any other mention outside the root: allow, expect, warn, outer or inner, a comment,
+    // a cfg_attr, a multi-line attribute.
+    for (text, count) in [
+        ("#![allow(unsafe_code)]", 1),
+        ("#[allow(unsafe_code)]\nfn f() {}", 1),
+        ("#![expect(unsafe_code)]", 1),
+        ("#![warn(unsafe_code)]", 1),
+        ("#![deny(unsafe_code)]", 1),
+        ("#[cfg_attr(test, allow(unsafe_code))]", 1),
+        ("#[allow(\n    unsafe_code,\n)]\nfn f() {}", 1),
+        ("// unsafe_code is allowed in abi only", 1),
+        ("#![allow(unsafe_code)]\n#![allow(unsafe_code)]", 2),
+    ] {
+        let found = ffi_violations(
+            FFI_LINTS,
+            vec![
+                file("src/lib.rs", ""),
+                abi_root(ALLOW),
+                file("src/other.rs", text),
+            ],
+        )?;
+        assert_eq!(
+            found,
+            [hit(&format!(
+                "src/other.rs: names unsafe_code {count} time(s); only the ABI module root `src/abi/mod.rs` may"
+            ))],
+            "{text}"
+        );
+        // Tests and examples directories are scanned too.
+        let found = ffi_violations(
+            FFI_LINTS,
+            vec![
+                file("src/lib.rs", ""),
+                abi_root(ALLOW),
+                file("tests/t.rs", text),
+            ],
+        )?;
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+    }
+    // The root itself: a second mention, an expect instead of an allow, a comment mention,
+    // the allow commented out, and no root at all.
+    for text in [
+        "#![allow(unsafe_code)]\n#![allow(unsafe_code)]\n",
+        "#![expect(unsafe_code)]\n",
+        "#![allow(unsafe_code)]\n// unsafe_code\n",
+        "// #![allow(unsafe_code)]\n",
+        "//! No allow here.\n",
+    ] {
+        let found = ffi_violations(FFI_LINTS, vec![file("src/lib.rs", ""), abi_root(text)])?;
+        assert!(
+            matches!(found.as_slice(), [only] if only.starts_with(&hit("src/abi/mod.rs: expected exactly one"))),
+            "{text}: {found:?}"
+        );
+    }
+    let found = ffi_violations(FFI_LINTS, vec![file("src/lib.rs", "")])?;
+    assert_eq!(
+        found,
+        [hit(
+            "no ABI module root file (src/abi/mod.rs or src/abi.rs)"
+        )]
+    );
+    // A name that merely contains the word is not a mention.
+    assert_eq!(
+        ffi_violations(
+            FFI_LINTS,
+            vec![
+                file("src/lib.rs", "fn unsafe_code_total() {}"),
+                abi_root(ALLOW)
+            ]
+        )?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn d15_unusable_input_is_an_error_not_a_pass() -> TestResult {
+    // No .rs files in the excepted crate: the scan read nothing.
+    expect_error(
+        ffi_violations(FFI_LINTS, vec![]).map(|_| Vec::new()),
+        "the scan read nothing",
+    )?;
+    // A workspace manifest without [workspace.lints].
+    let meta = Metadata::parse(&format!(
+        r#"{{"packages":[{},{}],"workspace_members":["lunecrypto-core","lunecrypto-ffi"],"workspace_root":"."}}"#,
+        package("lunecrypto-core", ""),
+        package("lunecrypto-ffi", ""),
+    ))?;
+    let mut sources = mem(&["lunecrypto-core"]);
+    sources
+        .manifests
+        .insert("./Cargo.toml".to_string(), "[workspace]\n".to_string());
+    sources.manifests.insert(
+        "lunecrypto-ffi/Cargo.toml".to_string(),
+        FFI_LINTS.to_string(),
+    );
+    sources.files.insert(
+        "lunecrypto-ffi".to_string(),
+        vec![file("src/lib.rs", ""), abi_root(ALLOW)],
+    );
+    expect_error(check(&meta, &table()?, &sources), "no [workspace.lints]")?;
+    // Metadata with no workspace_root while the excepted crate is a member.
+    let meta = metadata(
+        &[
+            package("lunecrypto-core", ""),
+            package("lunecrypto-ffi", ""),
+        ],
+        &["lunecrypto-core", "lunecrypto-ffi"],
+    )?;
+    expect_error(check(&meta, &table()?, &sources), "no workspace_root")?;
+    // The table: an exception without an [ffi] section, and an [ffi] section without the
+    // exception, are errors.
+    let base =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("boundaries.toml"))
+            .map_err(|e| e.to_string())?;
+    let without_exception = base.replace(
+        "lint_exceptions = [\"lunecrypto-ffi\"]",
+        "lint_exceptions = []",
+    );
+    assert!(Table::parse(&without_exception).is_err());
+    let other_exception = base.replace(
+        "lint_exceptions = [\"lunecrypto-ffi\"]",
+        "lint_exceptions = [\"lunecrypto-wasm\"]",
+    );
+    assert!(Table::parse(&other_exception).is_err());
+    Ok(())
+}
+
 #[test]
 fn the_real_table_keeps_its_shape() -> TestResult {
     // The shipped table parses, covers the M1 crates and the later milestones' rows.
@@ -557,6 +895,8 @@ fn the_real_table_keeps_its_shape() -> TestResult {
         "lunecrypto-mls",
         "lunecrypto-ffi",
         "lunecrypto-wasm",
+        "wasm-bindgen",
+        "js-sys",
     ] {
         assert!(text.contains(needle), "the table has no row for {needle}");
     }

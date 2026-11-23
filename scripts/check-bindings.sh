@@ -1,7 +1,8 @@
 #!/bin/bash
 # The bindings gate (D65): builds the C ABI static library and the wasm package, then runs
-# each language's tests. Run from anywhere; sections run in this order:
-#   scripts/check-bindings.sh [build|ffi|go|js|browser]...      (no argument = all)
+# each language's tests, then checks the mobile targets. Run from anywhere; sections run in
+# this order:
+#   scripts/check-bindings.sh [build|ffi|go|js|browser|mobile]...   (no argument = all)
 # `build` always rebuilds the artefacts (cargo is incremental, so an unchanged tree costs
 # seconds); a section that consumes an artefact runs `build` first unless it already ran in
 # this invocation, so no section reads a leftover artefact. Every tool check fails closed.
@@ -113,6 +114,17 @@ section_js() {
     (cd bindings/js && node --test test/smoke.test.mjs)
 }
 
+section_mobile() {
+    check_rust
+    # D66: a staticlib needs no linker, so `cargo check` covers core, backend, facade and the
+    # C ABI crate for the two mobile targets without an Apple SDK or an NDK.
+    local target
+    for target in aarch64-apple-ios aarch64-linux-android; do
+        echo "== mobile: cargo check -p lunecrypto-ffi --target $target"
+        cargo check -p lunecrypto-ffi --target "$target"
+    done
+}
+
 section_browser() {
     check_node
     pnpm_install
@@ -123,24 +135,29 @@ section_browser() {
 # ---- driver ---------------------------------------------------------------------------
 BUILT=0
 sections=("$@")
-[ ${#sections[@]} -gt 0 ] || sections=(build ffi go js browser)
+[ ${#sections[@]} -gt 0 ] || sections=(build ffi go js browser mobile)
 
 for s in "${sections[@]}"; do
     case "$s" in
-        build|ffi|go|js|browser) ;;
-        *) die "unknown section '$s' (build|ffi|go|js|browser)" ;;
+        build|ffi|go|js|browser|mobile) ;;
+        *) die "unknown section '$s' (build|ffi|go|js|browser|mobile)" ;;
     esac
 done
 
 # Put the sections in canonical order and make sure `build` runs first when anything
 # consumes an artefact.
 ordered=()
-for s in build ffi go js browser; do
+for s in build ffi go js browser mobile; do
     for w in "${sections[@]}"; do
         if [ "$w" = "$s" ]; then ordered+=("$s"); break; fi
     done
 done
-if [ "$BUILT" = 0 ] && [ "${ordered[0]}" != "build" ]; then
+# `mobile` only runs `cargo check`; every other section consumes a built artefact.
+needs_build=0
+for s in "${ordered[@]}"; do
+    [ "$s" = mobile ] || needs_build=1
+done
+if [ "$needs_build" = 1 ] && [ "${ordered[0]}" != "build" ]; then
     ordered=(build "${ordered[@]}")
 fi
 

@@ -5,8 +5,10 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                   # includes doctests
 cargo xtask vectors verify                               # vendored vectors match the manifest (D32), offline
-# The no_std/WASM claim, proven not assumed: core, backend and facade (xtask and testkit are std).
-cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --target wasm32-unknown-unknown
+# The no_std/WASM claim, proven not assumed: core, backend, facade and the wasm binding (xtask,
+# testkit and the C ABI crate are std/native only; the mobile targets are checked by
+# scripts/check-bindings.sh).
+cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --exclude lunecrypto-ffi --target wasm32-unknown-unknown
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo +1.91.0 check --workspace                          # MSRV (D8, D36), proven not assumed
 cargo deny check                                         # advisories, bans, licenses, sources (D35)
