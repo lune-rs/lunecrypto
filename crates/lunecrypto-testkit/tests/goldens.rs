@@ -1,4 +1,11 @@
-//! The AEAD box v1 goldens (D31, D37) and the password PHC v1 goldens (D50).
+//! The AEAD box v1 goldens (D31, D37), the password PHC v1 goldens (D50), and the sealed box
+//! v1 and kex v1 goldens (D52, D53, D56).
+//!
+//! Sealed box and kex: library output = goldens file; every golden opens or reproduces; every
+//! mutation of a sealed golden is `Rejected`; the Go reference (`reference/oneshot_v1`,
+//! standard-library `crypto/hpke`) verified exactly the goldens in the file (its
+//! `sealed_verified` and `kex_verified` record each golden's id and bytes), and the library
+//! accepts every box and kex pair Go made.
 //!
 //! AEAD: library output = goldens file = independent Python reference output, for every
 //! case. Password: library output = goldens file; libsodium verified every golden (the
@@ -10,8 +17,9 @@
 use lunecrypto::Error;
 use lunecrypto::aead::{aes256gcm, xchacha20poly1305};
 use lunecrypto::password;
+use lunecrypto::{kex, sealed};
 use lunecrypto_core::Rng;
-use lunecrypto_testkit::goldens::{self, Case, File, PasswordFile};
+use lunecrypto_testkit::goldens::{self, Case, File, KexFile, PasswordFile, SealedFile};
 use lunecrypto_testkit::rng::FixedRng;
 use serde::Deserialize;
 
@@ -397,4 +405,400 @@ fn b64_decode(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+// ---- Sealed box v1 and kex v1 (D52, D53, D56) ----
+
+fn load_sealed() -> Result<(String, SealedFile), String> {
+    let path = goldens::sealed_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = serde_json::from_str(&text).map_err(|e| format!("sealed goldens: {e}"))?;
+    Ok((text, file))
+}
+
+fn load_kex() -> Result<(String, KexFile), String> {
+    let path = goldens::kex_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = serde_json::from_str(&text).map_err(|e| format!("kex goldens: {e}"))?;
+    Ok((text, file))
+}
+
+fn seed_of(id: &str, text: &str) -> Result<[u8; 32], String> {
+    bytes("seed", text)?
+        .try_into()
+        .map_err(|_| format!("{id}: the seed is not 32 bytes"))
+}
+
+/// The key is the first 32 bytes of `FixedRng(seed)`, read straight from the Rng and not
+/// through the library.
+fn assert_key_is_the_stream_start(id: &str, seed: &str, key: &str) -> TestResult {
+    let mut rng = FixedRng::new(seed_of(id, seed)?);
+    let mut stream = [0u8; 32];
+    rng.try_fill_bytes(&mut stream).map_err(|e| e.to_string())?;
+    assert_eq!(hex::encode(stream), key, "{id}: key");
+    Ok(())
+}
+
+#[test]
+fn the_sealed_file_is_what_the_library_writes() -> TestResult {
+    let (text, file) = load_sealed()?;
+    let regenerated = goldens::generate_sealed().map_err(|e| e.to_string())?;
+    assert_eq!(
+        regenerated, file,
+        "the library no longer produces the sealed box goldens"
+    );
+    assert_eq!(
+        goldens::sealed_to_text(&regenerated)?,
+        text,
+        "the sealed box file text is not what write-goldens writes"
+    );
+    assert_eq!(file.format, "sealed_box_v1");
+    assert!(file.cases.len() >= 4);
+    Ok(())
+}
+
+#[test]
+fn every_sealed_golden_opens_to_its_plaintext() -> TestResult {
+    let (_, file) = load_sealed()?;
+    for case in &file.cases {
+        assert_key_is_the_stream_start(&case.id, &case.seed, &case.key)?;
+        let key = sealed::SecretKey::try_from_slice(&bytes("key", &case.key)?)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            hex::encode(sealed::public_key(&key).as_bytes()),
+            case.public_key,
+            "{}: public key",
+            case.id
+        );
+        let boxed = bytes("box", &case.sealed)?;
+        let (plaintext, aad) = (
+            bytes("plaintext", &case.plaintext)?,
+            bytes("aad", &case.aad)?,
+        );
+        // The header is exactly 01 00 03 and the length is 1139 + plaintext.
+        assert_eq!(boxed.get(..3), Some(&[0x01, 0x00, 0x03][..]), "{}", case.id);
+        assert_eq!(boxed.len(), 1139 + plaintext.len(), "{}", case.id);
+        let opened = sealed::open(&key, &boxed, &aad).map_err(|e| format!("{}: {e}", case.id))?;
+        assert_eq!(opened.expose_secret(), plaintext.as_slice(), "{}", case.id);
+    }
+    Ok(())
+}
+
+#[test]
+fn every_mutation_of_every_sealed_golden_is_rejected() -> TestResult {
+    let (_, file) = load_sealed()?;
+    let mut checked = 0usize;
+    for case in &file.cases {
+        let key = sealed::SecretKey::try_from_slice(&bytes("key", &case.key)?)
+            .map_err(|e| e.to_string())?;
+        let (boxed, aad) = (bytes("box", &case.sealed)?, bytes("aad", &case.aad)?);
+        // Control: the unmodified box opens, so the checks below are not vacuous.
+        assert!(sealed::open(&key, &boxed, &aad).is_ok(), "{}", case.id);
+        // Every byte position, one bit flipped.
+        for index in 0..boxed.len() {
+            let mut copy = boxed.clone();
+            if let Some(byte) = copy.get_mut(index) {
+                *byte ^= 0x01;
+            }
+            assert_eq!(
+                sealed::open(&key, &copy, &aad).map(|_| ()),
+                Err(Error::Rejected),
+                "{}: byte {index} flipped",
+                case.id
+            );
+            checked += 1;
+        }
+        // Every truncation, from empty to one byte short.
+        for len in 0..boxed.len() {
+            assert_eq!(
+                sealed::open(&key, boxed.get(..len).unwrap_or_default(), &aad).map(|_| ()),
+                Err(Error::Rejected),
+                "{}: truncated to {len}",
+                case.id
+            );
+            checked += 1;
+        }
+        // One appended byte, another header (version and suite), the wrong AAD, another key.
+        let mut appended = boxed.clone();
+        appended.push(0);
+        assert_eq!(
+            sealed::open(&key, &appended, &aad).map(|_| ()),
+            Err(Error::Rejected),
+            "{}: appended",
+            case.id
+        );
+        for header in [
+            [0x00u8, 0x00, 0x03],
+            [0x02, 0x00, 0x03],
+            [0x01, 0x00, 0x00],
+            [0x01, 0x00, 0x01],
+            [0x01, 0x00, 0x02],
+            [0x01, 0x00, 0x04],
+            [0x01, 0xff, 0xff],
+        ] {
+            let mut copy = boxed.clone();
+            for (slot, value) in copy.iter_mut().zip(header) {
+                *slot = value;
+            }
+            assert_eq!(
+                sealed::open(&key, &copy, &aad).map(|_| ()),
+                Err(Error::Rejected),
+                "{}: header {header:02x?}",
+                case.id
+            );
+        }
+        let mut wrong_aad = aad.clone();
+        wrong_aad.push(b'x');
+        assert_eq!(
+            sealed::open(&key, &boxed, &wrong_aad).map(|_| ()),
+            Err(Error::Rejected),
+            "{}: wrong aad",
+            case.id
+        );
+        let other = sealed::generate_key().map_err(|e| e.to_string())?;
+        assert_eq!(
+            sealed::open(&other, &boxed, &aad).map(|_| ()),
+            Err(Error::Rejected),
+            "{}: another key",
+            case.id
+        );
+        checked += 10;
+    }
+    assert!(checked > 5_000, "only {checked} mutations ran");
+    Ok(())
+}
+
+#[test]
+fn the_kex_file_is_what_the_library_writes() -> TestResult {
+    let (text, file) = load_kex()?;
+    let regenerated = goldens::generate_kex().map_err(|e| e.to_string())?;
+    assert_eq!(
+        regenerated, file,
+        "the library no longer produces the kex goldens"
+    );
+    assert_eq!(
+        goldens::kex_to_text(&regenerated)?,
+        text,
+        "the kex file text is not what write-goldens writes"
+    );
+    assert_eq!(file.format, "kex_v1");
+    assert!(file.cases.len() >= 3);
+    Ok(())
+}
+
+#[test]
+fn every_kex_golden_reproduces_and_its_mutations_change_the_key() -> TestResult {
+    let (_, file) = load_kex()?;
+    for case in &file.cases {
+        assert_key_is_the_stream_start(&case.id, &case.seed, &case.key)?;
+        let key =
+            kex::SecretKey::try_from_slice(&bytes("key", &case.key)?).map_err(|e| e.to_string())?;
+        assert_eq!(
+            hex::encode(kex::public_key(&key).as_bytes()),
+            case.public_key,
+            "{}: public key",
+            case.id
+        );
+        let (message, context) = (
+            bytes("message", &case.message)?,
+            bytes("context", &case.context)?,
+        );
+        assert_eq!(message.len(), 1120, "{}", case.id);
+        let derived = kex::respond(&key, &message, &context).map_err(|e| e.to_string())?;
+        assert_eq!(
+            hex::encode(derived.expose_secret()),
+            case.shared_key,
+            "{}",
+            case.id
+        );
+
+        // A modified message gives a different key and no error (first, middle, last byte).
+        for index in [0, message.len() / 2, message.len() - 1] {
+            let mut copy = message.clone();
+            if let Some(byte) = copy.get_mut(index) {
+                *byte ^= 0x01;
+            }
+            let other = kex::respond(&key, &copy, &context)
+                .map_err(|e| format!("{}: byte {index}: {e}", case.id))?;
+            assert_ne!(other, derived, "{}: byte {index} flipped", case.id);
+        }
+        // Wrong lengths are Rejected.
+        for len in [1119usize, 1121] {
+            let mut copy = message.clone();
+            copy.resize(len, 0);
+            assert_eq!(
+                kex::respond(&key, &copy, &context).map(|_| ()),
+                Err(Error::Rejected),
+                "{}: {len} bytes",
+                case.id
+            );
+        }
+        // A context that differs in one byte (or one appended) gives a different key.
+        let mut changed = context.clone();
+        match changed.first_mut() {
+            Some(byte) => *byte ^= 0x01,
+            None => changed.push(0),
+        }
+        let other = kex::respond(&key, &message, &changed).map_err(|e| e.to_string())?;
+        assert_ne!(other, derived, "{}: another context", case.id);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct VerifiedBox {
+    id: String,
+    public_key: String,
+    aad: String,
+    plaintext: String,
+    #[serde(rename = "box")]
+    sealed: String,
+}
+
+#[derive(Deserialize)]
+struct VerifiedKex {
+    id: String,
+    public_key: String,
+    context: String,
+    message: String,
+    shared_key: String,
+}
+
+#[derive(Deserialize)]
+struct GoBox {
+    key_seed: String,
+    public_key: String,
+    aad: String,
+    plaintext: String,
+    #[serde(rename = "box")]
+    sealed: String,
+}
+
+#[derive(Deserialize)]
+struct GoKex {
+    key_seed: String,
+    public_key: String,
+    context: String,
+    message: String,
+    shared_key: String,
+}
+
+#[derive(Deserialize)]
+struct OneshotReference {
+    format: String,
+    sealed_verified: Vec<VerifiedBox>,
+    kex_verified: Vec<VerifiedKex>,
+    go_boxes: Vec<GoBox>,
+    go_kex: Vec<GoKex>,
+}
+
+fn load_oneshot() -> Result<OneshotReference, String> {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/oneshot_v1.out.json");
+    serde_json::from_str(
+        &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+    )
+    .map_err(|e| format!("reference output: {e}"))
+}
+
+#[test]
+fn go_verified_exactly_the_goldens() -> TestResult {
+    let reference = load_oneshot()?;
+    assert_eq!(reference.format, "oneshot_v1");
+    // The goldens Go verified are the goldens in the files, in order, with identical bytes:
+    // the output records each golden's id and bytes, not a count. A golden missing from Go's
+    // list fails here.
+    let (_, sealed_file) = load_sealed()?;
+    let verified: Vec<_> = reference
+        .sealed_verified
+        .iter()
+        .map(|c| (&c.id, &c.public_key, &c.aad, &c.plaintext, &c.sealed))
+        .collect();
+    let goldens: Vec<_> = sealed_file
+        .cases
+        .iter()
+        .map(|c| (&c.id, &c.public_key, &c.aad, &c.plaintext, &c.sealed))
+        .collect();
+    assert_eq!(
+        verified, goldens,
+        "Go verified different boxes than the goldens file holds"
+    );
+    assert!(!goldens.is_empty());
+
+    let (_, kex_file) = load_kex()?;
+    let verified: Vec<_> = reference
+        .kex_verified
+        .iter()
+        .map(|c| (&c.id, &c.public_key, &c.context, &c.message, &c.shared_key))
+        .collect();
+    let goldens: Vec<_> = kex_file
+        .cases
+        .iter()
+        .map(|c| (&c.id, &c.public_key, &c.context, &c.message, &c.shared_key))
+        .collect();
+    assert_eq!(
+        verified, goldens,
+        "Go verified different kex pairs than the goldens file holds"
+    );
+    assert!(!goldens.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_library_accepts_what_go_made() -> TestResult {
+    let reference = load_oneshot()?;
+    let mut seeds = std::collections::BTreeSet::new();
+    assert!(reference.go_boxes.len() >= 3, "Go wrote too few boxes");
+    assert!(reference.go_kex.len() >= 3, "Go wrote too few kex pairs");
+    for (index, case) in reference.go_boxes.iter().enumerate() {
+        seeds.insert(case.key_seed.clone());
+        let key = sealed::SecretKey::try_from_slice(&bytes("key_seed", &case.key_seed)?)
+            .map_err(|e| e.to_string())?;
+        // Go's public key for the seed is the library's.
+        assert_eq!(
+            hex::encode(sealed::public_key(&key).as_bytes()),
+            case.public_key,
+            "go box {index}: public key"
+        );
+        let opened = sealed::open(
+            &key,
+            &bytes("box", &case.sealed)?,
+            &bytes("aad", &case.aad)?,
+        )
+        .map_err(|e| format!("go box {index}: {e}"))?;
+        assert_eq!(
+            hex::encode(opened.expose_secret()),
+            case.plaintext,
+            "go box {index}"
+        );
+    }
+    assert!(seeds.len() >= 2, "Go's boxes use {} key seeds", seeds.len());
+    let mut seeds = std::collections::BTreeSet::new();
+    for (index, case) in reference.go_kex.iter().enumerate() {
+        seeds.insert(case.key_seed.clone());
+        let key = kex::SecretKey::try_from_slice(&bytes("key_seed", &case.key_seed)?)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            hex::encode(kex::public_key(&key).as_bytes()),
+            case.public_key,
+            "go kex {index}: public key"
+        );
+        let derived = kex::respond(
+            &key,
+            &bytes("message", &case.message)?,
+            &bytes("context", &case.context)?,
+        )
+        .map_err(|e| format!("go kex {index}: {e}"))?;
+        assert_eq!(
+            hex::encode(derived.expose_secret()),
+            case.shared_key,
+            "go kex {index}"
+        );
+    }
+    assert!(
+        seeds.len() >= 2,
+        "Go's kex pairs use {} key seeds",
+        seeds.len()
+    );
+    Ok(())
 }
