@@ -20,6 +20,8 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [Store and check a password](docs/guide/choose.md#hash-password): You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it.
 - [Authenticate a message with a shared key](docs/guide/choose.md#authenticate-message): Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
 - [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
+- [Encrypt a message to someone's public key](docs/guide/choose.md#seal-to-public-key): You send one message to someone who has published a public key, and they may be offline: an encrypted note for a user, a backup readable only by a recovery key, a report encrypted to a collector.
+- [Agree a key between two parties](docs/guide/choose.md#exchange-key): An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design.
 - [Send a shared secret to a public key](docs/guide/choose.md#encapsulate): You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design.
 - [Send a shared secret to a public key with ML-KEM](docs/guide/choose.md#encapsulate-mlkem): A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568).
 - [Sign data with a key pair (post-quantum default)](docs/guide/choose.md#sign): A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes.
@@ -37,6 +39,8 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [hash-password](examples/hash-password/rust/main.rs): runnable Rust example
 - [authenticate-message](examples/authenticate-message/rust/main.rs): runnable Rust example
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
+- [seal-to-public-key](examples/seal-to-public-key/rust/main.rs): runnable Rust example
+- [exchange-key](examples/exchange-key/rust/main.rs): runnable Rust example
 - [encapsulate](examples/encapsulate/rust/main.rs): runnable Rust example
 - [encapsulate-mlkem](examples/encapsulate-mlkem/rust/main.rs): runnable Rust example
 - [sign](examples/sign/rust/main.rs): runnable Rust example

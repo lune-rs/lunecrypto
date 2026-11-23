@@ -13,9 +13,17 @@ cover the rest.
   `hash::digest` (SHA-256), `mac::compute` and `mac::verify` (HMAC-SHA-256), `kdf::derive`
   (HKDF-SHA-256), `password::hash` and `password::verify` (Argon2id), `kem::encapsulate` and
   `kem::decapsulate` (X-Wing, a hybrid of X25519 and ML-KEM-768), `sign::sign` and
-  `sign::verify` (ML-DSA-65). They are the recommended algorithms, and the explicit submodules
-  exist only for protocols that name an algorithm. `kex` has no default function yet: it offers
-  raw X25519 (`kex::x25519`) only.
+  `sign::verify` (ML-DSA-65), `sealed::seal` and `sealed::open` (a message to a public key),
+  `kex::initiate` and `kex::respond` (a key between two parties). They are the recommended
+  algorithms, and the explicit submodules exist only for protocols that name an algorithm
+  (`kex::x25519` is the raw X25519 function).
+- **To encrypt a message to someone's public key, use `sealed::seal`, not `kem` plus your own
+  glue.** `sealed` is HPKE (RFC 9180) in a versioned box; `kem` leaves the key derivation and the
+  encryption to you. Keep the box whole. A sealed box is not a signature and does not say who sent
+  it.
+- **Put the protocol name, its version and both parties' identities in the `context` of
+  `kex::initiate` and `kex::respond`.** The context is bound into the key. Both sides must pass the
+  same bytes, or they derive different keys without an error.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -72,6 +80,23 @@ cover the rest.
   exports raw bytes: use it only where bytes must leave the type.
 - **Never compare tags or secrets with `==` on raw bytes.** Use `mac::verify`, `Tag`'s own equality,
   or the equality of `Secret` and `SecretVec`, which is constant-time.
+- **Never treat `kex` as authenticated or as key-confirming.** It authenticates neither side
+  (anyone with the responder's public key can `initiate`) and it confirms nothing: a modified
+  message, a different `context`, the wrong secret key or a peer on another kex variant gives
+  `respond` a different key and **no error**, because the message carries no version or check.
+  The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
+  the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
+  proof of anything. For one message to a public key use `sealed`; sessions (M5) and MLS (M6) add
+  authenticated conversations.
+- **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
+  protocol name and version in it; the same context for two uses gives the same key derivation
+  inputs.
+- **Never use a sealed box as a signature or as proof of the sender.** Anyone with the public
+  key can seal. Sign with `sign` where the receiver must know who wrote the message.
+- **Never share a key between raw `kem` and `sealed` or `kex`.** `kem::decapsulate` returns the
+  very secret HPKE derives every `sealed` and `kex` key from for the same ciphertext, so a raw
+  `kem` secret that is misused or disclosed exposes them too. Generate a separate key pair for raw
+  `kem`. One key may serve both `sealed` and `kex`.
 - **Never use a KEM's shared secret, or the output of `diffie_hellman`, directly as a key.** Both
   are raw secrets, not keys for a particular use. Pass them through `kdf::derive` with an `info`
   that names the purpose.

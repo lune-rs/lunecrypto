@@ -6,12 +6,13 @@
 //! # When to use
 //!
 //! To read the suite id and format version a lunecrypto format writes, for example to
-//! recognise which suite sealed a box.
+//! recognise which suite sealed a box. Suite ids are unique across formats, so the id
+//! alone tells an AEAD box from a sealed box.
 //!
 //! # When not to use
 //!
-//! Do not build boxes or headers by hand: `lunecrypto::aead` writes and parses the
-//! format. Do not invent suite ids; a new suite is added to the registry here.
+//! Do not build boxes or headers by hand: `lunecrypto::aead` and `lunecrypto::sealed`
+//! write and parse their formats. Do not invent suite ids; a new suite is added to the registry here.
 //!
 //! # Examples
 //!
@@ -22,7 +23,8 @@
 //! assert_eq!(SuiteId::AEAD_AES256GCM.to_be_bytes(), [0x00, 0x02]);
 //! ```
 
-/// The version byte of the AEAD box v1 format.
+/// The version byte of every v1 lunecrypto format: the AEAD box v1 and the sealed box
+/// v1. The suite id that follows it says which format and suite wrote the bytes.
 ///
 /// # Examples
 ///
@@ -74,6 +76,18 @@ impl SuiteId {
     /// assert_eq!(SuiteId::AEAD_AES256GCM.to_be_bytes(), [0x00, 0x02]);
     /// ```
     pub const AEAD_AES256GCM: Self = Self(0x0002);
+    /// `0x0003`: the sealed box v1 suite, RFC 9180 HPKE in base mode with the X-Wing KEM
+    /// (`0x647a`, draft-ietf-hpke-pq), HKDF-SHA256 (`0x0001`) and ChaCha20-Poly1305
+    /// (`0x0003`). The encapsulated key is 1120 bytes, the tag 16 bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::wire::SuiteId;
+    ///
+    /// assert_eq!(SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.to_be_bytes(), [0x00, 0x03]);
+    /// ```
+    pub const SEALED_XWING_HKDFSHA256_CHACHA20POLY1305: Self = Self(0x0003);
 
     /// The numeric id.
     ///
@@ -114,5 +128,13 @@ mod tests {
         assert_eq!(SuiteId::AEAD_XCHACHA20POLY1305.get(), 0x0001);
         assert_eq!(SuiteId::AEAD_AES256GCM.get(), 0x0002);
         assert_eq!(SuiteId::AEAD_AES256GCM.to_be_bytes(), [0x00, 0x02]);
+        assert_eq!(
+            SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.get(),
+            0x0003
+        );
+        assert_eq!(
+            SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.to_be_bytes(),
+            [0x00, 0x03]
+        );
     }
 }

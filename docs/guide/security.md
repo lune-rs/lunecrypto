@@ -36,12 +36,14 @@ reported by crates.io for that version.
 | `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | in use |
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
-| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for the sealed box | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-21). | planned (M2/M3) |
+| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-21). | in use |
 <!-- deps-table:end -->
+
+The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This brings in `hpke`'s DHKEM(X25519) code, which lunecrypto does not expose, plus `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suite does not use).
 
 ## Mitigations
 
@@ -98,6 +100,23 @@ instead of giving a value that looks fine:
   signatures.
 - **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
   source gives `Error::Rng` and no signature.
+
+## What `sealed` and `kex` add (D51, D53)
+
+`sealed` (encrypt to a public key) and `kex` (agree a key with a context) compose no protocol
+of lunecrypto's own. Both are HPKE (RFC 9180) in base mode with the suite X-Wing, HKDF-SHA256
+and ChaCha20-Poly1305, run entirely by the `hpke` crate. lunecrypto adds only a fixed
+`info` label and a header on the sealed box (see [formats](formats.md)); `kex` is HPKE's
+secret export with the caller's `context`. The suite is proven by the vendor's own known
+answers: the hpke-pq draft vector for exactly this suite (seal and open byte for byte through
+the adapter's own functions) and RFC 9180's DHKEM(X25519) vector for the HKDF-SHA256 and
+ChaCha20-Poly1305 layer, plus an independent Go implementation (`crypto/hpke`) that opens every
+sealed golden and reproduces every kex golden. The honest limits: `hpke` has no paid audit;
+its X-Wing KEM follows the individual draft draft-ietf-hpke-pq (the suite id in the sealed
+box means a later draft that changes the bytes is a new id); neither `sealed` nor `kex`
+authenticates the sender, and `kex` confirms nothing to either side. Raw `kem` shares its
+secret with `sealed` and `kex` for the same ciphertext, so use a separate X-Wing key for raw
+`kem` (see [rules](rules.md)).
 
 ## Argon2id verification bounds (D43)
 

@@ -41,6 +41,7 @@ mod kex;
 mod mac;
 mod password;
 mod rng;
+mod sealed;
 mod sign;
 
 pub use aead::aes256gcm::Aes256Gcm;
@@ -55,5 +56,6 @@ pub use kex::x25519::X25519;
 pub use mac::hmac_sha256::HmacSha256;
 pub use password::argon2id::Argon2id;
 pub use rng::os::OsRng;
+pub use sealed::hpke_xwing::XWingHkdfSha256ChaCha20Poly1305;
 pub use sign::ed25519::Ed25519;
 pub use sign::mldsa::{MlDsa65, MlDsa87};

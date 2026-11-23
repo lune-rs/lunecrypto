@@ -13,9 +13,11 @@
 //! | Authenticate a message with a shared key | [`mac`] | [`mac::compute`] / [`mac::verify`] |
 //! | Derive keys from a secret | [`kdf`] | [`kdf::derive`] |
 //! | Store and check a password (Argon2id) | [`password`] | [`password::hash`] / [`password::verify`] |
-//! | Send a shared secret to a public key (X-Wing, hybrid post-quantum) | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
+//! | Encrypt a message to someone's public key (HPKE with X-Wing, hybrid post-quantum) | [`sealed`] | [`sealed::seal`] / [`sealed::open`] |
+//! | Agree a key between two parties with a context (HPKE with X-Wing, hybrid post-quantum) | [`kex`] | [`kex::initiate`] / [`kex::respond`] |
+//! | Send a raw shared secret to a public key (X-Wing, hybrid post-quantum; for protocol builders) | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
 //! | Sign data with a key pair (ML-DSA-65; Ed25519 in [`sign::ed25519`]) | [`sign`] | [`sign::sign`] / [`sign::verify`] |
-//! | Agree a shared secret (raw X25519, no default yet) | [`kex`] | [`kex::x25519`] |
+//! | Agree a shared secret with raw X25519 (only where a protocol names it) | [`kex`] | [`kex::x25519`] |
 //! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
 //!
 //! # The default signature
@@ -61,6 +63,7 @@ pub mod kex;
 pub mod mac;
 pub mod password;
 pub mod rng;
+pub mod sealed;
 pub mod sign;
 
 pub use lunecrypto_core::{Error, Secret, SecretVec};

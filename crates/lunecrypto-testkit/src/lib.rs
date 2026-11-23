@@ -8,6 +8,8 @@
 //!   instantiates each suite for its own types.
 //! - [`wycheproof`], [`acvp`], [`blake3_vectors`], [`xwing`] and [`argon2_kat`]: runners that consume every case of a
 //!   vendored vector file and end by checking their totals against the file.
+//! - [`hpke_vectors`]: the parser of the two HPKE vector files; its runners are in the
+//!   backend adapter's tests, which call the adapter's inner functions (D55).
 //! - [`vectors`]: where the vendored files live.
 //!
 //! Pattern for M2: a new algorithm adds one `contract` function (or a case in an existing
@@ -19,6 +21,7 @@ pub mod argon2_kat;
 pub mod blake3_vectors;
 pub mod contract;
 pub mod goldens;
+pub mod hpke_vectors;
 pub mod rng;
 pub mod vectors;
 pub mod wycheproof;

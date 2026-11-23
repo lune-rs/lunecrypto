@@ -32,11 +32,13 @@ mod secret;
 pub mod aead;
 pub mod aead_box;
 pub mod hash;
+pub mod hpke_suite;
 pub mod kdf;
 pub mod kem;
 pub mod kex;
 pub mod mac;
 pub mod password;
+pub mod sealed_box;
 pub mod sign;
 pub mod wire;
 

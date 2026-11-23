@@ -10,7 +10,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Encrypt and authenticate data
 
 - **Use when:** You need to keep data secret and detect any change to it, with a key both sides share: files, database fields, tokens, messages. This is the default; use it unless a protocol names AES-GCM.
-- **Do not use when:** You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing).
+- **Do not use when:** You need to store a password (task hash-password; it stores and checks passwords, it does not derive keys), a signature (anyone holding the key can forge), or the key must be bound to the ciphertext (the box is not key-committing). The reader has no shared key but has published a public key: task seal-to-public-key. Two parties need a fresh shared key: task exchange-key.
 - **Items:**
   - `lunecrypto::aead::Key`
   - `lunecrypto::aead::generate_key`
@@ -91,12 +91,47 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kdf::derive`
 - **Example:** [`examples/derive-keys/rust/main.rs`](../../examples/derive-keys/rust/main.rs)
 
+<a id="seal-to-public-key"></a>
+
+## Encrypt a message to someone's public key
+
+- **Use when:** You send one message to someone who has published a public key, and they may be offline: an encrypted note for a user, a backup readable only by a recovery key, a report encrypted to a collector. `sealed::seal` writes a sealed box v1 (HPKE, RFC 9180: X-Wing, HKDF-SHA256, ChaCha20-Poly1305; 1139 bytes longer than the plaintext) and `sealed::open` reads it. Post-quantum through X-Wing; the `hpke` crate has not been independently audited and X-Wing's specification is an individual Internet-Draft.
+- **Do not use when:** Both sides already share a key (task encrypt), two online parties need a shared key (task exchange-key), the receiver must know who sent the message (a sealed box does not authenticate the sender, and is not a signature: task sign), or you need a conversation with replies and forward secrecy (sessions and MLS, in later milestones). The plaintext length is visible.
+- **Items:**
+  - `lunecrypto::sealed::SecretKey`
+  - `lunecrypto::sealed::PublicKey`
+  - `lunecrypto::sealed::generate_key`
+  - `lunecrypto::sealed::generate_key_with_rng`
+  - `lunecrypto::sealed::public_key`
+  - `lunecrypto::sealed::seal`
+  - `lunecrypto::sealed::seal_with_rng`
+  - `lunecrypto::sealed::open`
+- **Example:** [`examples/seal-to-public-key/rust/main.rs`](../../examples/seal-to-public-key/rust/main.rs)
+
+<a id="exchange-key"></a>
+
+## Agree a key between two parties
+
+- **Use when:** An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design. `kex::initiate` returns a message (the 1120-byte X-Wing ciphertext) and the key; `kex::respond` derives the same key. The `context` (protocol name, version, both identities) is bound into the key. HPKE (RFC 9180) secret export; the `hpke` crate has not been independently audited.
+- **Do not use when:** You need authentication (it authenticates neither side: pair it with signatures or a trusted way to get the public key), you need to know the other side got the same key (it gives no key confirmation: a modified message or a different context gives a different key, not an error), you want to send a message (task seal-to-public-key), you need a conversation with forward secrecy (sessions and MLS, in later milestones), or a protocol names raw X25519 (task agree-x25519).
+- **Items:**
+  - `lunecrypto::kex::SecretKey`
+  - `lunecrypto::kex::PublicKey`
+  - `lunecrypto::kex::SharedKey`
+  - `lunecrypto::kex::generate_key`
+  - `lunecrypto::kex::generate_key_with_rng`
+  - `lunecrypto::kex::public_key`
+  - `lunecrypto::kex::initiate`
+  - `lunecrypto::kex::initiate_with_rng`
+  - `lunecrypto::kex::respond`
+- **Example:** [`examples/exchange-key/rust/main.rs`](../../examples/exchange-key/rust/main.rs)
+
 <a id="encapsulate"></a>
 
 ## Send a shared secret to a public key
 
 - **Use when:** You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design. This is the default (X-Wing, a hybrid of X25519 and ML-KEM-768); its specification is an individual Internet-Draft and the underlying crates are not independently audited. A modified ciphertext gives a different secret, not an error: use the secret through an AEAD or a KDF.
-- **Do not use when:** A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt).
+- **Do not use when:** You want to encrypt a message to a public key (task seal-to-public-key) or agree a key between two parties with a context (task exchange-key): they run this KEM through HPKE and are what most callers need. A protocol names plain ML-KEM (task encapsulate-mlkem) or raw X25519 (task agree-x25519), you need to authenticate the other party (a key proves nothing about who holds it), or you want to encrypt data directly (derive an AEAD key from the secret, tasks derive-keys and encrypt). Use a separate key for raw KEM use if the same key also serves tasks seal-to-public-key or exchange-key.
 - **Items:**
   - `lunecrypto::kem::DecapsulationKey`
   - `lunecrypto::kem::EncapsulationKey`
@@ -192,8 +227,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Agree a shared secret with X25519
 
-- **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; general key exchange arrives in a later milestone.
-- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer.
+- **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; for a general key exchange with a context use task exchange-key.
+- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer (task exchange-key does).
 - **Items:**
   - `lunecrypto::kex::x25519::SecretKey`
   - `lunecrypto::kex::x25519::PublicKey`
@@ -229,6 +264,10 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::password::hash_with_rng`
   - `lunecrypto::password::argon2id::hash_with_rng`
+  - `lunecrypto::sealed::generate_key_with_rng`
+  - `lunecrypto::sealed::seal_with_rng`
+  - `lunecrypto::kex::generate_key_with_rng`
+  - `lunecrypto::kex::initiate_with_rng`
   - `lunecrypto::kem::generate_key_with_rng`
   - `lunecrypto::kem::encapsulate_with_rng`
   - `lunecrypto::kem::xwing::generate_key_with_rng`

@@ -11,6 +11,19 @@
 //! secret (implicit rejection), so the mismatch shows up when the secret is used. Always
 //! use the secret through an AEAD or a KDF.
 //!
+//! Most callers want a higher-level function: [`sealed`](crate::sealed) encrypts a message
+//! to a public key, and [`kex`](crate::kex) agrees a key with a context. Both run on the same
+//! X-Wing key type, through HPKE. Use this module only when you are building a protocol
+//! that needs the raw KEM.
+//!
+//! # Keys: use a separate X-Wing key for raw `kem`
+//!
+//! The secret [`decapsulate`] returns is the very secret HPKE derives every
+//! [`sealed`](crate::sealed) and [`kex`](crate::kex) key from for the same ciphertext. If a
+//! raw `kem` secret is misused or disclosed, the `sealed` boxes and `kex` keys made for the
+//! same ciphertext are exposed with it. `sealed` and `kex` may share one key (their HPKE
+//! labels keep their derived keys apart); raw `kem` use needs its own key pair.
+//!
 //! X-Wing's specification is an individual Internet-Draft, and the `x-wing` and `ml-kem`
 //! crates are not independently audited (see `docs/guide/security.md`). If the draft changes
 //! the algorithm's bytes, that is a new suite identifier, never a silent change here.
@@ -18,12 +31,14 @@
 //! # When to use
 //!
 //! To establish a shared secret with someone who published an encapsulation key, with
-//! protection against a future quantum computer.
+//! protection against a future quantum computer, in a protocol you design yourself.
 //!
 //! # When not to use
 //!
 //! Not to authenticate the other party (a key says nothing about who holds it), and not to
 //! encrypt data directly: derive keys from the secret with [`kdf::derive`](crate::kdf::derive).
+//! To encrypt a message to a public key, use [`sealed`](crate::sealed); to agree a key
+//! between two parties, use [`kex`](crate::kex).
 //!
 //! # Examples
 //!
@@ -38,6 +53,27 @@
 //! let (ciphertext, sender_secret) = kem::encapsulate(&public)?;
 //! // The receiver recovers the same secret.
 //! assert_eq!(kem::decapsulate(&key, &ciphertext)?, sender_secret);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The key type is the same in `kem`, `sealed` and `kex`, so a key from one is accepted by
+//! the others. That works, but keep a separate key for raw `kem` use (see above):
+//!
+//! ```
+//! use lunecrypto::{kem, kex, sealed};
+//!
+//! # fn main() -> Result<(), lunecrypto::Error> {
+//! // One key pair for `sealed` and `kex` ...
+//! let key = sealed::generate_key()?;
+//! let boxed = sealed::seal(&sealed::public_key(&key), b"hi", b"")?;
+//! assert_eq!(sealed::open(&key, &boxed, b"")?.expose_secret(), b"hi");
+//! let (message, initiator_key) = kex::initiate(&kex::public_key(&key), b"ctx")?;
+//! assert_eq!(kex::respond(&key, &message, b"ctx")?, initiator_key);
+//! // ... and its own, separate key pair for the raw KEM.
+//! let kem_key = kem::generate_key()?;
+//! let (ciphertext, secret) = kem::encapsulate(&kem::encapsulation_key(&kem_key))?;
+//! assert_eq!(kem::decapsulate(&kem_key, &ciphertext)?, secret);
 //! # Ok(())
 //! # }
 //! ```
@@ -57,7 +93,10 @@ pub mod xwing;
 /// # Security
 ///
 /// Key material. `DecapsulationKey::expose_secret` exports the raw seed: do not log it or
-/// store it unprotected.
+/// store it unprotected. Use a separate key for raw `kem` use: the secret
+/// [`decapsulate`] returns is the very secret HPKE derives every [`sealed`](crate::sealed)
+/// box and [`kex`](crate::kex) key from, so sharing the key with them exposes those too if
+/// a raw `kem` secret is misused or disclosed.
 ///
 /// # Examples
 ///
