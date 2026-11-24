@@ -263,6 +263,132 @@ mod helpers {
     }
 
     #[test]
+    fn bounded_output_protocol() {
+        // D76 B3′: capacity below the bound R → 3 with *out_len = R, buffer untouched.
+        let (s, len, buf) = run(9, |b| {
+            b.require_bound(10)?;
+            b.write(&[1; 4])
+        });
+        assert_eq!((s, len), (3, 10));
+        assert!(buf.iter().all(|&x| x == CANARY));
+        // Success writes n <= R bytes and *out_len = n; the bytes after n stay untouched.
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            b.write(&[1; 4])
+        });
+        assert_eq!((s, len), (0, 4));
+        assert_eq!(&buf[..4], &[1; 4]);
+        assert!(buf[4..].iter().all(|&x| x == CANARY));
+        // n == R is allowed; n == 0 writes nothing.
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            b.write(&[2; 10])
+        });
+        assert_eq!((s, len, buf), (0, 10, vec![2; 10]));
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            b.write(&[])
+        });
+        assert_eq!((s, len), (0, 0));
+        assert!(buf.iter().all(|&x| x == CANARY));
+        // A failure after the check: *out_len = 0, untouched.
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            Err(Fail::Lib(Error::Rejected))
+        });
+        assert_eq!((s, len), (1, 0));
+        assert!(buf.iter().all(|&x| x == CANARY));
+        // A bound above isize::MAX is a caller mistake, *out_len = 0.
+        let (s, len, _) = run(10, |b| b.require_bound(isize::MAX.unsigned_abs() + 1));
+        assert_eq!((s, len), (3, 0));
+        // NULL out with R > 0 and a claimed capacity: 3, *out_len = 0.
+        let mut len = 16usize;
+        // SAFETY: `len` is a valid local; NULL `out` is refused before a write.
+        let s = unsafe {
+            with_out(core::ptr::null_mut(), &raw mut len, |b| {
+                b.require_bound(5)?;
+                b.write(&[1; 3])
+            })
+        };
+        assert_eq!((s, len), (3, 0));
+        // The size query: NULL out, capacity 0, answers R.
+        let mut len = 0usize;
+        // SAFETY: as above.
+        let s = unsafe { with_out(core::ptr::null_mut(), &raw mut len, |b| b.require_bound(7)) };
+        assert_eq!((s, len), (3, 7));
+    }
+
+    /// A handle payload that records its drop, to observe `free_handle`.
+    struct Probe<'a>(&'a core::cell::Cell<u32>, u64);
+
+    impl Drop for Probe<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    #[test]
+    fn handle_rules() {
+        use super::super::{free_handle, handle_mut, handle_ref, out_handle, write_handle};
+        let drops = core::cell::Cell::new(0);
+
+        // H1: a NULL handle output is refused before any work.
+        assert_eq!(
+            out_handle::<Probe<'_>>(core::ptr::null_mut()).map(|_| ()),
+            Err(Error::InvalidParameter)
+        );
+        // H1: the output is written only by `write_handle`; until then the caller's value
+        // stays (a sentinel that is never dereferenced).
+        let sentinel = core::ptr::NonNull::<Probe<'_>>::dangling().as_ptr();
+        let mut slot = sentinel;
+        let out = out_handle(&raw mut slot)
+            .map_err(|_| ())
+            .unwrap_or(core::ptr::null_mut());
+        assert!(!out.is_null());
+        assert_eq!(slot, sentinel);
+        // An unaligned output slot (C promises no alignment beyond the caller's own).
+        let mut raw = [0u8; 1 + size_of::<*mut Probe<'_>>()];
+        // Deliberately misaligned: `write_handle` must not assume more than alignment 1.
+        #[allow(clippy::cast_ptr_alignment)]
+        // SAFETY: `raw` has 1 + size_of pointer bytes, so `raw + 1` is in bounds.
+        let misaligned = unsafe { raw.as_mut_ptr().add(1) }.cast::<*mut Probe<'_>>();
+        // SAFETY: `misaligned` is writable for one pointer; `write_handle` writes unaligned.
+        unsafe { write_handle(misaligned, Probe(&drops, 9)) };
+        // SAFETY: the same bytes, read back unaligned.
+        let unaligned = unsafe { core::ptr::read_unaligned(misaligned) };
+        // SAFETY: `out` points at `slot`, a local writable for one pointer.
+        unsafe { write_handle(out, Probe(&drops, 7)) };
+        assert_ne!(slot, sentinel);
+
+        // H4: readers and writers see the value; NULL is refused.
+        // SAFETY: `slot` is a live handle made by `write_handle`, used by this thread only.
+        assert_eq!(unsafe { handle_ref(slot.cast_const()) }.map(|p| p.1), Ok(7));
+        // SAFETY: as above, no other reference is live.
+        if let Ok(p) = unsafe { handle_mut(slot) } {
+            p.1 = 8;
+        }
+        // SAFETY: as above.
+        assert_eq!(unsafe { handle_ref(slot.cast_const()) }.map(|p| p.1), Ok(8));
+        // SAFETY: NULL is refused before any dereference.
+        let null_ref = unsafe { handle_ref::<Probe<'_>>(core::ptr::null()) };
+        assert_eq!(null_ref.map(|_| ()), Err(Error::InvalidParameter));
+        // SAFETY: as above.
+        let null_mut = unsafe { handle_mut::<Probe<'_>>(core::ptr::null_mut()) };
+        assert_eq!(null_mut.map(|_| ()), Err(Error::InvalidParameter));
+
+        // H2: freeing NULL is a no-op; freeing a handle runs its `Drop` exactly once.
+        // SAFETY: NULL is a no-op.
+        unsafe { free_handle::<Probe<'_>>(core::ptr::null_mut()) };
+        assert_eq!(drops.get(), 0);
+        // SAFETY: `slot` and `unaligned` are live handles of `write_handle`, freed once each.
+        unsafe {
+            free_handle(slot);
+            free_handle(unaligned);
+        }
+        assert_eq!(drops.get(), 2);
+    }
+
+    #[test]
     fn wipe_rules() {
         let mut b = [7u8; 9];
         // SAFETY: `b` is writable for 9 bytes.
