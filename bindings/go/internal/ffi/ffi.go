@@ -19,7 +19,7 @@ package ffi
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../../c/include
 #cgo darwin LDFLAGS: ${SRCDIR}/../../../../target/release/liblunecrypto_ffi.a -lm -liconv
-#cgo linux LDFLAGS: ${SRCDIR}/../../../../target/release/liblunecrypto_ffi.a -lm -ldl -lpthread
+#cgo linux LDFLAGS: ${SRCDIR}/../../../../target/release/liblunecrypto_ffi.a -lm -lrt -lpthread -lgcc_s -lutil -ldl
 
 #include "lunecrypto.h"
 */
