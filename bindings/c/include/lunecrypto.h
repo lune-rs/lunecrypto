@@ -3,6 +3,7 @@
 #ifndef LUNECRYPTO_H
 #define LUNECRYPTO_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -180,6 +181,46 @@
 // Length in bytes of an X25519 shared secret.
 #define LC_KEX_X25519_SHARED_SECRET_LEN 32
 
+// Length in bytes of a session identity key: `0x03 || Ed25519 key (32) || X25519 key (32)`.
+#define LC_SESSION_IDENTITY_KEY_LEN 65
+
+// Length in bytes of an identity fingerprint (`lc_session_identity_fingerprint`).
+#define LC_SESSION_FINGERPRINT_LEN 32
+
+// Length in bytes of a session id (`lc_session_session_id`,
+// `lc_session_message_session_id`).
+#define LC_SESSION_ID_LEN 32
+
+// Length in bytes of one one-time prekey bundle (`lc_session_account_bundles` writes `n`
+// of them back to back).
+#define LC_SESSION_BUNDLE_LEN 1909
+
+// Length in bytes of the last-resort bundle (`lc_session_account_last_resort_bundle`).
+#define LC_SESSION_LAST_RESORT_BUNDLE_LEN 1872
+
+// The most bundles one `lc_session_account_bundles` call makes.
+#define LC_SESSION_MAX_BUNDLES 100
+
+// The most bytes a session message adds to its plaintext: the bound R of
+// `lc_session_initiate` and `lc_session_encrypt` is `plaintext_len +
+// LC_SESSION_MESSAGE_MAX_OVERHEAD` (D76 B3'). It is the initial-message prefix with a
+// one-time prekey id (1747), the initial box overhead (43) and the largest Olm v1 framing
+// (81: version, ratchet key, two 10-byte varints, 16 bytes of padding, the 8-byte MAC). A
+// normal message adds at most 85 bytes (its 4-byte header and the Olm framing); the call
+// reports the length it wrote.
+#define LC_SESSION_MESSAGE_MAX_OVERHEAD 1871
+
+// An opaque account handle (D76): a party's identity, prekeys and replay sets. Made by
+// `lc_session_account_generate` or `lc_session_account_import`, freed by
+// `lc_session_account_free`. Holds private keys, zeroized when freed. Not for two threads
+// at once.
+typedef struct lc_session_account_t lc_session_account_t;
+
+// An opaque session handle (D76): one Double Ratchet conversation. Made by
+// `lc_session_initiate`, `lc_session_account_accept` or `lc_session_import`, freed by
+// `lc_session_free`. Holds message keys, zeroized when freed. Not for two threads at once.
+typedef struct lc_session_t lc_session_t;
+
 // An XChaCha20-Poly1305 key (32 bytes). Secret: wipe C copies with `lc_wipe`.
 typedef struct {
   // The raw key bytes.
@@ -341,6 +382,30 @@ typedef lc_kem_xwing_decapsulation_key_t lc_sealed_secret_key_t;
 
 // The public key of a sealed box, used by `lc_sealed_*`: an X-Wing encapsulation key.
 typedef lc_kem_xwing_encapsulation_key_t lc_sealed_public_key_t;
+
+// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SESSION_IDENTITY_KEY_LEN];
+} lc_session_identity_key_t;
+
+// An identity fingerprint (32 bytes). Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SESSION_FINGERPRINT_LEN];
+} lc_session_fingerprint_t;
+
+// A session id (32 bytes), equal on both sides of a session. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SESSION_ID_LEN];
+} lc_session_id_t;
+
+// An identity key the caller has verified out of band, passed to `lc_session_initiate`:
+// the same 65 bytes as `lc_session_identity_key_t`. The type says "verified by you";
+// build one only after comparing `lc_session_identity_fingerprint` with the peer over a
+// channel the server does not control.
+typedef lc_session_identity_key_t lc_session_trusted_identity_t;
 
 // An ML-DSA-65 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
 typedef struct {
@@ -1642,6 +1707,494 @@ int32_t lc_sealed_open(const lc_sealed_secret_key_t *key,
                        size_t aad_len,
                        uint8_t *out,
                        size_t *out_len);
+
+// Creates an account (an Ed25519 + X25519 identity, one signed prekey and one last-resort
+// PQ prekey) from the operating system's randomness and stores its handle in `*account`.
+// Free it with `lc_session_account_free`.
+//
+// # Safety
+//
+// `account` must be valid for writes of one pointer. It is written only on success; on
+// failure `*account` keeps its value.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed.
+// - `LC_ERROR_INVALID_PARAMETER`: `account` is NULL.
+int32_t lc_session_account_generate(lc_session_account_t **account);
+
+// Frees an account handle; its private keys are zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `account` must be NULL or a live handle from `lc_session_account_generate` or
+// `lc_session_account_import` that is not used by anyone during or after this call. A
+// double free or a use after free is undefined behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_session_account_free(lc_session_account_t *account);
+
+// Writes the account's identity key to `*identity_key`. Publish it, or its fingerprint,
+// for peers to verify out of band.
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `identity_key` must be valid for writes of `sizeof(lc_session_identity_key_t)` bytes;
+//   it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `account` or `identity_key` is NULL.
+int32_t lc_session_account_identity_key(const lc_session_account_t *account,
+                                        lc_session_identity_key_t *identity_key);
+
+// Makes `n` one-time prekey bundles (1 to `LC_SESSION_MAX_BUNDLES`) and writes them back
+// to back to `out`: exactly `n * LC_SESSION_BUNDLE_LEN` bytes (R). Each carries the current
+// signed prekey, a fresh one-time key and a fresh one-time PQ prekey; publish them and
+// hand each out once. Store the account (`lc_session_account_export`) afterwards, or the
+// published bundles cannot be accepted after a restart.
+//
+// Buffer protocol: on entry `*out_len` is the capacity of `out`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*out_len = R`, `out` untouched and the
+// account unchanged. On success exactly R bytes are written and `*out_len = R`. On any
+// other failure `out` is untouched, `*out_len = 0` and the account is unchanged.
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or
+//   valid for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the account's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `account` or `out_len` is NULL, `n` is 0 or above
+//   `LC_SESSION_MAX_BUNDLES`, the account would hold more than 2048 one-time keys of a
+//   kind, `out` is NULL with a capacity of at least R, or the capacity is below R
+//   (`*out_len = R`).
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is made.
+int32_t lc_session_account_bundles(lc_session_account_t *account,
+                                   size_t n,
+                                   uint8_t *out,
+                                   size_t *out_len);
+
+// Writes the last-resort bundle, exactly `LC_SESSION_LAST_RESORT_BUNDLE_LEN` bytes (R), to
+// `out`: the current signed prekey and the last-resort PQ prekey, no one-time key. Serve
+// it when no one-time bundle is left; messages to it are replay-checked.
+//
+// Buffer protocol: as `lc_session_account_bundles` (the account is never changed).
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or
+//   valid for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the account's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `account` or `out_len` is NULL, `out` is NULL with a
+//   capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_session_account_last_resort_bundle(const lc_session_account_t *account,
+                                              uint8_t *out,
+                                              size_t *out_len);
+
+// Makes a new signed prekey and a new last-resort PQ prekey from the operating system's
+// randomness. The previous ones are kept (up to four generations) so messages to bundles
+// already handed out still arrive; publish fresh bundles afterwards.
+//
+// # Safety
+//
+// `account` must be a live account handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; the account is unchanged.
+// - `LC_ERROR_INVALID_PARAMETER`: `account` is NULL.
+int32_t lc_session_account_rotate_signed_prekeys(lc_session_account_t *account);
+
+// Deletes every signed prekey generation but the current one (forward secrecy for the old
+// ones). Messages to bundles of the old generations are refused from then on.
+//
+// # Safety
+//
+// `account` must be a live account handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `account` is NULL.
+int32_t lc_session_account_forget_previous_signed_prekeys(lc_session_account_t *account);
+
+// Writes to `*needs_rotation` whether a replay set of the current signed prekey is full:
+// last-resort messages are then refused until `lc_session_account_rotate_signed_prekeys`
+// runs.
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `needs_rotation` must be valid for writes of a `bool`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `account` or `needs_rotation` is NULL.
+int32_t lc_session_account_needs_rotation(const lc_session_account_t *account,
+                                          bool *needs_rotation);
+
+// Accepts an initial message `message` sent to one of this account's bundles. On success
+// it stores the new session's handle in `*session`, the sender's identity key in `*peer`
+// and the first plaintext in `plaintext`. Check `*peer` against the identity you expect
+// before acting on the plaintext.
+//
+// Accept is all-or-nothing: on any failure the account is unchanged, `*session` keeps its
+// value and `*peer` is untouched. On success the one-time keys the message used are
+// deleted (or, for a last-resort message, its ephemeral key is recorded), so the same
+// message is refused next time: replace the stored account export atomically before
+// acting on the plaintext.
+//
+// Buffer protocol (D76 B3'): R = `message_len` (a plaintext is always shorter than its
+// message). On entry `*plaintext_len` is the capacity of `plaintext`. If it is below R,
+// the call returns `LC_ERROR_INVALID_PARAMETER` with `*plaintext_len = R` before any
+// cryptographic work. On success `n <= R` bytes are written and `*plaintext_len = n`. On
+// any other failure `plaintext` is untouched and `*plaintext_len = 0`.
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `message` must be NULL with length 0, or valid for reads of `message_len` bytes.
+// - `session` must be valid for writes of one pointer; `peer` for writes of
+//   `sizeof(lc_session_identity_key_t)` bytes.
+// - `plaintext_len` must be valid for reads and writes of a `size_t`; `plaintext` must be
+//   NULL or valid for writes of `*plaintext_len` bytes.
+// - Overlap: `plaintext` may overlap `message`, exactly or partially (the message is read
+//   before anything is written). `session`, `peer` and `plaintext_len` must not overlap
+//   each other, `plaintext`, `message` or the account's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the message is malformed, not for this account, altered, a replay
+//   or otherwise refused. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `message`
+//   with a non-zero length, a length above `PTRDIFF_MAX`, or a capacity below R
+//   (`*plaintext_len = R`).
+int32_t lc_session_account_accept(lc_session_account_t *account,
+                                  const uint8_t *message,
+                                  size_t message_len,
+                                  lc_session_t **session,
+                                  lc_session_identity_key_t *peer,
+                                  uint8_t *plaintext,
+                                  size_t *plaintext_len);
+
+// Exports the account as an account envelope v1 encrypted under `key`, written to `out`
+// (R bytes, exact). Store it somewhere durable and replace the old copy atomically.
+//
+// Buffer protocol: B3 with one difference. The envelope's length depends on how many keys
+// the account holds, which the ABI does not see, so the envelope is built first and its
+// length R checked after. If the capacity is below R the call returns
+// `LC_ERROR_INVALID_PARAMETER` with `*out_len = R`, `out` untouched; the account is never
+// changed by an export, so R stays the same until the account changes. On success exactly
+// R bytes are written and `*out_len = R`. On any other failure `out` is untouched and
+// `*out_len = 0`.
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or
+//   valid for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other, `key` or the account's
+//   memory.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is written.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, or a capacity below R
+//   (`*out_len = R`).
+int32_t lc_session_account_export(const lc_session_account_t *account,
+                                  const lc_aead_key_t *key,
+                                  uint8_t *out,
+                                  size_t *out_len);
+
+// Restores an account from an envelope made by `lc_session_account_export` under the same
+// `key` and stores its handle in `*account`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `envelope` must be NULL with length 0, or valid for reads of `envelope_len` bytes.
+// - `account` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*account` keeps its value.
+// - Overlap: `account` must not overlap `key` or `envelope`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the key is wrong, or the envelope is malformed, altered or not an
+//   account envelope. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `envelope`
+//   with a non-zero length, or a length above `PTRDIFF_MAX`.
+int32_t lc_session_account_import(const lc_aead_key_t *key,
+                                  const uint8_t *envelope,
+                                  size_t envelope_len,
+                                  lc_session_account_t **account);
+
+// Parses a bundle (checking its three signatures) and writes the identity key inside it to
+// `*identity_key`. Compare its fingerprint with the one the peer gave you out of band
+// before passing it to `lc_session_initiate` as a trusted identity.
+//
+// # Safety
+//
+// - `bundle` must be NULL with length 0, or valid for reads of `bundle_len` bytes.
+// - `identity_key` must be valid for writes of `sizeof(lc_session_identity_key_t)` bytes;
+//   it is written only on success and must not overlap `bundle`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the bundle is malformed or a signature does not verify.
+// - `LC_ERROR_INVALID_PARAMETER`: `identity_key` is NULL, `bundle` is NULL with a non-zero
+//   length, or a length above `PTRDIFF_MAX`.
+int32_t lc_session_bundle_identity_key(const uint8_t *bundle,
+                                       size_t bundle_len,
+                                       lc_session_identity_key_t *identity_key);
+
+// Writes the fingerprint of `identity_key` (`SHA-256("lunecrypto-pqxdh-v1 fingerprint" ||
+// identity key)`) to `*fingerprint`. Compare it with the peer over a channel the server
+// does not control.
+//
+// # Safety
+//
+// - `identity_key` must be valid for reads of `sizeof(lc_session_identity_key_t)` bytes.
+// - `fingerprint` must be valid for writes of `sizeof(lc_session_fingerprint_t)` bytes; it
+//   is written only on success and must not overlap `identity_key`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `identity_key` does not start with the identity type byte `0x03`.
+// - `LC_ERROR_INVALID_PARAMETER`: `identity_key` or `fingerprint` is NULL.
+int32_t lc_session_identity_fingerprint(const lc_session_identity_key_t *identity_key,
+                                        lc_session_fingerprint_t *fingerprint);
+
+// Writes the session id of an initial message to `*session_id`, for routing it to an
+// existing session (`lc_session_session_id` gives the same id on both sides). The box is
+// not opened.
+//
+// # Safety
+//
+// - `message` must be NULL with length 0, or valid for reads of `message_len` bytes.
+// - `session_id` must be valid for writes of `sizeof(lc_session_id_t)` bytes; it is
+//   written only on success and must not overlap `message`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `message` is not a well-formed initial message (a normal message
+//   carries no session id).
+// - `LC_ERROR_INVALID_PARAMETER`: `session_id` is NULL, `message` is NULL with a non-zero
+//   length, or a length above `PTRDIFF_MAX`.
+int32_t lc_session_message_session_id(const uint8_t *message,
+                                      size_t message_len,
+                                      lc_session_id_t *session_id);
+
+// Starts a session with the owner of `bundle`, from `account`'s identity, and encrypts the
+// first `plaintext`. Stores the session's handle in `*session` and writes the initial
+// message to `message`. `trusted` is the peer's identity key as you verified it out of
+// band; the call is refused unless the bundle carries exactly that key. The account is not
+// changed.
+//
+// Buffer protocol (D76 B3'): R = `plaintext_len + LC_SESSION_MESSAGE_MAX_OVERHEAD`. On
+// entry `*message_len` is the capacity of `message`. If it is below R, the call returns
+// `LC_ERROR_INVALID_PARAMETER` with `*message_len = R` before any cryptographic work. On
+// success `n <= R` bytes are written and `*message_len = n`. On any other failure
+// `message` is untouched, `*message_len = 0` and `*session` keeps its value.
+//
+// # Safety
+//
+// - `account` must be a live account handle, not used by another thread during the call.
+// - `bundle` and `plaintext` must each be NULL with length 0, or valid for reads of their
+//   length.
+// - `trusted` must be valid for reads of `sizeof(lc_session_trusted_identity_t)` bytes.
+// - `session` must be valid for writes of one pointer.
+// - `message_len` must be valid for reads and writes of a `size_t`; `message` must be
+//   NULL or valid for writes of `*message_len` bytes.
+// - Overlap: `message` may overlap `bundle` or `plaintext`, exactly or partially (every
+//   input is read before anything is written). `session` and `message_len` must not
+//   overlap each other, `message`, any input or the account's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the bundle is malformed, a signature does not verify, `trusted` is
+//   not a valid identity key, or the bundle's identity is not `trusted`.
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is written.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL input with a
+//   non-zero length, a length above `PTRDIFF_MAX`, R overflowing, or a capacity below R
+//   (`*message_len = R`).
+int32_t lc_session_initiate(const lc_session_account_t *account,
+                            const uint8_t *bundle,
+                            size_t bundle_len,
+                            const lc_session_trusted_identity_t *trusted,
+                            const uint8_t *plaintext,
+                            size_t plaintext_len,
+                            lc_session_t **session,
+                            uint8_t *message,
+                            size_t *message_len);
+
+// Frees a session handle; its ratchet keys are zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `session` must be NULL or a live handle from `lc_session_initiate`,
+// `lc_session_account_accept` or `lc_session_import` that is not used by anyone during or
+// after this call. A double free or a use after free is undefined behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_session_free(lc_session_t *session);
+
+// Encrypts `plaintext` for the peer and writes the message to `message`. Until the
+// initiator has decrypted a reply, its messages are initial messages (the key-agreement
+// header and a box), so a lost first message does not break the session. Store the
+// session (`lc_session_export`) after every call.
+//
+// Buffer protocol (D76 B3'): R = `plaintext_len + LC_SESSION_MESSAGE_MAX_OVERHEAD`. On
+// entry `*message_len` is the capacity of `message`. If it is below R, the call returns
+// `LC_ERROR_INVALID_PARAMETER` with `*message_len = R`, before any cryptographic work and
+// with the session unchanged. On success `n <= R` bytes are written and
+// `*message_len = n`. On any other failure `message` is untouched and `*message_len = 0`.
+//
+// # Safety
+//
+// - `session` must be a live session handle, not used by another thread during the call.
+// - `plaintext` must be NULL with length 0, or valid for reads of `plaintext_len` bytes.
+// - `message_len` must be valid for reads and writes of a `size_t`; `message` must be
+//   NULL or valid for writes of `*message_len` bytes.
+// - Overlap: `message` may overlap `plaintext`, exactly or partially. `message_len` must
+//   not overlap `message`, `plaintext` or the session's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; the session is unchanged.
+// - `LC_ERROR_REJECTED`: the ratchet refused to encrypt.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `plaintext`
+//   with a non-zero length, a length above `PTRDIFF_MAX`, R overflowing, or a capacity
+//   below R (`*message_len = R`).
+int32_t lc_session_encrypt(lc_session_t *session,
+                           const uint8_t *plaintext,
+                           size_t plaintext_len,
+                           uint8_t *message,
+                           size_t *message_len);
+
+// Decrypts a message from the peer (an initial message of this session on the responder
+// side, or a normal message) and writes the plaintext to `plaintext`. Store the session
+// (`lc_session_export`) after every call.
+//
+// Buffer protocol (D76 B3'): R = `message_len` (a plaintext is always shorter than its
+// message). On entry `*plaintext_len` is the capacity of `plaintext`. If it is below R,
+// the call returns `LC_ERROR_INVALID_PARAMETER` with `*plaintext_len = R`, before any
+// cryptographic work and with the session unchanged. On success `n <= R` bytes are
+// written and `*plaintext_len = n`. On any other failure `plaintext` is untouched and
+// `*plaintext_len = 0`.
+//
+// # Safety
+//
+// - `session` must be a live session handle, not used by another thread during the call.
+// - `message` must be NULL with length 0, or valid for reads of `message_len` bytes.
+// - `plaintext_len` must be valid for reads and writes of a `size_t`; `plaintext` must be
+//   NULL or valid for writes of `*plaintext_len` bytes.
+// - Overlap: `plaintext` may overlap `message`, exactly or partially (decrypting in place
+//   is allowed). `plaintext_len` must not overlap `plaintext`, `message` or the session's
+//   memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the message is malformed, not for this session, altered or a
+//   replay. One opaque error. Do not rely on the session being byte-for-byte unchanged
+//   after a refused message (see the Rust `Session::decrypt`).
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `message`
+//   with a non-zero length, a length above `PTRDIFF_MAX`, or a capacity below R
+//   (`*plaintext_len = R`).
+int32_t lc_session_decrypt(lc_session_t *session,
+                           const uint8_t *message,
+                           size_t message_len,
+                           uint8_t *plaintext,
+                           size_t *plaintext_len);
+
+// Writes the session id to `*session_id`; equal on both sides, and equal to
+// `lc_session_message_session_id` of the session's initial messages.
+//
+// # Safety
+//
+// - `session` must be a live session handle, not used by another thread during the call.
+// - `session_id` must be valid for writes of `sizeof(lc_session_id_t)` bytes; it is
+//   written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `session` or `session_id` is NULL.
+int32_t lc_session_session_id(const lc_session_t *session, lc_session_id_t *session_id);
+
+// Writes the peer's identity key to `*identity_key`.
+//
+// # Safety
+//
+// - `session` must be a live session handle, not used by another thread during the call.
+// - `identity_key` must be valid for writes of `sizeof(lc_session_identity_key_t)` bytes;
+//   it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `session` or `identity_key` is NULL.
+int32_t lc_session_peer_identity(const lc_session_t *session,
+                                 lc_session_identity_key_t *identity_key);
+
+// Exports the session as a session envelope v1 encrypted under `key`, written to `out`
+// (R bytes, exact). Replace the stored copy atomically after every encrypt and decrypt:
+// restoring an older copy repeats message keys.
+//
+// Buffer protocol: as `lc_session_account_export` (the envelope is built first, then its
+// length R checked; an export never changes the session, so R stays the same until the
+// session changes).
+//
+// # Safety
+//
+// - `session` must be a live session handle, not used by another thread during the call.
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or
+//   valid for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other, `key` or the session's
+//   memory.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is written.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, or a capacity below R
+//   (`*out_len = R`).
+int32_t lc_session_export(const lc_session_t *session,
+                          const lc_aead_key_t *key,
+                          uint8_t *out,
+                          size_t *out_len);
+
+// Restores a session from an envelope made by `lc_session_export` under the same `key`
+// and stores its handle in `*session`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `envelope` must be NULL with length 0, or valid for reads of `envelope_len` bytes.
+// - `session` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*session` keeps its value.
+// - Overlap: `session` must not overlap `key` or `envelope`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the key is wrong, or the envelope is malformed, altered or not a
+//   session envelope. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `envelope`
+//   with a non-zero length, or a length above `PTRDIFF_MAX`.
+int32_t lc_session_import(const lc_aead_key_t *key,
+                          const uint8_t *envelope,
+                          size_t envelope_len,
+                          lc_session_t **session);
 
 // Generates a new random ML-DSA-65 signing key from the operating system's randomness and
 // writes it to `*key`. Publish `lc_sign_verifying_key` of it, never the signing key.

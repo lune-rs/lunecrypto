@@ -24,6 +24,7 @@ pub mod kex;
 pub mod mac;
 pub mod password;
 pub mod sealed;
+pub mod session;
 pub mod sign;
 pub mod types;
 
@@ -284,10 +285,6 @@ impl OutBuf {
     /// (encrypt, decrypt, accept) has changed it by the time it writes, so an output above
     /// the capacity would lose the result. The checks are the same as `require`'s; the name
     /// records which rule a call relies on.
-    #[allow(
-        dead_code,
-        reason = "P4: the session exports that use it land in the next commit"
-    )]
     pub(crate) fn require_bound(&self, bound: usize) -> Result<(), Fail> {
         self.require(bound)
     }
@@ -302,10 +299,6 @@ impl OutBuf {
 ///
 /// If `p` is not NULL it must be a live handle made by this library (`write_handle`), not
 /// freed, and not used by another thread during `'a` (H3).
-#[allow(
-    dead_code,
-    reason = "P4: the session exports that use it land in the next commit"
-)]
 pub(crate) unsafe fn handle_ref<'a, T>(p: *const T) -> Result<&'a T, Error> {
     // SAFETY: the caller guarantees that a non-NULL `p` is a live, aligned `Box<T>`
     // allocation of this library that no other thread uses meanwhile.
@@ -320,10 +313,6 @@ pub(crate) unsafe fn handle_ref<'a, T>(p: *const T) -> Result<&'a T, Error> {
 /// If `p` is not NULL it must be a live handle made by this library (`write_handle`), not
 /// freed, and not used by another thread or another argument of the same call during
 /// `'a` (H3).
-#[allow(
-    dead_code,
-    reason = "P4: the session exports that use it land in the next commit"
-)]
 pub(crate) unsafe fn handle_mut<'a, T>(p: *mut T) -> Result<&'a mut T, Error> {
     // SAFETY: the caller guarantees that a non-NULL `p` is a live, aligned `Box<T>`
     // allocation of this library with no other user during `'a`.
@@ -332,10 +321,6 @@ pub(crate) unsafe fn handle_mut<'a, T>(p: *mut T) -> Result<&'a mut T, Error> {
 
 /// A handle output `T **out` (D76 H1): must not be NULL. Checked before any work, so a NULL
 /// output never costs a key generation or a handshake.
-#[allow(
-    dead_code,
-    reason = "P4: the session exports that use it land in the next commit"
-)]
 pub(crate) fn out_handle<T>(out: *mut *mut T) -> Result<*mut *mut T, Error> {
     if out.is_null() {
         Err(Error::InvalidParameter)
@@ -352,10 +337,6 @@ pub(crate) fn out_handle<T>(out: *mut *mut T) -> Result<*mut *mut T, Error> {
 /// # Safety
 ///
 /// `out` must come from `out_handle` (non-NULL) and be valid for writes of a pointer.
-#[allow(
-    dead_code,
-    reason = "P4: the session exports that use it land in the next commit"
-)]
 pub(crate) unsafe fn write_handle<T>(out: *mut *mut T, value: T) {
     let handle = Box::into_raw(Box::new(value));
     // SAFETY: `out` is non-NULL and writable for one pointer (caller); unaligned because C
@@ -371,10 +352,6 @@ pub(crate) unsafe fn write_handle<T>(out: *mut *mut T, value: T) {
 /// `p` must be NULL or a live handle made by `write_handle` for the same `T`, not freed
 /// before and not used by anyone during or after the call (a double free or a use after
 /// free is caller UB).
-#[allow(
-    dead_code,
-    reason = "P4: the session exports that use it land in the next commit"
-)]
 pub(crate) unsafe fn free_handle<T>(p: *mut T) {
     if p.is_null() {
         return;

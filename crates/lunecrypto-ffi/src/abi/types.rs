@@ -469,3 +469,84 @@ pub struct lc_kex_x25519_shared_secret_t {
     pub bytes: [u8; LC_KEX_X25519_SHARED_SECRET_LEN],
 }
 secret_impls!(lc_kex_x25519_shared_secret_t);
+
+// ---- session ----
+
+/// Length in bytes of a session identity key: `0x03 || Ed25519 key (32) || X25519 key (32)`.
+pub const LC_SESSION_IDENTITY_KEY_LEN: usize = 65;
+
+/// Length in bytes of an identity fingerprint (`lc_session_identity_fingerprint`).
+pub const LC_SESSION_FINGERPRINT_LEN: usize = 32;
+
+/// Length in bytes of a session id (`lc_session_session_id`,
+/// `lc_session_message_session_id`).
+pub const LC_SESSION_ID_LEN: usize = 32;
+
+/// Length in bytes of one one-time prekey bundle (`lc_session_account_bundles` writes `n`
+/// of them back to back).
+pub const LC_SESSION_BUNDLE_LEN: usize = 1909;
+
+/// Length in bytes of the last-resort bundle (`lc_session_account_last_resort_bundle`).
+pub const LC_SESSION_LAST_RESORT_BUNDLE_LEN: usize = 1872;
+
+/// The most bundles one `lc_session_account_bundles` call makes.
+pub const LC_SESSION_MAX_BUNDLES: usize = 100;
+
+/// The most bytes a session message adds to its plaintext: the bound R of
+/// `lc_session_initiate` and `lc_session_encrypt` is `plaintext_len +
+/// LC_SESSION_MESSAGE_MAX_OVERHEAD` (D76 B3'). It is the initial-message prefix with a
+/// one-time prekey id (1747), the initial box overhead (43) and the largest Olm v1 framing
+/// (81: version, ratchet key, two 10-byte varints, 16 bytes of padding, the 8-byte MAC). A
+/// normal message adds at most 85 bytes (its 4-byte header and the Olm framing); the call
+/// reports the length it wrote.
+pub const LC_SESSION_MESSAGE_MAX_OVERHEAD: usize = 1871;
+
+/// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_session_identity_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SESSION_IDENTITY_KEY_LEN],
+}
+public_impls!(lc_session_identity_key_t);
+
+/// An identity key the caller has verified out of band, passed to `lc_session_initiate`:
+/// the same 65 bytes as `lc_session_identity_key_t`. The type says "verified by you";
+/// build one only after comparing `lc_session_identity_fingerprint` with the peer over a
+/// channel the server does not control.
+pub type lc_session_trusted_identity_t = lc_session_identity_key_t;
+
+/// An identity fingerprint (32 bytes). Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_session_fingerprint_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SESSION_FINGERPRINT_LEN],
+}
+public_impls!(lc_session_fingerprint_t);
+
+/// A session id (32 bytes), equal on both sides of a session. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_session_id_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SESSION_ID_LEN],
+}
+public_impls!(lc_session_id_t);
+
+/// An opaque account handle (D76): a party's identity, prekeys and replay sets. Made by
+/// `lc_session_account_generate` or `lc_session_account_import`, freed by
+/// `lc_session_account_free`. Holds private keys, zeroized when freed. Not for two threads
+/// at once.
+#[derive(Debug)]
+pub struct lc_session_account_t {
+    pub(crate) account: lunecrypto::session::Account,
+}
+
+/// An opaque session handle (D76): one Double Ratchet conversation. Made by
+/// `lc_session_initiate`, `lc_session_account_accept` or `lc_session_import`, freed by
+/// `lc_session_free`. Holds message keys, zeroized when freed. Not for two threads at once.
+#[derive(Debug)]
+pub struct lc_session_t {
+    pub(crate) session: lunecrypto::session::Session,
+}
