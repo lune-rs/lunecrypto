@@ -94,8 +94,17 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [agree-x25519 (Go)](examples/agree-x25519/go/main.go): runnable Go example
 - [agree-x25519 (TypeScript)](examples/agree-x25519/ts/main.ts): runnable TypeScript example
 - [publish-prekeys](examples/publish-prekeys/rust/main.rs): runnable Rust example
+- [publish-prekeys (C)](examples/publish-prekeys/c/main.c): runnable C example
+- [publish-prekeys (Go)](examples/publish-prekeys/go/main.go): runnable Go example
+- [publish-prekeys (TypeScript)](examples/publish-prekeys/ts/main.ts): runnable TypeScript example
 - [start-session](examples/start-session/rust/main.rs): runnable Rust example
+- [start-session (C)](examples/start-session/c/main.c): runnable C example
+- [start-session (Go)](examples/start-session/go/main.go): runnable Go example
+- [start-session (TypeScript)](examples/start-session/ts/main.ts): runnable TypeScript example
 - [store-sessions](examples/store-sessions/rust/main.rs): runnable Rust example
+- [store-sessions (C)](examples/store-sessions/c/main.c): runnable C example
+- [store-sessions (Go)](examples/store-sessions/go/main.go): runnable Go example
+- [store-sessions (TypeScript)](examples/store-sessions/ts/main.ts): runnable TypeScript example
 - [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
 - [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example
 - [secrets-and-errors (C)](examples/secrets-and-errors/c/main.c): runnable C example

@@ -80,6 +80,21 @@ cover the rest.
   `diffie_hellman` returns `Rejected` when the peer key is of small order (an all-zero secret);
   do not retry with another key to get past it.
 
+- **Verify the peer's fingerprint before `Session::initiate`.** Compare
+  `session::identity_fingerprint` of the bundle's identity key with the fingerprint you got over a
+  channel the server does not control (read aloud, scanned, a pinned value), and only then build
+  `TrustedIdentity::from_verified`. A parsed bundle proves it is well formed and signed by the key
+  inside it, not whose key that is.
+- **Persist the account before you act on the plaintext of an `accept`, and a session after every
+  `encrypt` and `decrypt`.** Replace the stored envelope atomically (write a new file, then rename).
+  `accept` spends one-time keys in memory; a crash before the account is stored lets the same
+  message be accepted again, and a session restored from an older copy repeats message keys.
+- **Keep one `Account` per device and never run two copies of it.** Each copy would spend the
+  same one-time keys and the same replay set. Publish each one-time bundle once, and keep
+  one-time bundles in stock so that last-resort messages stay rare.
+- **Check the sender after `accept`.** `Accepted::peer` is the identity key the initial message
+  carried; compare its fingerprint with the identity you expect before you act on the plaintext.
+
 - **Use each binding's own form of every rule, and read [bindings](bindings.md) first.** C, Go and
   TypeScript expose the same functions as Rust under their own names (`lc_aead_seal`, `aead.Seal`,
   `aeadSeal`); the do and never lists here hold in all of them. Import the header
@@ -110,8 +125,8 @@ cover the rest.
   `respond` a different key and **no error**, because the message carries no version or check.
   The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
   the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
-  proof of anything. For one message to a public key use `sealed`; sessions (M5) and MLS (M6) add
-  authenticated conversations.
+  proof of anything. For one message to a public key use `sealed`; `session` (PQXDH and the Double
+  Ratchet) gives an authenticated conversation, and MLS (M6) will add groups.
 - **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
   protocol name and version in it; the same context for two uses gives the same key derivation
   inputs.
@@ -141,6 +156,17 @@ cover the rest.
 - **Never reuse a C output length without resetting it.** `out_len` is the capacity on entry and the bytes written on return, and it is `0` after a
   refusal. Never let two outputs of one call, or `out_len`, overlap each
   other or an input (undefined behaviour); an output may overlap a byte input.
+- **Never reuse an export after a later `accept`, `encrypt` or `decrypt`.** An older account
+  export brings back spent one-time keys and forgotten replay entries; an older session export
+  repeats message keys. Keep the newest envelope only, and never restore two copies of one
+  session or account to run side by side.
+- **Never trust a bundle because it parsed or because a server handed it out.** The signatures
+  inside a bundle are made by the identity key inside the same bundle; without the out-of-band
+  fingerprint check a server can substitute its own keys (PQXDH §4.1).
+- **Never use a session message's bytes as an identifier or a deduplication key.** The ratchet
+  crate checks its MAC over the fields it re-encodes, so two different byte strings can carry the
+  same message. Use your own message ids, and `message_session_id` only to route an initial
+  message to its session.
 - **Never branch on, print or retry on the cause of a `Rejected`, in any language.** A C status, a
   Go `*lunecrypto.Error` and a JavaScript `LunecryptoError` with `code` 1 carry no cause; do not
   look for one in the message or in timing, and do not retry with other inputs.
@@ -490,7 +516,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::session::IdentityKey`
   - `lunecrypto::session::TrustedIdentity`
   - `lunecrypto::session::identity_fingerprint`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `LC_SESSION_LAST_RESORT_BUNDLE_LEN`, `LC_SESSION_MAX_BUNDLES`, `lc_session_account_bundles`, `lc_session_account_forget_previous_signed_prekeys`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_last_resort_bundle`, `lc_session_account_needs_rotation`, `lc_session_account_rotate_signed_prekeys`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_fingerprint_t`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_trusted_identity_t`
+- **Go:** `session.Account`, `session.Bundle`, `session.BundleLen`, `session.FingerprintLen`, `session.GenerateAccount`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.IdentityKeyFromBytes`, `session.IdentityKeyLen`, `session.LastResortBundleLen`, `session.MaxBundles`, `session.ParseBundle`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `SessionAccount`, `SessionBundle`, `SessionIdentityKey`, `sessionIdentityFingerprint`
 - **Example:** [`examples/publish-prekeys/rust/main.rs`](../../examples/publish-prekeys/rust/main.rs)
+- **Example (C):** [`examples/publish-prekeys/c/main.c`](../../examples/publish-prekeys/c/main.c)
+- **Example (Go):** [`examples/publish-prekeys/go/main.go`](../../examples/publish-prekeys/go/main.go)
+- **Example (TypeScript):** [`examples/publish-prekeys/ts/main.ts`](../../examples/publish-prekeys/ts/main.ts)
 
 <a id="start-session"></a>
 
@@ -502,7 +534,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::session::Session`
   - `lunecrypto::session::Accepted`
   - `lunecrypto::session::message_session_id`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `LC_SESSION_ID_LEN`, `LC_SESSION_MESSAGE_MAX_OVERHEAD`, `lc_session_account_accept`, `lc_session_account_bundles`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_decrypt`, `lc_session_encrypt`, `lc_session_fingerprint_t`, `lc_session_free`, `lc_session_id_t`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_initiate`, `lc_session_message_session_id`, `lc_session_peer_identity`, `lc_session_session_id`, `lc_session_t`, `lc_session_trusted_identity_t`
+- **Go:** `session.Accepted`, `session.Account`, `session.Bundle`, `session.GenerateAccount`, `session.IDLen`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.Initiate`, `session.MessageSessionID`, `session.ParseBundle`, `session.Session`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `Session`, `SessionAccepted`, `SessionAccount`, `SessionBundle`, `sessionIdentityFingerprint`, `SessionIdentityKey`, `SessionInitiation`, `sessionMessageSessionId`
 - **Example:** [`examples/start-session/rust/main.rs`](../../examples/start-session/rust/main.rs)
+- **Example (C):** [`examples/start-session/c/main.c`](../../examples/start-session/c/main.c)
+- **Example (Go):** [`examples/start-session/go/main.go`](../../examples/start-session/go/main.go)
+- **Example (TypeScript):** [`examples/start-session/ts/main.ts`](../../examples/start-session/ts/main.ts)
 
 <a id="store-sessions"></a>
 
@@ -513,7 +551,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Items:**
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `lc_aead_generate_key`, `lc_aead_key_t`, `lc_session_account_accept`, `lc_session_account_bundles`, `lc_session_account_export`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_import`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_decrypt`, `lc_session_encrypt`, `lc_session_export`, `lc_session_fingerprint_t`, `lc_session_free`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_import`, `lc_session_initiate`, `lc_session_t`, `lc_session_trusted_identity_t`
+- **Go:** `aead.GenerateKey`, `aead.Key`, `session.Account`, `session.Bundle`, `session.GenerateAccount`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.ImportAccount`, `session.ImportSession`, `session.Initiate`, `session.ParseBundle`, `session.Session`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `aeadGenerateKey`, `Session`, `SessionAccount`, `SessionBundle`, `sessionIdentityFingerprint`, `SessionIdentityKey`, `XChaCha20Poly1305Key`
 - **Example:** [`examples/store-sessions/rust/main.rs`](../../examples/store-sessions/rust/main.rs)
+- **Example (C):** [`examples/store-sessions/c/main.c`](../../examples/store-sessions/c/main.c)
+- **Example (Go):** [`examples/store-sessions/go/main.go`](../../examples/store-sessions/go/main.go)
+- **Example (TypeScript):** [`examples/store-sessions/ts/main.ts`](../../examples/store-sessions/ts/main.ts)
 
 <a id="inject-randomness"></a>
 
@@ -912,7 +956,7 @@ and no `OPK_B`.
 | 1738 | 4 | `pq_id` of the PQ prekey used |
 | 1742 | 1 | `opk_flag` |
 | 1743 | 4 | `opk_id` (only if `opk_flag = 0x01`) |
-| `H` length | rest | the *initial box* (below), at least 44 bytes |
+| `H` length | rest | the *initial box* (below), at least 44 bytes (the 43-byte box overhead of AEAD box v1 plus one byte, because an inner Olm message is never empty) |
 
 `H`, the part before the box, is 1743 bytes without and 1747 with an `opk_id`. The
 **initial box** is an AEAD box v1 (above, suite `0x0001`): `01 00 01 ‖ nonce (24) ‖ ciphertext ‖
@@ -1043,6 +1087,34 @@ role (u8: 0x01 initiator, 0x02 responder) ‖ k0 (32)
 The peer's identity and the session id are derived from `ad_prefix` and `H`, never stored twice.
 The pickle is vodozemac's own serde format; a different vodozemac version may not read it, which
 is why the version is pinned exactly.
+
+### Details a second implementation needs
+
+Points an independent implementation (the Python reference) had to settle, stated here so nobody
+infers them from the Rust code:
+
+1. **"Strict Ed25519" reject set.** The library verifies with `ed25519-dalek` 3.0.0
+   `verify_strict`: a signature is refused when the point that the public key's or `R`'s 32 bytes
+   decode to has order dividing 8 (one of the eight torsion points), or when `S` is not below the
+   group order `L`. Decoding reduces `y` modulo `p`, so a non-canonical `y` and either sign bit are
+   refused too wherever they decode to such a point. A verifier that refuses libsodium's seven
+   blacklisted encodings with the sign bit ignored refuses a subset; the goldens and the vectors
+   do not separate the two.
+2. **`ek` in the account's replay lists** is a raw X25519 public key of 32 bytes, with no
+   `EncodeEC` type byte.
+3. **Raw secrets are clamped on use.** The `identity_dh`, `spk` and one-time secret fields hold
+   32 bytes exactly as stored; RFC 7748 clamping is applied when the key is used (as every
+   X25519 implementation does), never when it is stored, so the stored bytes need not be clamped.
+4. **The initial box minimum** is 44 bytes: 3 (box header) + 24 (nonce) + 16 (tag) + at least one
+   byte of inner Olm message.
+5. **ML-KEM encapsulation-key check.** `Bundle::parse` checks the bundle's length and its three
+   signatures and stores the PQ prekey's 1568 bytes unread. Alice's `initiate` runs the FIPS 203
+   §7.2 modulus check on it when she encapsulates and refuses a failing key with `Rejected`
+   before drawing any randomness. Bob's own PQ keys come from his stored seeds and need no
+   check.
+6. **The session pickle** inside a session envelope is vodozemac 0.11.2's own serde JSON: an
+   independent implementation can check only that it is a JSON object of the stated length and
+   that the fields around it are right. A different vodozemac version may not read it.
 
 ### What a golden pins, and what it cannot
 
@@ -1311,7 +1383,83 @@ uses (`Session::from_root_key_material`; `from_root_key_material_inbound` is lis
 "Unreleased" in https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-21) postdate the 2022 audit
 (roadmap assumption, the report's date was taken from its title only: not verified), so they
 are not shown to be covered by it. vodozemac 0.11.2 is a dependency of `lunecrypto-session`
-since milestone M5 step 1 (row above); no session API is public yet.
+(row above); its public API is `lunecrypto::session` (feature `session`), described in the next
+section.
+
+## Sessions: PQXDH and the Double Ratchet (M5)
+
+`lunecrypto::session` (feature `session`; C `lc_session_*`; Go `session`; JavaScript
+`SessionAccount`, `Session`) starts a conversation with PQXDH (Signal, Revision 3) and runs it with
+vodozemac's Olm Double Ratchet. The key agreement, its bundle and message formats, the key
+schedule into vodozemac and the prekey store are lunecrypto's own composition under the D12
+exception above. **That composition is unaudited, has had no independent review, and is 0.x until
+the M7 freeze** (a format change after it is a new suite id). It rests on lunecrypto's own X25519,
+ML-KEM-1024, HKDF-SHA-256, Ed25519 and XChaCha20-Poly1305 (rows above, with their statuses) and
+on vodozemac for the ratchet. The byte-level definition is in [formats](formats.md), suite
+`0x0004`. What it gives and what it does not:
+
+- **Confidentiality of the key agreement is post-quantum; authentication is not.** The shared
+  secret mixes X25519 and ML-KEM-1024, so recording traffic now and breaking X25519 later does
+  not reveal it. Identities and bundle signatures are Ed25519 and X25519: a quantum adversary who
+  breaks them can impersonate a party in a new conversation, though not read past ones (PQXDH
+  §4.8). The ratchet after the first message is classical (X25519, Olm).
+- **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
+  inside it. A server can substitute its own bundle unless the initiator compares the identity
+  fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
+  `TrustedIdentity` for that reason, and the rules page says when to.
+
+The deviations from the specifications, each a decision of the milestone:
+
+- **Two-key identities (D24).** PQXDH specifies XEdDSA, signing with the X25519 identity key.
+  lunecrypto uses an Ed25519 signing key and an X25519 key under one 65-byte identity, which also
+  avoids the key reuse that the specification's own proof excludes. Cost: no wire interoperability
+  with Signal's bundles (not a goal). No new primitive was written for it.
+- **Olm's `KDF_RK` is copied (D25).** No vodozemac release has the receiver-side constructor for a
+  PQXDH start (it is merged upstream but unreleased). Bob's accept builds an Olm session from
+  the PQXDH-derived root key with a placeholder chain, and Alice runs one Olm `KDF_RK` step
+  herself (HKDF-SHA-256, info `OLM_RATCHET`) before handing the result to vodozemac. That is the
+  published Double Ratchet initialisation (Revision 4 §3.3, §7.1) with Olm's KDF, but lunecrypto's
+  copy of Olm's KDF is valid for vodozemac 0.11.2 only. vodozemac is pinned exactly, the round-trip
+  tests and the goldens fail on drift, and every vodozemac bump re-runs the premise probes and the
+  reference. Bob's placeholder chain never leaves `accept`.
+- **An 8-byte Olm MAC (D67).** The ratchet runs vodozemac's default Olm v1 configuration (AES-256-CBC,
+  HMAC-SHA-256 truncated to 8 bytes, as all of Matrix does): an online forgery succeeds with
+  probability 2^-64 per attempt. The 32-byte `version_2` is behind vodozemac's
+  `experimental-session-config` feature and is not used. The initial box keeps a full 16-byte tag.
+- **Replay of last-resort messages is bounded, not free (D73).** A message to a one-time bundle
+  spends its one-time keys and cannot be replayed. A message to the last-resort bundle uses no
+  one-time key, so the account records its ephemeral key and refuses a repeat (PQXDH §4.2), at
+  most 4096 entries per signed prekey. When the set is full such messages are refused until
+  `rotate_signed_prekeys`, and `needs_rotation()` says so: a peer can therefore use up the
+  last-resort capacity, which is a denial of service traded against unbounded storage and
+  against replay. Keep one-time bundles in stock and rotate.
+- **Randomness is not fully injectable (D75, hard rule 7 exception).** lunecrypto draws every
+  identity, prekey, ephemeral key and nonce from the injected `Rng`. vodozemac draws each ratchet
+  key itself, from `rand::rng()`, whenever a ratchet activates: each side's first `encrypt` after
+  it has received. That cannot be replaced without patching vodozemac, which D12 forbids. So a
+  session's replies are not reproducible in a test, in any language.
+- **The golden boundary (D80).** `session_v1.json` pins bytes up to either side's first send after
+  a receive, and an independent Python implementation recomputes the key agreement and opens
+  every box. Replies and everything after them are pinned only by a fixture recorded once by the
+  real producer and checked by decrypting it, never by comparing a fresh run. The part of the
+  ratchet after the first reply therefore has no producer-equal vector.
+- **Persistence is atomic only if you make it so.** An account and a session export to encrypted
+  envelopes (formats, kinds `0x04` and `0x05`) under a key you hold. `accept` changes the account
+  in memory; if the export is not stored before the plaintext is acted on, a crash lets the same
+  message be accepted again, and an older export brings back spent one-time keys or repeats
+  session keys. The library has no storage callback; the requirement is in the docs of `accept`
+  and `export` and in the rules page.
+- **Message bytes are not canonical.** The ratchet crate checks its MAC over the fields it
+  re-encodes, so an inserted unknown field still decrypts (it adds no plaintext and no forgery).
+  Use your own message ids. Out-of-order delivery is limited by vodozemac: at most 40 skipped
+  message keys are kept and a gap above 2000 is refused.
+- **The session pickle is vodozemac's JSON.** A different vodozemac version may not read it; the
+  exact pin is part of the format.
+
+The bindings add no cryptography to this: C, Go and JavaScript call the same facade module, copy
+every byte input into a zeroizing buffer and every secret output from zeroizing types. What they
+add is handle management (see [bindings](bindings.md)): a double free or a use after free in C is
+undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes made.
 
 ## Duplicate hpke (D23)
 
@@ -1329,9 +1477,11 @@ depends on `hpke` 0.15. lunecrypto never calls vodozemac's HPKE module.
 
 The C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
 and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) expose the same
-stateless surface as the Rust crate: `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
-`kex` and `sealed`. They are thin: none of them makes a cryptographic decision, they all call the
-same Rust code, and they all draw randomness from the operating system. The names per task are
+surface as the Rust crate: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
+`kex` and `sealed`, and the stateful `session` (end-to-end sessions, the first objects with a
+lifetime; see [Sessions](#sessions-handles-lifetime-and-threads)). They are thin: none of them
+makes a cryptographic decision, they all call the same Rust code, and they all draw randomness
+from the operating system (a session's ratchet draws some itself, see below). The names per task are
 in [which function do I use](choose.md); a runnable example of every task in each language is in
 [`examples/`](../../examples/) (`examples/<task>/c/main.c`, `go/main.go`, `ts/main.ts`).
 
@@ -1345,9 +1495,9 @@ differently in each** (see [What is wiped](#what-is-wiped)).
 
 ## What is not exposed
 
-- The 32 `_with_rng` functions and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are
-  Rust only. A binding never takes a random source from its caller and never takes a nonce;
-  randomness is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
+- The `_with_rng` functions (the 32 of the primitives and those of `session::Account` and
+  `session::Session`) and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are Rust only. A binding never takes a random source from its caller and never takes a nonce;
+  the randomness lunecrypto draws is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
   browser).
 - `Secret` and `SecretVec` become each language's byte value (a caller buffer or a typed struct
   in C, a typed value or `[]byte` in Go, a `Uint8Array` in JavaScript), and `Error` becomes each
@@ -1422,7 +1572,7 @@ A browser serves `bindings/js/dist/web/` as ES modules; the tests load it in hea
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
 `kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`. The package of a
+`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
 
@@ -1477,6 +1627,52 @@ else. The rules below hold for every `lc_*` function; the header documents each 
   bytes in a way the compiler does not remove; `p` NULL, `n` 0 or `n` above `PTRDIFF_MAX` is a
   no-op.
 
+## Sessions: handles, lifetime and threads
+
+`session` (tasks `publish-prekeys`, `start-session` and `store-sessions`) is the one part of the
+surface that holds state between calls: an account (identity, prekeys, replay sets) and a session
+(one Double Ratchet conversation). Each is a handle to memory the library owns, and each form of
+the handle has its own lifetime rule.
+
+| | form | free it | after the free | one handle from two threads |
+|---|---|---|---|---|
+| **C** | opaque `lc_session_account_t *` and `lc_session_t *` | `lc_session_account_free`, `lc_session_free` (NULL is a no-op) | a double free or a use after free is undefined behaviour | forbidden: never use one handle from two threads at once |
+| **Go** | `*session.Account`, `*session.Session` | `Close()`, safe to call twice and on nil; a cleanup frees a forgotten value after it becomes unreachable, so close promptly | every method returns `lunecrypto.ErrInvalidParameter`, never a crash | allowed: each value has its own mutex and calls on it are serialized |
+| **TypeScript** | classes `SessionAccount`, `Session`, `SessionIdentityKey`, `SessionBundle` | `free()` (in a `finally`) | wasm-bindgen throws `Error: null pointer passed to rust`, which is not a `LunecryptoError` and has no `code`; a second `free()` throws it too | one thread owns the module's memory; a re-entrant call on one object is refused by wasm-bindgen's borrow check |
+
+Rules that hold in all three:
+
+- **The handle protocol (C).** A constructor (`lc_session_account_generate`,
+  `lc_session_account_import`, `lc_session_initiate`, `lc_session_account_accept`,
+  `lc_session_import`) writes its `T **` out pointer only on success and leaves the caller's
+  pointer untouched on failure, so initialise it to NULL and free it only if it is not. Functions
+  that change a handle take `T *`; readers take `const T *`. Distinct handles are independent and
+  there is no global state.
+- **Bounded outputs (C).** A message or plaintext whose exact length depends on secret state is
+  written under a bound known before any cryptographic work: `lc_session_initiate` and
+  `lc_session_encrypt` need `plaintext_len + LC_SESSION_MESSAGE_MAX_OVERHEAD` bytes,
+  `lc_session_decrypt` and `lc_session_account_accept` need as many bytes as the message. A smaller
+  capacity is `LC_ERROR_INVALID_PARAMETER` with `*out_len` set to that bound, before the handle
+  changes; success sets `*out_len` to the bytes written, which may be fewer. Bundles have exact
+  lengths (`LC_SESSION_BUNDLE_LEN`, `LC_SESSION_LAST_RESORT_BUNDLE_LEN`). An export's length is
+  known only once it is built: call it with `out = NULL, *out_len = 0` to learn the length, then
+  again with a buffer of that size.
+- **`accept` is all or nothing.** On any failure the account is unchanged and no session or peer
+  is written. On success the one-time keys the message used are gone: store the account export
+  before you act on the plaintext (see [rules](rules.md)).
+- **The trusted identity is a promise.** In C `lc_session_trusted_identity_t` is the same 65-byte
+  struct as an identity key, in Go it is a `TrustedIdentity` built by
+  `TrustedIdentityFromVerified`, in TypeScript a `SessionIdentityKey` passed as `trusted`. Build it
+  only from a fingerprint you compared out of band.
+- **Storage keys.** An export takes the same 32-byte AEAD key type as `aead` (`lc_aead_key_t`,
+  `*aead.Key`, `XChaCha20Poly1305Key`). The envelope is encrypted and authenticated under it; the
+  key is yours to store, apart from the envelopes.
+- **Randomness.** Every key and nonce lunecrypto draws comes from the operating system, as
+  everywhere. vodozemac draws its later ratchet keys itself, from `rand::rng()` (a generator
+  seeded by the operating system that no caller can replace), so a session's replies cannot be
+  made reproducible in any language (see [security](security.md)).
+- **Messages are not canonical.** Do not use a message's bytes as an identifier in any language.
+
 ## Errors
 
 Every language has the same three failures, with the same numeric code:
@@ -1522,9 +1718,10 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run one vector file, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`,
-produced by the library itself: the Rust, C, Go and JavaScript runners each check that they ran
-every line. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run two vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives) and `session_cross_language_v1.txt` (the sessions, whose lines over replies come
+from the recorded fixture, see [formats](formats.md)), produced by the library itself: the Rust, C,
+Go and JavaScript runners each check that they ran every line of both. `cargo xtask examples` builds and runs every task's example in all four languages.
 
 ---
 
@@ -6298,6 +6495,335 @@ fn main() -> Result<(), Error> {
 }
 ```
 
+## Publish prekey bundles for end-to-end sessions (`publish-prekeys`), C
+
+Source: `examples/publish-prekeys/c/main.c`
+
+```c
+/* Task `publish-prekeys`: a responder creates an account and publishes prekey bundles, and an
+ * initiator checks one before trusting it (C).
+ *
+ * The same scenario as examples/publish-prekeys/rust/main.rs.
+ *
+ * An account is an opaque handle: `lc_session_account_generate` writes it only on success and
+ * `lc_session_account_free` releases it (NULL is a no-op); one handle is never used by two
+ * threads at once. Bundles are public bytes. Secrets never leave the handle here, and nothing
+ * secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define BATCH 10
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "publish-prekeys: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+int main(void) {
+    lc_session_account_t *bob = NULL;
+    lc_session_identity_key_t bob_key;
+    lc_session_fingerprint_t bob_fingerprint;
+    lc_session_identity_key_t bundle_key;
+    lc_session_fingerprint_t bundle_fingerprint;
+    lc_session_trusted_identity_t trusted;
+    uint8_t bundles[BATCH * LC_SESSION_BUNDLE_LEN];
+    size_t bundles_len = sizeof bundles; /* in: capacity; out: bytes written */
+    uint8_t last_resort[LC_SESSION_LAST_RESORT_BUNDLE_LEN];
+    size_t last_resort_len = sizeof last_resort;
+    uint8_t modified[LC_SESSION_BUNDLE_LEN];
+    bool needs_rotation = true;
+    int32_t status;
+    int result = 0;
+
+    /* Bob creates his account once and keeps it (see task `store-sessions`). */
+    status = lc_session_account_generate(&bob);
+    if (status != LC_OK) {
+        return fail("lc_session_account_generate", status);
+    }
+
+    /* He publishes a batch of one-time bundles, back to back. A server stores them as opaque
+     * bytes and hands out each one once; every bundle uses a fresh one-time key, spent when
+     * its message arrives. */
+    status = lc_session_account_bundles(bob, BATCH, bundles, &bundles_len);
+    if (status != LC_OK) {
+        result = fail("lc_session_account_bundles", status);
+        goto cleanup;
+    }
+    if (bundles_len != (size_t)BATCH * LC_SESSION_BUNDLE_LEN) {
+        fprintf(stderr, "publish-prekeys: %zu bytes of bundles, expected %d\n", bundles_len,
+                BATCH * LC_SESSION_BUNDLE_LEN);
+        result = 1;
+        goto cleanup;
+    }
+    /* And one last-resort bundle for when the one-time ones run out. It has no one-time key, so
+     * messages to it are replay-checked by the account instead. */
+    status = lc_session_account_last_resort_bundle(bob, last_resort, &last_resort_len);
+    if (status != LC_OK) {
+        result = fail("lc_session_account_last_resort_bundle", status);
+        goto cleanup;
+    }
+
+    /* Bob's fingerprint travels out of band: read aloud, scanned from a screen, ... */
+    status = lc_session_account_identity_key(bob, &bob_key);
+    if (status == LC_OK) {
+        status = lc_session_identity_fingerprint(&bob_key, &bob_fingerprint);
+    }
+    if (status != LC_OK) {
+        result = fail("bob's fingerprint", status);
+        goto cleanup;
+    }
+
+    /* Alice fetched a bundle from the server. Reading its identity key checks its three
+     * signatures, not whose they are. */
+    status = lc_session_bundle_identity_key(bundles, LC_SESSION_BUNDLE_LEN, &bundle_key);
+    if (status == LC_OK) {
+        status = lc_session_identity_fingerprint(&bundle_key, &bundle_fingerprint);
+    }
+    if (status != LC_OK) {
+        result = fail("the bundle's fingerprint", status);
+        goto cleanup;
+    }
+    /* She compares it with the one she got out of band. A fingerprint is public, so memcmp is
+     * fine. */
+    if (memcmp(bundle_fingerprint.bytes, bob_fingerprint.bytes, LC_SESSION_FINGERPRINT_LEN) != 0) {
+        fprintf(stderr, "publish-prekeys: the bundle's fingerprint is not the one expected\n");
+        result = 1;
+        goto cleanup;
+    }
+    /* Only after that comparison does she mark the identity as verified: the trusted type is
+     * the identity key, and `lc_session_initiate` takes it. */
+    trusted = bundle_key;
+    (void)trusted;
+
+    /* A modified bundle is refused, with no detail. */
+    memcpy(modified, bundles + LC_SESSION_BUNDLE_LEN, LC_SESSION_BUNDLE_LEN);
+    modified[10] ^= 1;
+    status = lc_session_bundle_identity_key(modified, sizeof modified, &bundle_key);
+    if (status != LC_ERROR_REJECTED) {
+        fprintf(stderr, "publish-prekeys: a modified bundle gave code %d, expected %d\n",
+                (int)status, LC_ERROR_REJECTED);
+        result = 1;
+        goto cleanup;
+    }
+
+    /* Rotate the signed prekey now and then, and when `needs_rotation` says so. */
+    status = lc_session_account_needs_rotation(bob, &needs_rotation);
+    if (status != LC_OK) {
+        result = fail("lc_session_account_needs_rotation", status);
+        goto cleanup;
+    }
+    if (needs_rotation) {
+        fprintf(stderr, "publish-prekeys: a fresh account asks for a rotation\n");
+        result = 1;
+        goto cleanup;
+    }
+    status = lc_session_account_rotate_signed_prekeys(bob);
+    if (status != LC_OK) {
+        result = fail("lc_session_account_rotate_signed_prekeys", status);
+        goto cleanup;
+    }
+    printf("publish-prekeys: ok\n");
+
+cleanup:
+    lc_session_account_free(bob);
+    return result;
+}
+```
+
+## Publish prekey bundles for end-to-end sessions (`publish-prekeys`), Go
+
+Source: `examples/publish-prekeys/go/main.go`
+
+```go
+// Task `publish-prekeys`: a responder creates an account and publishes prekey bundles, and an
+// initiator checks one before trusting it (Go).
+//
+// The same scenario as examples/publish-prekeys/rust/main.rs. An Account owns memory in the C
+// library: Close it when done. Bundles and fingerprints are public bytes.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/session"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "publish-prekeys:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// Bob creates his account once and keeps it (see task store-sessions).
+	bob, err := session.GenerateAccount()
+	if err != nil {
+		return fmt.Errorf("GenerateAccount: %w", err)
+	}
+	defer bob.Close()
+
+	// He publishes a batch of one-time bundles. A server stores them as opaque bytes and hands
+	// out each one once; every bundle uses a fresh one-time key, spent when its message arrives.
+	oneTime, err := bob.Bundles(10)
+	if err != nil {
+		return fmt.Errorf("Bundles: %w", err)
+	}
+	if len(oneTime) != 10 {
+		return fmt.Errorf("%d bundles, expected 10", len(oneTime))
+	}
+	// And one last-resort bundle for when the one-time ones run out. It has no one-time key, so
+	// messages to it are replay-checked by the account instead.
+	lastResort, err := bob.LastResortBundle()
+	if err != nil {
+		return fmt.Errorf("LastResortBundle: %w", err)
+	}
+	if len(lastResort) >= len(oneTime[0]) {
+		return errors.New("the last-resort bundle is not shorter than a one-time bundle")
+	}
+
+	// Bob's fingerprint travels out of band: read aloud, scanned from a screen, ...
+	bobKey, err := bob.IdentityKey()
+	if err != nil {
+		return fmt.Errorf("IdentityKey: %w", err)
+	}
+	fingerprint, err := session.IdentityFingerprint(bobKey)
+	if err != nil {
+		return fmt.Errorf("IdentityFingerprint: %w", err)
+	}
+
+	// Alice fetched a bundle from the server. Parsing checks its three signatures, not whose
+	// they are.
+	bundle, err := session.ParseBundle(oneTime[0])
+	if err != nil {
+		return fmt.Errorf("ParseBundle: %w", err)
+	}
+	seen, err := session.IdentityFingerprint(bundle.IdentityKey())
+	if err != nil {
+		return fmt.Errorf("IdentityFingerprint (bundle): %w", err)
+	}
+	// She compares it with the one she got out of band. A fingerprint is public, so == is fine.
+	if seen != fingerprint {
+		return errors.New("the bundle's fingerprint is not the one expected")
+	}
+	// Only after that comparison does she mark the identity as verified.
+	trusted := session.TrustedIdentityFromVerified(bundle.IdentityKey())
+	_ = trusted
+
+	// A modified bundle is refused, with no detail.
+	modified := append([]byte(nil), oneTime[1]...)
+	modified[10] ^= 1
+	if _, err := session.ParseBundle(modified); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a modified bundle gave %v, expected ErrRejected", err)
+	}
+
+	// Rotate the signed prekey now and then, and when NeedsRotation says so.
+	needs, err := bob.NeedsRotation()
+	if err != nil {
+		return fmt.Errorf("NeedsRotation: %w", err)
+	}
+	if needs {
+		return errors.New("a fresh account asks for a rotation")
+	}
+	if err := bob.RotateSignedPrekeys(); err != nil {
+		return fmt.Errorf("RotateSignedPrekeys: %w", err)
+	}
+	fmt.Println("publish-prekeys: ok")
+	return nil
+}
+```
+
+## Publish prekey bundles for end-to-end sessions (`publish-prekeys`), TypeScript
+
+Source: `examples/publish-prekeys/ts/main.ts`
+
+```ts
+// Task `publish-prekeys`: a responder creates an account and publishes prekey bundles, and an
+// initiator checks one before trusting it (TypeScript).
+//
+// The same scenario as examples/publish-prekeys/rust/main.rs. An account and its keys live in
+// wasm memory and are zeroized when freed; free every object when done. Bundles and
+// fingerprints are public bytes.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`publish-prekeys: ${what}`);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  // Bob creates his account once and keeps it (see task store-sessions).
+  const bob = lc.SessionAccount.generate();
+  objects.push(bob);
+
+  // He publishes a batch of one-time bundles. A server stores them as opaque bytes and hands
+  // out each one once; every bundle uses a fresh one-time key, spent when its message arrives.
+  const oneTime = bob.bundles(10);
+  check(oneTime.length === 10, `${oneTime.length} bundles, expected 10`);
+  const [first, second] = oneTime;
+  check(first !== undefined && second !== undefined, 'two bundles are needed');
+  // And one last-resort bundle for when the one-time ones run out. It has no one-time key, so
+  // messages to it are replay-checked by the account instead.
+  const lastResort = bob.lastResortBundle();
+  check(lastResort.length < first.length, 'the last-resort bundle must be shorter');
+
+  // Bob's fingerprint travels out of band: read aloud, scanned from a screen, ...
+  const bobKey = bob.identityKey();
+  objects.push(bobKey);
+  const fingerprint = lc.sessionIdentityFingerprint(bobKey);
+
+  // Alice fetched a bundle from the server. Parsing checks its three signatures, not whose
+  // they are.
+  const bundle = lc.SessionBundle.parse(first);
+  objects.push(bundle);
+  const bundleKey = bundle.identityKey();
+  objects.push(bundleKey);
+  // She compares it with the one she got out of band. A fingerprint is public, so a plain
+  // comparison is fine.
+  check(sameBytes(lc.sessionIdentityFingerprint(bundleKey), fingerprint), "the bundle's fingerprint is not the one expected");
+  // Only after that comparison does she treat the identity as verified: `bundleKey` is what
+  // Session.initiate takes as `trusted`.
+
+  // A modified bundle is refused, with no detail.
+  const modified = Uint8Array.from(second);
+  modified[10] ^= 1;
+  let code = 0;
+  try {
+    lc.SessionBundle.parse(modified).free();
+  } catch (error) {
+    code = (error as { code: number }).code;
+  }
+  check(code === lc.ErrorCode.Rejected, 'a modified bundle must be Rejected');
+
+  // Rotate the signed prekey now and then, and when needsRotation says so.
+  check(!bob.needsRotation(), 'a fresh account asks for a rotation');
+  bob.rotateSignedPrekeys();
+  console.log('publish-prekeys: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
 ## Start and run an end-to-end session (`start-session`)
 
 Source: `examples/start-session/rust/main.rs`
@@ -6344,6 +6870,436 @@ fn main() -> Result<(), Error> {
     assert_eq!(bob_session.decrypt(&next).map(|_| ()), Err(Error::Rejected));
     println!("start-session: ok");
     Ok(())
+}
+```
+
+## Start and run an end-to-end session (`start-session`), C
+
+Source: `examples/start-session/c/main.c`
+
+```c
+/* Task `start-session`: PQXDH from a prekey bundle, then a Double Ratchet conversation (C).
+ *
+ * The same scenario as examples/start-session/rust/main.rs. Accounts and sessions are opaque
+ * handles: each constructor writes its handle only on success, each `_free` releases one (NULL
+ * is a no-op), and one handle is never used by two threads at once.
+ *
+ * Message and plaintext buffers follow the bounded rule: a message is at most
+ * `plaintext_len + LC_SESSION_MESSAGE_MAX_OVERHEAD` bytes, a plaintext is shorter than the
+ * message that carried it. Plaintexts are wiped after use; nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+/* Big enough for every message of this example (the longest text is 14 bytes). */
+#define BUF 2048
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "start-session: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+static int mismatch(const char *what) {
+    fprintf(stderr, "start-session: %s\n", what);
+    return 1;
+}
+
+/* Encrypts `text` (a C string) into `out` and sets `*out_len`. */
+static int32_t send_text(lc_session_t *session, const char *text, uint8_t *out, size_t *out_len) {
+    *out_len = BUF;
+    return lc_session_encrypt(session, (const uint8_t *)text, strlen(text), out, out_len);
+}
+
+/* Decrypts `message`; returns the status, and 1000 when the plaintext is not `expect`. */
+static int32_t receive_text(lc_session_t *session, const uint8_t *message, size_t message_len,
+                            const char *expect) {
+    uint8_t plaintext[BUF];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status = lc_session_decrypt(session, message, message_len, plaintext, &plaintext_len);
+    if (status == LC_OK &&
+        (plaintext_len != strlen(expect) || memcmp(plaintext, expect, plaintext_len) != 0)) {
+        status = 1000;
+    }
+    lc_wipe(plaintext, sizeof plaintext);
+    return status;
+}
+
+int main(void) {
+    lc_session_account_t *alice = NULL;
+    lc_session_account_t *bob = NULL;
+    lc_session_t *alice_session = NULL;
+    lc_session_t *bob_session = NULL;
+    lc_session_identity_key_t alice_key, bob_key, bundle_key, peer;
+    lc_session_fingerprint_t expected, seen;
+    lc_session_trusted_identity_t trusted;
+    lc_session_id_t message_id, session_id;
+    uint8_t bundles[3 * LC_SESSION_BUNDLE_LEN];
+    size_t bundles_len = sizeof bundles;
+    uint8_t first[BUF], second[BUF], reply[BUF], next[BUF];
+    size_t first_len = sizeof first, second_len, reply_len, next_len;
+    uint8_t plaintext[BUF];
+    size_t plaintext_len = sizeof plaintext;
+    const char *hello = "hello bob";
+    int32_t status;
+    int result = 0;
+
+    TRY(lc_session_account_generate(&alice));
+    TRY(lc_session_account_generate(&bob));
+    TRY(lc_session_account_bundles(bob, 3, bundles, &bundles_len));
+    TRY(lc_session_account_identity_key(alice, &alice_key));
+    TRY(lc_session_account_identity_key(bob, &bob_key));
+
+    /* Bob's fingerprint reached Alice out of band (see task `publish-prekeys`). */
+    TRY(lc_session_identity_fingerprint(&bob_key, &expected));
+
+    /* Alice reads a bundle and compares its fingerprint with that one before trusting it. */
+    TRY(lc_session_bundle_identity_key(bundles, LC_SESSION_BUNDLE_LEN, &bundle_key));
+    TRY(lc_session_identity_fingerprint(&bundle_key, &seen));
+    if (memcmp(seen.bytes, expected.bytes, LC_SESSION_FINGERPRINT_LEN) != 0) {
+        result = mismatch("the bundle's fingerprint is not the one expected");
+        goto cleanup;
+    }
+    trusted = bundle_key; /* verified by us: the type says so */
+
+    /* The first message carries "hello bob" and opens the session. */
+    TRY(lc_session_initiate(alice, bundles, LC_SESSION_BUNDLE_LEN, &trusted,
+                            (const uint8_t *)hello, strlen(hello), &alice_session, first,
+                            &first_len));
+
+    /* Until Alice has heard back, each message she sends is an initial message: it carries the
+     * key-agreement header, so any of them can start the session at Bob's end, in any order. */
+    TRY(send_text(alice_session, "are you there?", second, &second_len));
+    TRY(lc_session_message_session_id(first, first_len, &message_id));
+    TRY(lc_session_session_id(alice_session, &session_id));
+    if (memcmp(message_id.bytes, session_id.bytes, LC_SESSION_ID_LEN) != 0) {
+        result = mismatch("the message's session id differs from the session's");
+        goto cleanup;
+    }
+
+    /* Bob accepts the second message first. Accepting spends the one-time keys. */
+    TRY(lc_session_account_accept(bob, second, second_len, &bob_session, &peer, plaintext,
+                                  &plaintext_len));
+    if (plaintext_len != strlen("are you there?") ||
+        memcmp(plaintext, "are you there?", plaintext_len) != 0) {
+        result = mismatch("accept gave the wrong plaintext");
+        goto cleanup;
+    }
+    /* He checks who wrote it before acting on it. */
+    if (memcmp(peer.bytes, alice_key.bytes, LC_SESSION_IDENTITY_KEY_LEN) != 0) {
+        result = mismatch("the first message is not from Alice");
+        goto cleanup;
+    }
+    /* The late first message still decrypts, on the session he just got. */
+    status = receive_text(bob_session, first, first_len, hello);
+    if (status != LC_OK) {
+        result = fail("decrypt of the first message", status);
+        goto cleanup;
+    }
+
+    /* Bob replies; from Alice's first decrypt on, both sides send normal messages. */
+    TRY(send_text(bob_session, "yes", reply, &reply_len));
+    status = receive_text(alice_session, reply, reply_len, "yes");
+    if (status != LC_OK) {
+        result = fail("decrypt of the reply", status);
+        goto cleanup;
+    }
+    TRY(send_text(alice_session, "great", next, &next_len));
+    status = receive_text(bob_session, next, next_len, "great");
+    if (status != LC_OK) {
+        result = fail("decrypt of the next message", status);
+        goto cleanup;
+    }
+
+    /* A modified message, or a replay of one, gives `LC_ERROR_REJECTED` and nothing more. */
+    status = receive_text(bob_session, next, next_len, "great");
+    if (status != LC_ERROR_REJECTED) {
+        fprintf(stderr, "start-session: a replay gave code %d, expected %d\n", (int)status,
+                LC_ERROR_REJECTED);
+        result = 1;
+        goto cleanup;
+    }
+    printf("start-session: ok\n");
+
+cleanup:
+    lc_wipe(plaintext, sizeof plaintext);
+    lc_session_free(alice_session);
+    lc_session_free(bob_session);
+    lc_session_account_free(alice);
+    lc_session_account_free(bob);
+    return result;
+}
+```
+
+## Start and run an end-to-end session (`start-session`), Go
+
+Source: `examples/start-session/go/main.go`
+
+```go
+// Task `start-session`: PQXDH from a prekey bundle, then a Double Ratchet conversation (Go).
+//
+// The same scenario as examples/start-session/rust/main.rs. Accounts and sessions own memory in
+// the C library: Close each one when done. Plaintexts are wiped after use; nothing secret is
+// printed.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/session"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "start-session:", err)
+		os.Exit(1)
+	}
+}
+
+// expect decrypts message on s and checks the plaintext.
+func expect(s *session.Session, message []byte, want string) error {
+	got, err := s.Decrypt(message)
+	if err != nil {
+		return err
+	}
+	defer lunecrypto.Wipe(got)
+	if !bytes.Equal(got, []byte(want)) {
+		return errors.New("the plaintext is not the one expected")
+	}
+	return nil
+}
+
+func run() error {
+	alice, err := session.GenerateAccount()
+	if err != nil {
+		return fmt.Errorf("GenerateAccount (alice): %w", err)
+	}
+	defer alice.Close()
+	bob, err := session.GenerateAccount()
+	if err != nil {
+		return fmt.Errorf("GenerateAccount (bob): %w", err)
+	}
+	defer bob.Close()
+	published, err := bob.Bundles(3)
+	if err != nil {
+		return fmt.Errorf("Bundles: %w", err)
+	}
+	aliceKey, err := alice.IdentityKey()
+	if err != nil {
+		return fmt.Errorf("IdentityKey (alice): %w", err)
+	}
+	bobKey, err := bob.IdentityKey()
+	if err != nil {
+		return fmt.Errorf("IdentityKey (bob): %w", err)
+	}
+
+	// Bob's fingerprint reached Alice out of band (see task publish-prekeys).
+	expected, err := session.IdentityFingerprint(bobKey)
+	if err != nil {
+		return fmt.Errorf("IdentityFingerprint: %w", err)
+	}
+
+	// Alice parses a bundle and compares its fingerprint with that one before trusting it.
+	bundle, err := session.ParseBundle(published[0])
+	if err != nil {
+		return fmt.Errorf("ParseBundle: %w", err)
+	}
+	seen, err := session.IdentityFingerprint(bundle.IdentityKey())
+	if err != nil {
+		return fmt.Errorf("IdentityFingerprint (bundle): %w", err)
+	}
+	if seen != expected {
+		return errors.New("the bundle's fingerprint is not the one expected")
+	}
+	trusted := session.TrustedIdentityFromVerified(bundle.IdentityKey())
+	aliceSession, first, err := session.Initiate(alice, bundle, trusted, []byte("hello bob"))
+	if err != nil {
+		return fmt.Errorf("Initiate: %w", err)
+	}
+	defer aliceSession.Close()
+
+	// Until Alice has heard back, each message she sends is an initial message: it carries the
+	// key-agreement header, so any of them can start the session at Bob's end, in any order.
+	second, err := aliceSession.Encrypt([]byte("are you there?"))
+	if err != nil {
+		return fmt.Errorf("Encrypt: %w", err)
+	}
+	messageID, err := session.MessageSessionID(first)
+	if err != nil {
+		return fmt.Errorf("MessageSessionID: %w", err)
+	}
+	sessionID, err := aliceSession.ID()
+	if err != nil {
+		return fmt.Errorf("ID: %w", err)
+	}
+	if messageID != sessionID {
+		return errors.New("the message's session id differs from the session's")
+	}
+
+	// Bob accepts the second message first. Accepting spends the one-time keys.
+	accepted, err := bob.Accept(second)
+	if err != nil {
+		return fmt.Errorf("Accept: %w", err)
+	}
+	bobSession := accepted.Session
+	defer bobSession.Close()
+	defer lunecrypto.Wipe(accepted.Plaintext)
+	if !bytes.Equal(accepted.Plaintext, []byte("are you there?")) {
+		return errors.New("accept gave the wrong plaintext")
+	}
+	// He checks who wrote it before acting on it.
+	if accepted.Peer != aliceKey {
+		return errors.New("the first message is not from Alice")
+	}
+	// The late first message still decrypts, on the session he just got.
+	if err := expect(bobSession, first, "hello bob"); err != nil {
+		return fmt.Errorf("Decrypt (first): %w", err)
+	}
+
+	// Bob replies; from Alice's first decrypt on, both sides send normal messages.
+	reply, err := bobSession.Encrypt([]byte("yes"))
+	if err != nil {
+		return fmt.Errorf("Encrypt (reply): %w", err)
+	}
+	if err := expect(aliceSession, reply, "yes"); err != nil {
+		return fmt.Errorf("Decrypt (reply): %w", err)
+	}
+	next, err := aliceSession.Encrypt([]byte("great"))
+	if err != nil {
+		return fmt.Errorf("Encrypt (next): %w", err)
+	}
+	if err := expect(bobSession, next, "great"); err != nil {
+		return fmt.Errorf("Decrypt (next): %w", err)
+	}
+
+	// A modified message, or a replay of one, gives ErrRejected and nothing more.
+	if _, err := bobSession.Decrypt(next); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a replay gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("start-session: ok")
+	return nil
+}
+```
+
+## Start and run an end-to-end session (`start-session`), TypeScript
+
+Source: `examples/start-session/ts/main.ts`
+
+```ts
+// Task `start-session`: PQXDH from a prekey bundle, then a Double Ratchet conversation (TypeScript).
+//
+// The same scenario as examples/start-session/rust/main.rs. Accounts, sessions and keys live in
+// wasm memory and are zeroized when freed; every Uint8Array copy of a plaintext is overwritten
+// with fill(0) before the program ends; nothing secret is printed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`start-session: ${what}`);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+const secrets: Uint8Array[] = []; // plaintext copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+/** Decrypts `message` on `session` and returns the text; the copy is wiped at the end. */
+function receive(session: lc.Session, message: Uint8Array): string {
+  const plaintext = session.decrypt(message);
+  secrets.push(plaintext);
+  return decoder.decode(plaintext);
+}
+
+try {
+  const alice = lc.SessionAccount.generate();
+  const bob = lc.SessionAccount.generate();
+  objects.push(alice, bob);
+  const published = bob.bundles(3);
+  const aliceKey = alice.identityKey();
+  const bobKey = bob.identityKey();
+  objects.push(aliceKey, bobKey);
+
+  // Bob's fingerprint reached Alice out of band (see task publish-prekeys).
+  const expected = lc.sessionIdentityFingerprint(bobKey);
+
+  // Alice parses a bundle and compares its fingerprint with that one before trusting it.
+  const [firstBundle] = published;
+  check(firstBundle !== undefined, 'no bundle');
+  const bundle = lc.SessionBundle.parse(firstBundle);
+  const trusted = bundle.identityKey();
+  objects.push(bundle, trusted);
+  check(sameBytes(lc.sessionIdentityFingerprint(trusted), expected), "the bundle's fingerprint is not the one expected");
+
+  // `trusted` is verified by us: Session.initiate takes it as such.
+  const started = lc.Session.initiate(alice, bundle, trusted, encoder.encode('hello bob'));
+  const aliceSession = started.session;
+  const first = started.message;
+  objects.push(aliceSession);
+
+  // Until Alice has heard back, each message she sends is an initial message: it carries the
+  // key-agreement header, so any of them can start the session at Bob's end, in any order.
+  const second = aliceSession.encrypt(encoder.encode('are you there?'));
+  check(sameBytes(lc.sessionMessageSessionId(first), aliceSession.id()), "the message's session id differs from the session's");
+
+  // Bob accepts the second message first. Accepting spends the one-time keys.
+  const accepted = bob.accept(second);
+  const bobSession = accepted.session;
+  objects.push(bobSession, accepted.peer);
+  secrets.push(accepted.plaintext);
+  check(decoder.decode(accepted.plaintext) === 'are you there?', 'accept gave the wrong plaintext');
+  // He checks who wrote it before acting on it.
+  check(sameBytes(accepted.peer.toBytes(), aliceKey.toBytes()), 'the first message is not from Alice');
+  // The late first message still decrypts, on the session he just got.
+  check(receive(bobSession, first) === 'hello bob', 'the first message decrypted wrongly');
+
+  // Bob replies; from Alice's first decrypt on, both sides send normal messages.
+  const reply = bobSession.encrypt(encoder.encode('yes'));
+  check(receive(aliceSession, reply) === 'yes', 'the reply decrypted wrongly');
+  const next = aliceSession.encrypt(encoder.encode('great'));
+  check(receive(bobSession, next) === 'great', 'the next message decrypted wrongly');
+
+  // A modified message, or a replay of one, throws code 1 (rejected) and nothing more.
+  let code = 0;
+  try {
+    bobSession.decrypt(next);
+  } catch (error) {
+    code = (error as { code: number }).code;
+  }
+  check(code === lc.ErrorCode.Rejected, 'a replay must be Rejected');
+  console.log('start-session: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 
@@ -6404,6 +7360,525 @@ fn main() -> Result<(), Error> {
     );
     println!("store-sessions: ok");
     Ok(())
+}
+```
+
+## Store accounts and sessions between runs (`store-sessions`), C
+
+Source: `examples/store-sessions/c/main.c`
+
+```c
+/* Task `store-sessions`: persist an account and a session as encrypted envelopes (C).
+ *
+ * The same scenario as examples/store-sessions/rust/main.rs. An envelope's length depends on
+ * what the object holds, so an export is called twice: with no buffer it answers
+ * `LC_ERROR_INVALID_PARAMETER` and sets `*out_len` to the length R it needs; then a buffer of R
+ * bytes gets the envelope. The storage key is the application's: keep it apart from the
+ * envelopes. Keys and plaintexts are wiped after use; nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define BUF 2048
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "store-sessions: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+static int mismatch(const char *what) {
+    fprintf(stderr, "store-sessions: %s\n", what);
+    return 1;
+}
+
+/* The envelope of an account: `*out` is allocated here (free it) and `*out_len` is its length. */
+static int32_t export_account(const lc_session_account_t *account, const lc_aead_key_t *key,
+                              uint8_t **out, size_t *out_len) {
+    size_t needed = 0;
+    int32_t status = lc_session_account_export(account, key, NULL, &needed);
+    if (status != LC_ERROR_INVALID_PARAMETER || needed == 0) {
+        return status == LC_OK ? LC_ERROR_INVALID_PARAMETER : status;
+    }
+    *out = malloc(needed);
+    if (*out == NULL) {
+        return LC_ERROR_INVALID_PARAMETER;
+    }
+    *out_len = needed;
+    status = lc_session_account_export(account, key, *out, out_len);
+    if (status != LC_OK) {
+        free(*out);
+        *out = NULL;
+    }
+    return status;
+}
+
+/* The same for a session. */
+static int32_t export_session(const lc_session_t *session, const lc_aead_key_t *key, uint8_t **out,
+                              size_t *out_len) {
+    size_t needed = 0;
+    int32_t status = lc_session_export(session, key, NULL, &needed);
+    if (status != LC_ERROR_INVALID_PARAMETER || needed == 0) {
+        return status == LC_OK ? LC_ERROR_INVALID_PARAMETER : status;
+    }
+    *out = malloc(needed);
+    if (*out == NULL) {
+        return LC_ERROR_INVALID_PARAMETER;
+    }
+    *out_len = needed;
+    status = lc_session_export(session, key, *out, out_len);
+    if (status != LC_OK) {
+        free(*out);
+        *out = NULL;
+    }
+    return status;
+}
+
+static int32_t send_text(lc_session_t *session, const char *text, uint8_t *out, size_t *out_len) {
+    *out_len = BUF;
+    return lc_session_encrypt(session, (const uint8_t *)text, strlen(text), out, out_len);
+}
+
+/* Decrypts `message`; returns the status, and 1000 when the plaintext is not `expect`. */
+static int32_t receive_text(lc_session_t *session, const uint8_t *message, size_t message_len,
+                            const char *expect) {
+    uint8_t plaintext[BUF];
+    size_t plaintext_len = sizeof plaintext;
+    int32_t status = lc_session_decrypt(session, message, message_len, plaintext, &plaintext_len);
+    if (status == LC_OK &&
+        (plaintext_len != strlen(expect) || memcmp(plaintext, expect, plaintext_len) != 0)) {
+        status = 1000;
+    }
+    lc_wipe(plaintext, sizeof plaintext);
+    return status;
+}
+
+int main(void) {
+    lc_aead_key_t storage_key, other_key;
+    lc_session_account_t *alice = NULL, *bob = NULL, *restored_bob = NULL, *unused_account = NULL;
+    lc_session_t *alice_session = NULL, *bob_session = NULL, *restored_alice = NULL;
+    lc_session_t *restored_bob_session = NULL, *unused_session = NULL;
+    lc_session_identity_key_t bob_key, bundle_key, peer, restored_key;
+    lc_session_fingerprint_t expected, seen;
+    lc_session_trusted_identity_t trusted;
+    uint8_t bundle[LC_SESSION_BUNDLE_LEN];
+    size_t bundle_len = sizeof bundle;
+    uint8_t first[BUF], reply[BUF], next[BUF];
+    size_t first_len = sizeof first, reply_len, next_len;
+    uint8_t plaintext[BUF];
+    size_t plaintext_len = sizeof plaintext;
+    uint8_t *account_envelope = NULL, *bob_envelope = NULL, *alice_envelope = NULL;
+    size_t account_envelope_len = 0, bob_envelope_len = 0, alice_envelope_len = 0;
+    const char *hello = "hello";
+    int32_t status;
+    int result = 0;
+
+    memset(&storage_key, 0, sizeof storage_key);
+    memset(&other_key, 0, sizeof other_key);
+
+    /* The storage key is the application's. Keep it apart from the envelopes. */
+    TRY(lc_aead_generate_key(&storage_key));
+    TRY(lc_aead_generate_key(&other_key));
+
+    TRY(lc_session_account_generate(&alice));
+    TRY(lc_session_account_generate(&bob));
+    TRY(lc_session_account_bundles(bob, 1, bundle, &bundle_len));
+
+    /* Alice compares the bundle's fingerprint with Bob's, which she got out of band, before
+     * trusting it (see task `publish-prekeys`). */
+    TRY(lc_session_account_identity_key(bob, &bob_key));
+    TRY(lc_session_identity_fingerprint(&bob_key, &expected));
+    TRY(lc_session_bundle_identity_key(bundle, bundle_len, &bundle_key));
+    TRY(lc_session_identity_fingerprint(&bundle_key, &seen));
+    if (memcmp(seen.bytes, expected.bytes, LC_SESSION_FINGERPRINT_LEN) != 0) {
+        result = mismatch("the bundle's fingerprint is not the one expected");
+        goto cleanup;
+    }
+    trusted = bundle_key;
+    TRY(lc_session_initiate(alice, bundle, bundle_len, &trusted, (const uint8_t *)hello,
+                            strlen(hello), &alice_session, first, &first_len));
+
+    /* Bob's accept spends one-time keys in his account. Store the account (replacing the old
+     * copy atomically) before acting on the plaintext: a crash in between would let the same
+     * message be accepted again. */
+    TRY(lc_session_account_accept(bob, first, first_len, &bob_session, &peer, plaintext,
+                                  &plaintext_len));
+    TRY(export_account(bob, &storage_key, &account_envelope, &account_envelope_len));
+    /* A session is stored after every encrypt and decrypt, so a restored copy never repeats
+     * message keys. */
+    TRY(send_text(bob_session, "hi", reply, &reply_len));
+    TRY(export_session(bob_session, &storage_key, &bob_envelope, &bob_envelope_len));
+    TRY(export_session(alice_session, &storage_key, &alice_envelope, &alice_envelope_len));
+
+    /* After a restart both come back from their envelopes and the conversation goes on. */
+    TRY(lc_session_account_import(&storage_key, account_envelope, account_envelope_len,
+                                  &restored_bob));
+    TRY(lc_session_account_identity_key(restored_bob, &restored_key));
+    if (memcmp(restored_key.bytes, bob_key.bytes, LC_SESSION_IDENTITY_KEY_LEN) != 0) {
+        result = mismatch("the restored account has another identity");
+        goto cleanup;
+    }
+    TRY(lc_session_import(&storage_key, alice_envelope, alice_envelope_len, &restored_alice));
+    status = receive_text(restored_alice, reply, reply_len, "hi");
+    if (status != LC_OK) {
+        result = fail("decrypt of the reply by the restored session", status);
+        goto cleanup;
+    }
+    TRY(lc_session_import(&storage_key, bob_envelope, bob_envelope_len, &restored_bob_session));
+    TRY(send_text(restored_alice, "welcome back", next, &next_len));
+    status = receive_text(restored_bob_session, next, next_len, "welcome back");
+    if (status != LC_OK) {
+        result = fail("decrypt by the restored responder session", status);
+        goto cleanup;
+    }
+
+    /* A wrong key, a modified envelope, or an account envelope given to `lc_session_import`
+     * (and the reverse) gives `LC_ERROR_REJECTED` and nothing more; the out pointer is left
+     * as it was. */
+    status = lc_session_account_import(&other_key, account_envelope, account_envelope_len,
+                                       &unused_account);
+    if (status != LC_ERROR_REJECTED || unused_account != NULL) {
+        result = mismatch("an account envelope under another key was not rejected");
+        goto cleanup;
+    }
+    status = lc_session_import(&storage_key, account_envelope, account_envelope_len,
+                               &unused_session);
+    if (status != LC_ERROR_REJECTED || unused_session != NULL) {
+        result = mismatch("an account envelope given to lc_session_import was not rejected");
+        goto cleanup;
+    }
+    printf("store-sessions: ok\n");
+
+cleanup:
+    free(account_envelope);
+    free(bob_envelope);
+    free(alice_envelope);
+    lc_wipe(plaintext, sizeof plaintext);
+    lc_wipe(&storage_key, sizeof storage_key);
+    lc_wipe(&other_key, sizeof other_key);
+    lc_session_free(alice_session);
+    lc_session_free(bob_session);
+    lc_session_free(restored_alice);
+    lc_session_free(restored_bob_session);
+    lc_session_free(unused_session);
+    lc_session_account_free(alice);
+    lc_session_account_free(bob);
+    lc_session_account_free(restored_bob);
+    lc_session_account_free(unused_account);
+    return result;
+}
+```
+
+## Store accounts and sessions between runs (`store-sessions`), Go
+
+Source: `examples/store-sessions/go/main.go`
+
+```go
+// Task `store-sessions`: persist an account and a session as encrypted envelopes (Go).
+//
+// The same scenario as examples/store-sessions/rust/main.rs. The storage key is the
+// application's: keep it apart from the envelopes. Keys and plaintexts are wiped after use;
+// nothing secret is printed.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/session"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "store-sessions:", err)
+		os.Exit(1)
+	}
+}
+
+// expect decrypts message on s and checks the plaintext.
+func expect(s *session.Session, message []byte, want string) error {
+	got, err := s.Decrypt(message)
+	if err != nil {
+		return err
+	}
+	defer lunecrypto.Wipe(got)
+	if !bytes.Equal(got, []byte(want)) {
+		return errors.New("the plaintext is not the one expected")
+	}
+	return nil
+}
+
+func run() error {
+	// The storage key is the application's. Keep it apart from the envelopes.
+	storageKey, err := aead.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer storageKey.Wipe()
+
+	alice, err := session.GenerateAccount()
+	if err != nil {
+		return fmt.Errorf("GenerateAccount (alice): %w", err)
+	}
+	defer alice.Close()
+	bob, err := session.GenerateAccount()
+	if err != nil {
+		return fmt.Errorf("GenerateAccount (bob): %w", err)
+	}
+	defer bob.Close()
+	published, err := bob.Bundles(1)
+	if err != nil {
+		return fmt.Errorf("Bundles: %w", err)
+	}
+
+	// Alice compares the bundle's fingerprint with Bob's, which she got out of band, before
+	// trusting it (see task publish-prekeys).
+	bobKey, err := bob.IdentityKey()
+	if err != nil {
+		return fmt.Errorf("IdentityKey: %w", err)
+	}
+	expected, err := session.IdentityFingerprint(bobKey)
+	if err != nil {
+		return fmt.Errorf("IdentityFingerprint: %w", err)
+	}
+	bundle, err := session.ParseBundle(published[0])
+	if err != nil {
+		return fmt.Errorf("ParseBundle: %w", err)
+	}
+	seen, err := session.IdentityFingerprint(bundle.IdentityKey())
+	if err != nil {
+		return fmt.Errorf("IdentityFingerprint (bundle): %w", err)
+	}
+	if seen != expected {
+		return errors.New("the bundle's fingerprint is not the one expected")
+	}
+	trusted := session.TrustedIdentityFromVerified(bundle.IdentityKey())
+	aliceSession, first, err := session.Initiate(alice, bundle, trusted, []byte("hello"))
+	if err != nil {
+		return fmt.Errorf("Initiate: %w", err)
+	}
+	defer aliceSession.Close()
+
+	// Bob's accept spends one-time keys in his account. Store the account (replacing the old
+	// copy atomically) before acting on the plaintext: a crash in between would let the same
+	// message be accepted again.
+	accepted, err := bob.Accept(first)
+	if err != nil {
+		return fmt.Errorf("Accept: %w", err)
+	}
+	defer lunecrypto.Wipe(accepted.Plaintext)
+	bobSession := accepted.Session
+	defer bobSession.Close()
+	accountEnvelope, err := bob.Export(storageKey)
+	if err != nil {
+		return fmt.Errorf("Export (account): %w", err)
+	}
+	// A session is stored after every encrypt and decrypt, so a restored copy never repeats
+	// message keys.
+	reply, err := bobSession.Encrypt([]byte("hi"))
+	if err != nil {
+		return fmt.Errorf("Encrypt: %w", err)
+	}
+	bobEnvelope, err := bobSession.Export(storageKey)
+	if err != nil {
+		return fmt.Errorf("Export (bob's session): %w", err)
+	}
+	aliceEnvelope, err := aliceSession.Export(storageKey)
+	if err != nil {
+		return fmt.Errorf("Export (alice's session): %w", err)
+	}
+
+	// After a restart both come back from their envelopes and the conversation goes on.
+	restoredBob, err := session.ImportAccount(storageKey, accountEnvelope)
+	if err != nil {
+		return fmt.Errorf("ImportAccount: %w", err)
+	}
+	defer restoredBob.Close()
+	restoredKey, err := restoredBob.IdentityKey()
+	if err != nil {
+		return fmt.Errorf("IdentityKey (restored): %w", err)
+	}
+	if restoredKey != bobKey {
+		return errors.New("the restored account has another identity")
+	}
+	restoredAlice, err := session.ImportSession(storageKey, aliceEnvelope)
+	if err != nil {
+		return fmt.Errorf("ImportSession (alice): %w", err)
+	}
+	defer restoredAlice.Close()
+	if err := expect(restoredAlice, reply, "hi"); err != nil {
+		return fmt.Errorf("Decrypt (reply): %w", err)
+	}
+	restoredBobSession, err := session.ImportSession(storageKey, bobEnvelope)
+	if err != nil {
+		return fmt.Errorf("ImportSession (bob): %w", err)
+	}
+	defer restoredBobSession.Close()
+	next, err := restoredAlice.Encrypt([]byte("welcome back"))
+	if err != nil {
+		return fmt.Errorf("Encrypt (restored): %w", err)
+	}
+	if err := expect(restoredBobSession, next, "welcome back"); err != nil {
+		return fmt.Errorf("Decrypt (restored): %w", err)
+	}
+
+	// A wrong key, a modified envelope, or an account envelope given to ImportSession (and the
+	// reverse) gives ErrRejected and nothing more.
+	otherKey, err := aead.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (other): %w", err)
+	}
+	defer otherKey.Wipe()
+	if _, err := session.ImportAccount(otherKey, accountEnvelope); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("an account envelope under another key gave %v, expected ErrRejected", err)
+	}
+	if _, err := session.ImportSession(storageKey, accountEnvelope); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("an account envelope given to ImportSession gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("store-sessions: ok")
+	return nil
+}
+```
+
+## Store accounts and sessions between runs (`store-sessions`), TypeScript
+
+Source: `examples/store-sessions/ts/main.ts`
+
+```ts
+// Task `store-sessions`: persist an account and a session as encrypted envelopes (TypeScript).
+//
+// The same scenario as examples/store-sessions/rust/main.rs. The storage key is the
+// application's: keep it apart from the envelopes. Accounts, sessions and keys live in wasm
+// memory and are zeroized when freed; every Uint8Array copy of a plaintext is overwritten with
+// fill(0) before the program ends; nothing secret is printed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`store-sessions: ${what}`);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => { free(): void }): number {
+  try {
+    f().free();
+  } catch (error) {
+    return (error as { code: number }).code;
+  }
+  throw new Error('store-sessions: expected a LunecryptoError, but the call succeeded');
+}
+
+const secrets: Uint8Array[] = []; // plaintext copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+/** Decrypts `message` on `session` and returns the text; the copy is wiped at the end. */
+function receive(session: lc.Session, message: Uint8Array): string {
+  const plaintext = session.decrypt(message);
+  secrets.push(plaintext);
+  return decoder.decode(plaintext);
+}
+
+try {
+  // The storage key is the application's. Keep it apart from the envelopes.
+  const storageKey = lc.aeadGenerateKey();
+  objects.push(storageKey);
+
+  const alice = lc.SessionAccount.generate();
+  const bob = lc.SessionAccount.generate();
+  objects.push(alice, bob);
+  const [published] = bob.bundles(1);
+  check(published !== undefined, 'no bundle');
+
+  // Alice compares the bundle's fingerprint with Bob's, which she got out of band, before
+  // trusting it (see task publish-prekeys).
+  const bobKey = bob.identityKey();
+  const bundle = lc.SessionBundle.parse(published);
+  const trusted = bundle.identityKey();
+  objects.push(bobKey, bundle, trusted);
+  check(
+    sameBytes(lc.sessionIdentityFingerprint(trusted), lc.sessionIdentityFingerprint(bobKey)),
+    "the bundle's fingerprint is not the one expected",
+  );
+  const started = lc.Session.initiate(alice, bundle, trusted, encoder.encode('hello'));
+  const aliceSession = started.session;
+  objects.push(aliceSession);
+
+  // Bob's accept spends one-time keys in his account. Store the account (replacing the old
+  // copy atomically) before acting on the plaintext: a crash in between would let the same
+  // message be accepted again.
+  const accepted = bob.accept(started.message);
+  const bobSession = accepted.session;
+  objects.push(bobSession, accepted.peer);
+  secrets.push(accepted.plaintext);
+  const accountEnvelope = bob.export(storageKey);
+  // A session is stored after every encrypt and decrypt, so a restored copy never repeats
+  // message keys.
+  const reply = bobSession.encrypt(encoder.encode('hi'));
+  const bobEnvelope = bobSession.export(storageKey);
+  const aliceEnvelope = aliceSession.export(storageKey);
+
+  // After a restart both come back from their envelopes and the conversation goes on.
+  const restoredBob = lc.SessionAccount.import(storageKey, accountEnvelope);
+  objects.push(restoredBob);
+  const restoredKey = restoredBob.identityKey();
+  objects.push(restoredKey);
+  check(sameBytes(restoredKey.toBytes(), bobKey.toBytes()), 'the restored account has another identity');
+  const restoredAlice = lc.Session.import(storageKey, aliceEnvelope);
+  objects.push(restoredAlice);
+  check(receive(restoredAlice, reply) === 'hi', 'the reply decrypted wrongly');
+  const restoredBobSession = lc.Session.import(storageKey, bobEnvelope);
+  objects.push(restoredBobSession);
+  const next = restoredAlice.encrypt(encoder.encode('welcome back'));
+  check(receive(restoredBobSession, next) === 'welcome back', 'the restored message decrypted wrongly');
+
+  // A wrong key, a modified envelope, or an account envelope given to Session.import (and the
+  // reverse) throws code 1 (rejected) and nothing more.
+  const otherKey = lc.aeadGenerateKey();
+  objects.push(otherKey);
+  check(
+    codeOf(() => lc.SessionAccount.import(otherKey, accountEnvelope)) === lc.ErrorCode.Rejected,
+    'an account envelope under another key must be Rejected',
+  );
+  check(
+    codeOf(() => lc.Session.import(storageKey, accountEnvelope)) === lc.ErrorCode.Rejected,
+    'an account envelope given to Session.import must be Rejected',
+  );
+  console.log('store-sessions: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 

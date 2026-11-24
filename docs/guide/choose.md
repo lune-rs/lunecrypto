@@ -333,7 +333,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::session::IdentityKey`
   - `lunecrypto::session::TrustedIdentity`
   - `lunecrypto::session::identity_fingerprint`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `LC_SESSION_LAST_RESORT_BUNDLE_LEN`, `LC_SESSION_MAX_BUNDLES`, `lc_session_account_bundles`, `lc_session_account_forget_previous_signed_prekeys`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_last_resort_bundle`, `lc_session_account_needs_rotation`, `lc_session_account_rotate_signed_prekeys`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_fingerprint_t`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_trusted_identity_t`
+- **Go:** `session.Account`, `session.Bundle`, `session.BundleLen`, `session.FingerprintLen`, `session.GenerateAccount`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.IdentityKeyFromBytes`, `session.IdentityKeyLen`, `session.LastResortBundleLen`, `session.MaxBundles`, `session.ParseBundle`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `SessionAccount`, `SessionBundle`, `SessionIdentityKey`, `sessionIdentityFingerprint`
 - **Example:** [`examples/publish-prekeys/rust/main.rs`](../../examples/publish-prekeys/rust/main.rs)
+- **Example (C):** [`examples/publish-prekeys/c/main.c`](../../examples/publish-prekeys/c/main.c)
+- **Example (Go):** [`examples/publish-prekeys/go/main.go`](../../examples/publish-prekeys/go/main.go)
+- **Example (TypeScript):** [`examples/publish-prekeys/ts/main.ts`](../../examples/publish-prekeys/ts/main.ts)
 
 <a id="start-session"></a>
 
@@ -345,7 +351,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::session::Session`
   - `lunecrypto::session::Accepted`
   - `lunecrypto::session::message_session_id`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `LC_SESSION_ID_LEN`, `LC_SESSION_MESSAGE_MAX_OVERHEAD`, `lc_session_account_accept`, `lc_session_account_bundles`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_decrypt`, `lc_session_encrypt`, `lc_session_fingerprint_t`, `lc_session_free`, `lc_session_id_t`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_initiate`, `lc_session_message_session_id`, `lc_session_peer_identity`, `lc_session_session_id`, `lc_session_t`, `lc_session_trusted_identity_t`
+- **Go:** `session.Accepted`, `session.Account`, `session.Bundle`, `session.GenerateAccount`, `session.IDLen`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.Initiate`, `session.MessageSessionID`, `session.ParseBundle`, `session.Session`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `Session`, `SessionAccepted`, `SessionAccount`, `SessionBundle`, `sessionIdentityFingerprint`, `SessionIdentityKey`, `SessionInitiation`, `sessionMessageSessionId`
 - **Example:** [`examples/start-session/rust/main.rs`](../../examples/start-session/rust/main.rs)
+- **Example (C):** [`examples/start-session/c/main.c`](../../examples/start-session/c/main.c)
+- **Example (Go):** [`examples/start-session/go/main.go`](../../examples/start-session/go/main.go)
+- **Example (TypeScript):** [`examples/start-session/ts/main.ts`](../../examples/start-session/ts/main.ts)
 
 <a id="store-sessions"></a>
 
@@ -356,7 +368,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Items:**
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `lc_aead_generate_key`, `lc_aead_key_t`, `lc_session_account_accept`, `lc_session_account_bundles`, `lc_session_account_export`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_import`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_decrypt`, `lc_session_encrypt`, `lc_session_export`, `lc_session_fingerprint_t`, `lc_session_free`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_import`, `lc_session_initiate`, `lc_session_t`, `lc_session_trusted_identity_t`
+- **Go:** `aead.GenerateKey`, `aead.Key`, `session.Account`, `session.Bundle`, `session.GenerateAccount`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.ImportAccount`, `session.ImportSession`, `session.Initiate`, `session.ParseBundle`, `session.Session`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `aeadGenerateKey`, `Session`, `SessionAccount`, `SessionBundle`, `sessionIdentityFingerprint`, `SessionIdentityKey`, `XChaCha20Poly1305Key`
 - **Example:** [`examples/store-sessions/rust/main.rs`](../../examples/store-sessions/rust/main.rs)
+- **Example (C):** [`examples/store-sessions/c/main.c`](../../examples/store-sessions/c/main.c)
+- **Example (Go):** [`examples/store-sessions/go/main.go`](../../examples/store-sessions/go/main.go)
+- **Example (TypeScript):** [`examples/store-sessions/ts/main.ts`](../../examples/store-sessions/ts/main.ts)
 
 <a id="inject-randomness"></a>
 
