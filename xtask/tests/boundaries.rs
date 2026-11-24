@@ -1049,6 +1049,21 @@ fn a_table_without_feature_rules_makes_the_check_refuse() -> TestResult {
         "allowed = [\"wasm_js\"]",
     );
     assert!(Table::parse(&bad).is_err());
+    // A rule that both allows and forbids a feature.
+    let both = text.replace(
+        "forbidden = [\"upstream-harness\"]",
+        "forbidden = [\"default\"]",
+    );
+    assert_ne!(both, text, "the table no longer forbids upstream-harness");
+    match Table::parse(&both) {
+        Err(message) if message.contains("both allows and forbids") => {}
+        other => {
+            return Err(format!(
+                "expected a both-allowed-and-forbidden error, got {:?}",
+                other.map(|_| ())
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1145,6 +1160,25 @@ fn openmls_pq_ciphersuites_draft_on() -> TestResult {
 #[test]
 fn the_upstream_harness_feature_enabled_by_the_facade() -> TestResult {
     let violations = tree_violations("lunecrypto-mls", "lunecrypto-mls-upstream-harness-on")?;
+    expect_one(
+        &violations,
+        Kind::FeatureNotAllowed,
+        "lunecrypto-mls",
+        "`upstream-harness`",
+    )
+}
+
+#[test]
+fn the_upstream_harness_feature_implied_by_the_crates_own_default() -> TestResult {
+    // Security round 1, S1: `default = ["upstream-harness"]` in lunecrypto-mls's manifest.
+    // The fixed point would make the feature fine (its only enabler is the allowed
+    // `default`); `forbidden` refuses it anyway.
+    let tree_text = tree("lunecrypto-mls-default-implies-harness")?;
+    assert!(
+        tree_text.contains("lunecrypto-mls feature \"upstream-harness\"\n    └── lunecrypto-mls feature \"default\""),
+        "the fixture no longer shows the feature enabled only by the crate's own default"
+    );
+    let violations = tree_violations("lunecrypto-mls", "lunecrypto-mls-default-implies-harness")?;
     expect_one(
         &violations,
         Kind::FeatureNotAllowed,

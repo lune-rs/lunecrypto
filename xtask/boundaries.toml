@@ -247,13 +247,15 @@ required = []
 # D100: `lunecrypto-mls`'s `upstream-harness` feature makes the private provider reachable for
 # `scripts/mls-upstream-check.sh`, outside the gate. No workspace graph may enable it: only the
 # member's own `default` (switched on by the facade's dependency) is allowed, so any other
-# feature of the crate that is on, `upstream-harness` first of all, fails. The facade is the
-# owner because only it may depend on lunecrypto-mls.
+# feature of the crate that is on, `upstream-harness` first of all, fails. `forbidden` makes
+# `upstream-harness` fail even when the crate's own `default` implies it (security round 1,
+# S1). The facade is the owner because only it may depend on lunecrypto-mls.
 [[feature_rule]]
 crate = "lunecrypto-mls"
 owner = "lunecrypto"
 allowed = ["default"]
 required = ["default"]
+forbidden = ["upstream-harness"]
 
 # ---- Support crates (not cryptographic algorithms; used by the cores and the facade) -----
 

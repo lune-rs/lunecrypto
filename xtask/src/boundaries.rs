@@ -172,6 +172,10 @@ struct FeatureRow {
     /// Features that must appear in the tree (the owner enables them), or the check cannot
     /// have read the right thing.
     required: Vec<String>,
+    /// Features that must never be on, whoever enables them: not even a feature of the crate
+    /// itself (its own `default`) makes one fine (D100, security round 1 S1).
+    #[serde(default)]
+    forbidden: Vec<String>,
 }
 
 /// The D15 exception: which crate may contain `unsafe`, where, and how its lint table
@@ -257,6 +261,12 @@ impl Table {
             if let Some(missing) = rule.required.iter().find(|f| !rule.allowed.contains(f)) {
                 return Err(format!(
                     "boundary table: the feature rule for `{}` requires `{missing}`, which it does not allow",
+                    rule.krate
+                ));
+            }
+            if let Some(both) = rule.forbidden.iter().find(|f| rule.allowed.contains(f)) {
+                return Err(format!(
+                    "boundary table: the feature rule for `{}` both allows and forbids `{both}`",
                     rule.krate
                 ));
             }
@@ -1063,6 +1073,8 @@ fn feature_nodes<'t>(krate: &str, tree: &'t str) -> Result<Vec<(String, Vec<&'t 
 ///   that enables it is a feature of the crate itself that is fine in this sense (an allowed
 ///   feature, or one implied only by fine ones: openmls `js` turns its optional dependency's
 ///   implicit `getrandom` feature on).
+/// - A feature in the rule's `forbidden` list is a `feature_not_allowed` whenever it is on,
+///   whatever enables it: the fixed point above never makes it fine.
 /// - An allowed feature enabled by a workspace crate (a node with a path source) other than
 ///   the rule's owner is a `feature_owner`. A registry crate enabling a feature is the
 ///   vendor's own choice (openmls enabling openmls_traits's `default`) and has no owner to
@@ -1116,6 +1128,7 @@ pub fn check_features(table: &Table, krate: &str, tree: &str) -> Result<Vec<Viol
         for feature in &present {
             let enablers = children_of(feature);
             if !fine.contains(feature)
+                && !rule.forbidden.iter().any(|f| f == feature)
                 && !enablers.is_empty()
                 && enablers.iter().all(|text| {
                     feature_of(text, &feature_node).is_some_and(|name| fine.contains(name))
@@ -1130,7 +1143,13 @@ pub fn check_features(table: &Table, krate: &str, tree: &str) -> Result<Vec<Viol
         }
     }
     for feature in &present {
-        if !fine.contains(feature) {
+        if rule.forbidden.iter().any(|f| f == feature) {
+            violations.insert(Violation {
+                kind: Kind::FeatureNotAllowed,
+                krate: krate.to_string(),
+                detail: format!("feature `{feature}` is on; it is forbidden in every graph"),
+            });
+        } else if !fine.contains(feature) {
             violations.insert(Violation {
                 kind: Kind::FeatureNotAllowed,
                 krate: krate.to_string(),
