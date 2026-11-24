@@ -18,10 +18,11 @@ func Err(code int32) error {
 }
 
 // Must panics when code is not 0. It is used only where the facade's function cannot fail
-// (a digest, a public key derived from a secret key): a non-zero status there means the C
-// library broke its own contract, which no caller can handle.
+// (a digest, a public key derived from a secret key): a non-zero status there means a nil key
+// receiver (a caller mistake: the C library answers 3, invalid parameter) or the C library
+// breaking its own contract. Neither can be handled by a caller.
 func Must(code int32) {
 	if code != 0 {
-		panic(fmt.Sprintf("lunecrypto: the C library failed where it cannot (status %d)", code))
+		panic(fmt.Sprintf("lunecrypto: status %d where none is possible (a nil key, or a library contract break)", code))
 	}
 }

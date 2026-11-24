@@ -1338,7 +1338,7 @@ int32_t lc_kex_x25519_diffie_hellman(const lc_kex_x25519_secret_key_t *key,
 //   more, or a capacity below R (`*key_len = R`).
 int32_t lc_mac_generate_key(uint8_t *key, size_t *key_len);
 
-// Computes the the default MAC (HMAC-SHA-256) tag of `data` under `key` and writes the
+// Computes the default MAC (HMAC-SHA-256) tag of `data` under `key` and writes the
 // 32-byte tag to `*tag`. The key is any byte string of at least one byte. Check a tag with
 // `lc_mac_verify`; never compare tags with `memcmp`.
 //
@@ -1360,7 +1360,7 @@ int32_t lc_mac_compute(const uint8_t *key,
                        size_t data_len,
                        lc_mac_tag_t *tag);
 
-// Checks that `tag` is the the default MAC (HMAC-SHA-256) tag of `data` under `key`,
+// Checks that `tag` is the default MAC (HMAC-SHA-256) tag of `data` under `key`,
 // comparing in constant time. Returns `LC_OK` on a match. A tag of any length other than
 // 32 bytes does not match (it is never compared as a prefix).
 //

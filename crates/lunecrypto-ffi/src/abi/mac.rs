@@ -113,7 +113,7 @@ pub unsafe extern "C" fn lc_mac_generate_key(key: *mut u8, key_len: *mut usize) 
     unsafe { generate_key_impl(key, key_len, mac::generate_key) }
 }
 
-/// Computes the the default MAC (HMAC-SHA-256) tag of `data` under `key` and writes the
+/// Computes the default MAC (HMAC-SHA-256) tag of `data` under `key` and writes the
 /// 32-byte tag to `*tag`. The key is any byte string of at least one byte. Check a tag with
 /// `lc_mac_verify`; never compare tags with `memcmp`.
 ///
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn lc_mac_compute(
     unsafe { compute_impl(key, key_len, data, data_len, tag, mac::compute) }
 }
 
-/// Checks that `tag` is the the default MAC (HMAC-SHA-256) tag of `data` under `key`,
+/// Checks that `tag` is the default MAC (HMAC-SHA-256) tag of `data` under `key`,
 /// comparing in constant time. Returns `LC_OK` on a match. A tag of any length other than
 /// 32 bytes does not match (it is never compared as a prefix).
 ///

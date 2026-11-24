@@ -12,7 +12,7 @@ Everything here is 0.x: names, struct layouts and the buffer protocol may change
 freeze, and nothing is published (no crates.io, Go proxy or npm release yet).
 
 Read the [rules](rules.md) first; every rule there holds in every language. What differs is the
-form: a key is a typed struct in C, a typed value in Go and a class in TypeScript, a failure is
+form: a key is a typed struct in C (the HMAC key is a byte buffer), a typed value in Go and a class in TypeScript, a failure is
 a status code in C and an error value in Go and JavaScript, and **wiping memory works
 differently in each** (see [What is wiped](#what-is-wiped)).
 
@@ -99,11 +99,16 @@ and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
 
-Typed keys are the binding's form of hard rule 7: a 32-byte AEAD key and a 32-byte MAC key are
-different types, so one cannot be passed for the other. Every key type is built from bytes
-(`<Type>FromBytes` in Go, `static fromBytes` in TypeScript, a `memcpy` into the struct in C), and
-that only checks the length: the real check happens in `verify`, `encapsulate`,
-`diffie_hellman` and the like, which fail with `Rejected`.
+Typed keys are the binding's form of hard rule 7: in Go and TypeScript a 32-byte AEAD key and an
+HMAC key are different types, so one cannot be passed for the other, and in C every fixed-size
+key, digest, tag and shared secret is its own struct type. **The one exception is the C HMAC
+key**: its length is chosen by the caller (any length of at least one byte), so
+`lc_mac_generate_key`, `lc_mac_compute` and `lc_mac_verify` take it as a byte input
+`(key, key_len)` and the C compiler does not stop you from passing an AEAD key's `bytes` as a MAC
+key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
+Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
+TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
+happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
 
 ## C: the buffer protocol
 
@@ -115,7 +120,8 @@ else. The rules below hold for every `lc_*` function; the header documents each 
   (an empty `aad` is `NULL, 0`). A non-zero length with a NULL pointer, or a length above
   `PTRDIFF_MAX`, is `LC_ERROR_INVALID_PARAMETER`.
 - **Structs** (keys, digests, tags, shared secrets) are passed by pointer, which must not be NULL
-  (`LC_ERROR_INVALID_PARAMETER`). A struct output is written only on success.
+  (`LC_ERROR_INVALID_PARAMETER`). A struct output is written only on success. The HMAC key is not a
+  struct but a byte input `(key, key_len)`, because its length is the caller's.
 - **Library-sized outputs** (a sealed box, a signature, a ciphertext, a PHC string) are
   `(uint8_t *out, size_t *out_len)`. On entry `*out_len` is the capacity of `out`. The exact
   length R the call will write is known from public lengths and constants before any

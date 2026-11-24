@@ -146,8 +146,8 @@ runtimes. Read [bindings](bindings.md) for the rules; the facts that matter for 
   `unsafe`, in one module tree (`abi`), and every `unsafe` block carries a `// SAFETY:` comment,
   checked by lint. Every function checks its inputs before it reads them: a byte input is NULL only
   with length 0, a length above `PTRDIFF_MAX` or an overflowing sum is refused, an output is sized
-  from public lengths before any cryptographic work, and a failed call writes nothing to the output
-  and reports length 0. Outputs may overlap byte inputs (inputs are read first); `out_len`, struct
+  from public lengths before any cryptographic work, and a failed call writes nothing to the output;
+  it reports the required length when the buffer is too small and 0 otherwise. Outputs may overlap byte inputs (inputs are read first); `out_len`, struct
   outputs and the outputs of one call must not overlap, and that is the caller's responsibility
   (undefined behaviour otherwise). The ABI has no global state and does not unwind.
   `lc_wipe` does nothing for a length above `PTRDIFF_MAX` or a NULL pointer.
