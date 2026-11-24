@@ -2,9 +2,11 @@
 
 The C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
 and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) expose the same
-stateless surface as the Rust crate: `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
-`kex` and `sealed`. They are thin: none of them makes a cryptographic decision, they all call the
-same Rust code, and they all draw randomness from the operating system. The names per task are
+surface as the Rust crate: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
+`kex` and `sealed`, and the stateful `session` (end-to-end sessions, the first objects with a
+lifetime; see [Sessions](#sessions-handles-lifetime-and-threads)). They are thin: none of them
+makes a cryptographic decision, they all call the same Rust code, and they all draw randomness
+from the operating system (a session's ratchet draws some itself, see below). The names per task are
 in [which function do I use](choose.md); a runnable example of every task in each language is in
 [`examples/`](../../examples/) (`examples/<task>/c/main.c`, `go/main.go`, `ts/main.ts`).
 
@@ -18,9 +20,9 @@ differently in each** (see [What is wiped](#what-is-wiped)).
 
 ## What is not exposed
 
-- The 32 `_with_rng` functions and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are
-  Rust only. A binding never takes a random source from its caller and never takes a nonce;
-  randomness is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
+- The `_with_rng` functions (the 32 of the primitives and those of `session::Account` and
+  `session::Session`) and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are Rust only. A binding never takes a random source from its caller and never takes a nonce;
+  the randomness lunecrypto draws is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
   browser).
 - `Secret` and `SecretVec` become each language's byte value (a caller buffer or a typed struct
   in C, a typed value or `[]byte` in Go, a `Uint8Array` in JavaScript), and `Error` becomes each
@@ -95,7 +97,7 @@ A browser serves `bindings/js/dist/web/` as ES modules; the tests load it in hea
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
 `kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`. The package of a
+`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
 
@@ -150,6 +152,52 @@ else. The rules below hold for every `lc_*` function; the header documents each 
   bytes in a way the compiler does not remove; `p` NULL, `n` 0 or `n` above `PTRDIFF_MAX` is a
   no-op.
 
+## Sessions: handles, lifetime and threads
+
+`session` (tasks `publish-prekeys`, `start-session` and `store-sessions`) is the one part of the
+surface that holds state between calls: an account (identity, prekeys, replay sets) and a session
+(one Double Ratchet conversation). Each is a handle to memory the library owns, and each form of
+the handle has its own lifetime rule.
+
+| | form | free it | after the free | one handle from two threads |
+|---|---|---|---|---|
+| **C** | opaque `lc_session_account_t *` and `lc_session_t *` | `lc_session_account_free`, `lc_session_free` (NULL is a no-op) | a double free or a use after free is undefined behaviour | forbidden: never use one handle from two threads at once |
+| **Go** | `*session.Account`, `*session.Session` | `Close()`, safe to call twice and on nil; a cleanup frees a forgotten value after it becomes unreachable, so close promptly | every method returns `lunecrypto.ErrInvalidParameter`, never a crash | allowed: each value has its own mutex and calls on it are serialized |
+| **TypeScript** | classes `SessionAccount`, `Session`, `SessionIdentityKey`, `SessionBundle` | `free()` (in a `finally`) | wasm-bindgen throws `Error: null pointer passed to rust`, which is not a `LunecryptoError` and has no `code`; a second `free()` throws it too | one thread owns the module's memory; a re-entrant call on one object is refused by wasm-bindgen's borrow check |
+
+Rules that hold in all three:
+
+- **The handle protocol (C).** A constructor (`lc_session_account_generate`,
+  `lc_session_account_import`, `lc_session_initiate`, `lc_session_account_accept`,
+  `lc_session_import`) writes its `T **` out pointer only on success and leaves the caller's
+  pointer untouched on failure, so initialise it to NULL and free it only if it is not. Functions
+  that change a handle take `T *`; readers take `const T *`. Distinct handles are independent and
+  there is no global state.
+- **Bounded outputs (C).** A message or plaintext whose exact length depends on secret state is
+  written under a bound known before any cryptographic work: `lc_session_initiate` and
+  `lc_session_encrypt` need `plaintext_len + LC_SESSION_MESSAGE_MAX_OVERHEAD` bytes,
+  `lc_session_decrypt` and `lc_session_account_accept` need as many bytes as the message. A smaller
+  capacity is `LC_ERROR_INVALID_PARAMETER` with `*out_len` set to that bound, before the handle
+  changes; success sets `*out_len` to the bytes written, which may be fewer. Bundles have exact
+  lengths (`LC_SESSION_BUNDLE_LEN`, `LC_SESSION_LAST_RESORT_BUNDLE_LEN`). An export's length is
+  known only once it is built: call it with `out = NULL, *out_len = 0` to learn the length, then
+  again with a buffer of that size.
+- **`accept` is all or nothing.** On any failure the account is unchanged and no session or peer
+  is written. On success the one-time keys the message used are gone: store the account export
+  before you act on the plaintext (see [rules](rules.md)).
+- **The trusted identity is a promise.** In C `lc_session_trusted_identity_t` is the same 65-byte
+  struct as an identity key, in Go it is a `TrustedIdentity` built by
+  `TrustedIdentityFromVerified`, in TypeScript a `SessionIdentityKey` passed as `trusted`. Build it
+  only from a fingerprint you compared out of band.
+- **Storage keys.** An export takes the same 32-byte AEAD key type as `aead` (`lc_aead_key_t`,
+  `*aead.Key`, `XChaCha20Poly1305Key`). The envelope is encrypted and authenticated under it; the
+  key is yours to store, apart from the envelopes.
+- **Randomness.** Every key and nonce lunecrypto draws comes from the operating system, as
+  everywhere. vodozemac draws its later ratchet keys itself, from `rand::rng()` (a generator
+  seeded by the operating system that no caller can replace), so a session's replies cannot be
+  made reproducible in any language (see [security](security.md)).
+- **Messages are not canonical.** Do not use a message's bytes as an identifier in any language.
+
 ## Errors
 
 Every language has the same three failures, with the same numeric code:
@@ -195,6 +243,7 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run one vector file, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`,
-produced by the library itself: the Rust, C, Go and JavaScript runners each check that they ran
-every line. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run two vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives) and `session_cross_language_v1.txt` (the sessions, whose lines over replies come
+from the recorded fixture, see [formats](formats.md)), produced by the library itself: the Rust, C,
+Go and JavaScript runners each check that they ran every line of both. `cargo xtask examples` builds and runs every task's example in all four languages.

@@ -72,6 +72,21 @@ cover the rest.
   `diffie_hellman` returns `Rejected` when the peer key is of small order (an all-zero secret);
   do not retry with another key to get past it.
 
+- **Verify the peer's fingerprint before `Session::initiate`.** Compare
+  `session::identity_fingerprint` of the bundle's identity key with the fingerprint you got over a
+  channel the server does not control (read aloud, scanned, a pinned value), and only then build
+  `TrustedIdentity::from_verified`. A parsed bundle proves it is well formed and signed by the key
+  inside it, not whose key that is.
+- **Persist the account before you act on the plaintext of an `accept`, and a session after every
+  `encrypt` and `decrypt`.** Replace the stored envelope atomically (write a new file, then rename).
+  `accept` spends one-time keys in memory; a crash before the account is stored lets the same
+  message be accepted again, and a session restored from an older copy repeats message keys.
+- **Keep one `Account` per device and never run two copies of it.** Each copy would spend the
+  same one-time keys and the same replay set. Publish each one-time bundle once, and keep
+  one-time bundles in stock so that last-resort messages stay rare.
+- **Check the sender after `accept`.** `Accepted::peer` is the identity key the initial message
+  carried; compare its fingerprint with the identity you expect before you act on the plaintext.
+
 - **Use each binding's own form of every rule, and read [bindings](bindings.md) first.** C, Go and
   TypeScript expose the same functions as Rust under their own names (`lc_aead_seal`, `aead.Seal`,
   `aeadSeal`); the do and never lists here hold in all of them. Import the header
@@ -102,8 +117,8 @@ cover the rest.
   `respond` a different key and **no error**, because the message carries no version or check.
   The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
   the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
-  proof of anything. For one message to a public key use `sealed`; sessions (M5) and MLS (M6) add
-  authenticated conversations.
+  proof of anything. For one message to a public key use `sealed`; `session` (PQXDH and the Double
+  Ratchet) gives an authenticated conversation, and MLS (M6) will add groups.
 - **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
   protocol name and version in it; the same context for two uses gives the same key derivation
   inputs.
@@ -133,6 +148,17 @@ cover the rest.
 - **Never reuse a C output length without resetting it.** `out_len` is the capacity on entry and the bytes written on return, and it is `0` after a
   refusal. Never let two outputs of one call, or `out_len`, overlap each
   other or an input (undefined behaviour); an output may overlap a byte input.
+- **Never reuse an export after a later `accept`, `encrypt` or `decrypt`.** An older account
+  export brings back spent one-time keys and forgotten replay entries; an older session export
+  repeats message keys. Keep the newest envelope only, and never restore two copies of one
+  session or account to run side by side.
+- **Never trust a bundle because it parsed or because a server handed it out.** The signatures
+  inside a bundle are made by the identity key inside the same bundle; without the out-of-band
+  fingerprint check a server can substitute its own keys (PQXDH §4.1).
+- **Never use a session message's bytes as an identifier or a deduplication key.** The ratchet
+  crate checks its MAC over the fields it re-encodes, so two different byte strings can carry the
+  same message. Use your own message ids, and `message_session_id` only to route an initial
+  message to its session.
 - **Never branch on, print or retry on the cause of a `Rejected`, in any language.** A C status, a
   Go `*lunecrypto.Error` and a JavaScript `LunecryptoError` with `code` 1 carry no cause; do not
   look for one in the message or in timing, and do not retry with other inputs.

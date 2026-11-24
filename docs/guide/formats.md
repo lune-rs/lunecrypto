@@ -300,7 +300,7 @@ and no `OPK_B`.
 | 1738 | 4 | `pq_id` of the PQ prekey used |
 | 1742 | 1 | `opk_flag` |
 | 1743 | 4 | `opk_id` (only if `opk_flag = 0x01`) |
-| `H` length | rest | the *initial box* (below), at least 44 bytes |
+| `H` length | rest | the *initial box* (below), at least 44 bytes (the 43-byte box overhead of AEAD box v1 plus one byte, because an inner Olm message is never empty) |
 
 `H`, the part before the box, is 1743 bytes without and 1747 with an `opk_id`. The
 **initial box** is an AEAD box v1 (above, suite `0x0001`): `01 00 01 ‖ nonce (24) ‖ ciphertext ‖
@@ -431,6 +431,34 @@ role (u8: 0x01 initiator, 0x02 responder) ‖ k0 (32)
 The peer's identity and the session id are derived from `ad_prefix` and `H`, never stored twice.
 The pickle is vodozemac's own serde format; a different vodozemac version may not read it, which
 is why the version is pinned exactly.
+
+### Details a second implementation needs
+
+Points an independent implementation (the Python reference) had to settle, stated here so nobody
+infers them from the Rust code:
+
+1. **"Strict Ed25519" reject set.** The library verifies with `ed25519-dalek` 3.0.0
+   `verify_strict`: a signature is refused when the point that the public key's or `R`'s 32 bytes
+   decode to has order dividing 8 (one of the eight torsion points), or when `S` is not below the
+   group order `L`. Decoding reduces `y` modulo `p`, so a non-canonical `y` and either sign bit are
+   refused too wherever they decode to such a point. A verifier that refuses libsodium's seven
+   blacklisted encodings with the sign bit ignored refuses a subset; the goldens and the vectors
+   do not separate the two.
+2. **`ek` in the account's replay lists** is a raw X25519 public key of 32 bytes, with no
+   `EncodeEC` type byte.
+3. **Raw secrets are clamped on use.** The `identity_dh`, `spk` and one-time secret fields hold
+   32 bytes exactly as stored; RFC 7748 clamping is applied when the key is used (as every
+   X25519 implementation does), never when it is stored, so the stored bytes need not be clamped.
+4. **The initial box minimum** is 44 bytes: 3 (box header) + 24 (nonce) + 16 (tag) + at least one
+   byte of inner Olm message.
+5. **ML-KEM encapsulation-key check.** `Bundle::parse` checks the bundle's length and its three
+   signatures and stores the PQ prekey's 1568 bytes unread. Alice's `initiate` runs the FIPS 203
+   §7.2 modulus check on it when she encapsulates and refuses a failing key with `Rejected`
+   before drawing any randomness. Bob's own PQ keys come from his stored seeds and need no
+   check.
+6. **The session pickle** inside a session envelope is vodozemac 0.11.2's own serde JSON: an
+   independent implementation can check only that it is a JSON object of the stated length and
+   that the fields around it are right. A different vodozemac version may not read it.
 
 ### What a golden pins, and what it cannot
 
