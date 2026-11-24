@@ -26,3 +26,7 @@
 //! ```
 
 mod olm;
+// The handshake (step 3) and the envelopes (step 4) use the parsers and encoders;
+// tests/wire.rs includes this file as a module and tests it directly.
+#[allow(dead_code)]
+mod wire;
