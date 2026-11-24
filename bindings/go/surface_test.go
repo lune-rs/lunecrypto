@@ -24,6 +24,7 @@ import (
 	"lunecrypto/go/password"
 	"lunecrypto/go/password/argon2id"
 	"lunecrypto/go/sealed"
+	"lunecrypto/go/session"
 	"lunecrypto/go/sign"
 	"lunecrypto/go/sign/ed25519"
 	"lunecrypto/go/sign/mldsa65"
@@ -141,4 +142,12 @@ var surface = map[string]any{
 	"kdf::hkdf_sha256::extract":             hkdfsha256.Extract,
 	"kdf::hkdf_sha256::expand":              hkdfsha256.Expand,
 	"kdf::hkdf_sha256::derive":              hkdfsha256.Derive,
+	"session::Account":                      (*session.Account)(nil),
+	"session::Bundle":                       (*session.Bundle)(nil),
+	"session::IdentityKey":                  (*session.IdentityKey)(nil),
+	"session::TrustedIdentity":              (*session.TrustedIdentity)(nil),
+	"session::Session":                      (*session.Session)(nil),
+	"session::Accepted":                     (*session.Accepted)(nil),
+	"session::identity_fingerprint":         session.IdentityFingerprint,
+	"session::message_session_id":           session.MessageSessionID,
 }
