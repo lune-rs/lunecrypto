@@ -1161,6 +1161,18 @@ pub fn record_ratchet_fixture() -> Result<RatchetFixture, Error> {
     })
 }
 
+/// Reads the committed ratchet fixture (a producer of the session cross-language file takes it
+/// as an input: its objects cannot be regenerated, D80).
+///
+/// # Errors
+///
+/// A message if the file is missing or malformed.
+pub fn load_ratchet_fixture() -> Result<RatchetFixture, String> {
+    let path = ratchet_fixture_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The ratchet fixture file text (same shape rules as the other goldens).
 ///
 /// # Errors
