@@ -480,3 +480,6 @@ pub(crate) fn encode_normal(normal: &NormalFields<'_>) -> Vec<u8> {
     out.extend_from_slice(normal.olm);
     out
 }
+
+#[cfg(test)]
+mod tests;

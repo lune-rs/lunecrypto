@@ -1,12 +1,10 @@
 //! Session wire formats (step 2, D68–D71): exact layouts, fail-closed parsing, round trips,
 //! seeded mutation and parser-differential tests.
 //!
-//! The parsers are crate-private (the public API is the account and session, step 5), so
-//! this file includes `src/wire.rs` as a module of its own and tests it directly.
+//! The parsers are crate-private (the public API is the account and session), so these are
+//! unit tests of the `wire` module.
 
-#[path = "../src/wire.rs"]
-#[allow(dead_code)]
-mod wire;
+use crate::wire;
 
 use lunecrypto_core::Error;
 use wire::{BundleFields, InitialFields, InitialHeader, NormalFields, OneTimeKey, SignedIdentity};

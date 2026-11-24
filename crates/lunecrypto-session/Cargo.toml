@@ -25,6 +25,9 @@ vodozemac = { workspace = true, features = ["wasm_js"] }
 
 [dev-dependencies]
 lunecrypto-testkit.workspace = true
+# The tests run the composition over the real backend (`tests/support/backend.rs`); dev-only,
+# so the library still depends on core alone.
+lunecrypto-backend-rustcrypto.workspace = true
 
 [lints]
 workspace = true

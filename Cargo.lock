@@ -598,6 +598,7 @@ dependencies = [
 name = "lunecrypto-session"
 version = "0.0.0"
 dependencies = [
+ "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
  "lunecrypto-testkit",
  "serde_json",
