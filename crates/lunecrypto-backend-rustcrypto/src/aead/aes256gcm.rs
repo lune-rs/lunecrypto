@@ -1,13 +1,15 @@
-//! AES-256-GCM over the `aes-gcm` crate (96-bit nonce, 128-bit tag).
+//! AES-256-GCM, and the AES-128-GCM of the MLS provider (D83), over the `aes-gcm` crate
+//! (96-bit nonce, 128-bit tag).
 //!
 //! Same shape as the XChaCha20-Poly1305 pattern adapter.
 
 use alloc::vec::Vec;
 
+use aes_gcm::Aes128Gcm as Vendor128;
 use aes_gcm::Aes256Gcm as Vendor;
 use aes_gcm::aead::Nonce;
 use aes_gcm::{AeadInOut as _, KeyInit as _};
-use lunecrypto_core::aead::{Aead, AeadKey as _, Aes256GcmKey};
+use lunecrypto_core::aead::{Aead, AeadKey as _, Aes128GcmKey, Aes256GcmKey};
 use lunecrypto_core::{Error, SecretVec};
 use zeroize::Zeroize as _;
 
@@ -76,6 +78,81 @@ impl Aead for Aes256Gcm {
     ) -> Result<SecretVec, Error> {
         let nonce = Nonce::<Vendor>::try_from(nonce).map_err(|_| Error::Rejected)?;
         let cipher = Vendor::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
+        let mut buffer = Vec::from(ciphertext);
+        if cipher.decrypt_in_place(&nonce, aad, &mut buffer).is_err() {
+            buffer.zeroize();
+            return Err(Error::Rejected);
+        }
+        Ok(SecretVec::from_vec(buffer))
+    }
+}
+
+/// AES-128-GCM: 16-byte key, 12-byte nonce, 16-byte tag. The AEAD of MLS suite `0x0001`
+/// (D83).
+///
+/// Implements the core [`Aead`] SPI as associated functions, for the MLS provider only:
+/// it has no AEAD box suite id, and `lunecrypto::aead` refuses 128-bit keys.
+///
+/// # Security
+///
+/// Hazmat: [`Aead::encrypt`] takes a caller-chosen 96-bit nonce, which must never repeat
+/// for a key (MLS derives nonces from its key schedule). Takes key material; vendor
+/// errors are mapped to core errors without detail.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+/// use lunecrypto_backend_rustcrypto::Aes128Gcm;
+/// use lunecrypto_core::aead::{Aead, Aes128GcmKey};
+///
+/// # fn main() -> Result<(), Error> {
+/// // Hazmat: a fixed nonce, for illustration only.
+/// let key = Aes128GcmKey::from_bytes([7u8; 16]);
+/// let nonce = [1u8; 12];
+/// let sealed = Aes128Gcm::encrypt(&key, &nonce, b"aad", b"hello")?;
+/// assert_eq!(sealed.len(), 5 + 16);
+/// let opened = Aes128Gcm::decrypt(&key, &nonce, b"aad", &sealed)?;
+/// assert_eq!(opened.expose_secret(), b"hello");
+/// assert_eq!(
+///     Aes128Gcm::decrypt(&key, &nonce, b"other", &sealed).map(|_| ()),
+///     Err(Error::Rejected)
+/// );
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct Aes128Gcm;
+
+impl Aead for Aes128Gcm {
+    type Key = Aes128GcmKey;
+
+    fn encrypt(
+        key: &Self::Key,
+        nonce: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let nonce = Nonce::<Vendor128>::try_from(nonce).map_err(|_| Error::InvalidParameter)?;
+        let cipher = Vendor128::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
+        let mut buffer = Vec::with_capacity(plaintext.len().saturating_add(Self::Key::TAG_LEN));
+        buffer.extend_from_slice(plaintext);
+        if cipher.encrypt_in_place(&nonce, aad, &mut buffer).is_err() {
+            // The buffer still holds the plaintext.
+            buffer.zeroize();
+            return Err(Error::InvalidParameter);
+        }
+        Ok(buffer)
+    }
+
+    fn decrypt(
+        key: &Self::Key,
+        nonce: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<SecretVec, Error> {
+        let nonce = Nonce::<Vendor128>::try_from(nonce).map_err(|_| Error::Rejected)?;
+        let cipher = Vendor128::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
         let mut buffer = Vec::from(ciphertext);
         if cipher.decrypt_in_place(&nonce, aad, &mut buffer).is_err() {
             buffer.zeroize();

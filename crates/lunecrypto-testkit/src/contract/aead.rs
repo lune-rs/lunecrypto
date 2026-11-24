@@ -3,7 +3,7 @@
 //! Pattern suite for M2.
 
 use lunecrypto_core::Error;
-use lunecrypto_core::aead::{Aead, AeadKey};
+use lunecrypto_core::aead::{Aead, AeadKey, BoxAeadKey};
 use lunecrypto_core::aead_box;
 
 use super::{ensure, ensure_eq, flipped, pattern};
@@ -23,7 +23,24 @@ use crate::rng::{CountingRng, FailingRng, FixedRng};
 /// # Errors
 ///
 /// A message naming the first failed check.
-pub fn aead<A: Aead>(make_key: fn(u8) -> A::Key) -> Result<(), String> {
+pub fn aead<A: Aead>(make_key: fn(u8) -> A::Key) -> Result<(), String>
+where
+    A::Key: BoxAeadKey,
+{
+    aead_spi::<A>(make_key)?;
+    box_contract::<A>(&make_key(1), &make_key(2))
+}
+
+/// Runs the SPI half of the AEAD contract for `A`, without the box: for key types that
+/// have no box suite id (the MLS primitives `ChaCha20Poly1305Key` and `Aes128GcmKey`).
+/// `make_key` as in [`aead`].
+///
+/// Covers everything [`aead`] covers except the box v1.
+///
+/// # Errors
+///
+/// A message naming the first failed check.
+pub fn aead_spi<A: Aead>(make_key: fn(u8) -> A::Key) -> Result<(), String> {
     let key = make_key(1);
     let other = make_key(2);
     let nonce_len = <A::Key as AeadKey>::NONCE_LEN;
@@ -110,11 +127,13 @@ pub fn aead<A: Aead>(make_key: fn(u8) -> A::Key) -> Result<(), String> {
             );
         }
     }
-
-    box_contract::<A>(&key, &other)
+    Ok(())
 }
 
-fn box_contract<A: Aead>(key: &A::Key, other: &A::Key) -> Result<(), String> {
+fn box_contract<A: Aead>(key: &A::Key, other: &A::Key) -> Result<(), String>
+where
+    A::Key: BoxAeadKey,
+{
     let nonce_len = <A::Key as AeadKey>::NONCE_LEN;
     let header = aead_box::header::<A::Key>();
 

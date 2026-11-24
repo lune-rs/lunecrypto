@@ -1,11 +1,13 @@
 //! The generic contract suites, instantiated for this backend's types.
 
 use lunecrypto_backend_rustcrypto::{
-    Aes256Gcm, Argon2id, Blake3, Ed25519, HkdfSha256, HmacSha256, MlDsa65, MlDsa87, MlKem768,
-    MlKem1024, Sha3_256, Sha256, Sha512, X25519, XChaCha20Poly1305, XWing,
-    XWingHkdfSha256ChaCha20Poly1305,
+    Aes128Gcm, Aes256Gcm, Argon2id, Blake3, ChaCha20Poly1305, Ed25519, HkdfSha256, HmacSha256,
+    MlDsa65, MlDsa87, MlKem768, MlKem1024, Sha3_256, Sha256, Sha512, X25519, XChaCha20Poly1305,
+    XWing, XWingHkdfSha256ChaCha20Poly1305,
 };
-use lunecrypto_core::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
+use lunecrypto_core::aead::{
+    Aes128GcmKey, Aes256GcmKey, ChaCha20Poly1305Key, XChaCha20Poly1305Key,
+};
 use lunecrypto_core::kem::{
     MlKem768DecapsulationKey, MlKem1024DecapsulationKey, XWingDecapsulationKey,
 };
@@ -22,6 +24,17 @@ fn xchacha20poly1305() -> Result<(), String> {
 #[test]
 fn aes256gcm() -> Result<(), String> {
     contract::aead::<Aes256Gcm>(|b| Aes256GcmKey::from_bytes([b; 32]))
+}
+
+/// The MLS AEADs (D83) have no box suite: the SPI half of the contract only.
+#[test]
+fn chacha20poly1305() -> Result<(), String> {
+    contract::aead_spi::<ChaCha20Poly1305>(|b| ChaCha20Poly1305Key::from_bytes([b; 32]))
+}
+
+#[test]
+fn aes128gcm() -> Result<(), String> {
+    contract::aead_spi::<Aes128Gcm>(|b| Aes128GcmKey::from_bytes([b; 16]))
 }
 
 #[test]

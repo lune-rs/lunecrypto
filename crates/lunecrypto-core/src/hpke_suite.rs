@@ -1,11 +1,18 @@
 //! The HPKE backend trait (SPI) behind the sealed box and `kex` (D51, D53).
 //!
 //! [`HpkeSuite`] is one RFC 9180 HPKE suite in base mode, single-shot: seal and open one
-//! message, or export one 32-byte secret. It is X-Wing-typed and exports exactly 32
-//! bytes, so it is not a general HPKE trait. PSK and Auth modes are not part of it.
-//! Backends implement it on a unit struct; the sealed box v1 format
-//! ([`crate::sealed_box`]) and the `kex` functions ([`crate::kex::hpke_initiate`],
-//! [`crate::kex::hpke_respond`]) are generic over it.
+//! message, or export one 32-byte secret. It exports exactly 32 bytes, so it is not a
+//! general HPKE trait. PSK and Auth modes are not part of it. Backends implement it on a
+//! unit struct; the `kex` functions ([`crate::kex::hpke_initiate`],
+//! [`crate::kex::hpke_respond`]) are generic over it, and the sealed box v1 format
+//! ([`crate::sealed_box`]) over [`SealedBoxSuite`], the suites with a lunecrypto suite id
+//! (X-Wing only).
+//!
+//! The MLS provider (D83) also uses two DHKEM(X25519, HKDF-SHA256) suites, with
+//! AES-128-GCM and with ChaCha20-Poly1305. They implement [`HpkeSuite`] and
+//! [`DeriveKeyPair`] but not [`SealedBoxSuite`]: they are not lunecrypto wire formats. Their
+//! keys are the X25519 key types of [`crate::kex`] (RFC 9180 §7.1: the DHKEM(X25519)
+//! private key is the 32-byte X25519 scalar, the public key its 32-byte encoding).
 //!
 //! # When to use
 //!
@@ -30,6 +37,7 @@
 use alloc::vec::Vec;
 
 use crate::kem::KemKey;
+use crate::kex::X25519SecretKey;
 use crate::wire::SuiteId;
 use crate::{Error, PublicKeyBytes, Rng, Secret, SecretVec};
 
@@ -56,10 +64,12 @@ pub const MAX_INFO_LEN: usize = 65530;
 /// - Every function refuses `info` longer than [`MAX_INFO_LEN`] with
 ///   [`Error::InvalidParameter`], before any other work.
 /// - [`seal`](Self::seal) and [`export_sender`](Self::export_sender): an encapsulation key
-///   that fails the algorithm's checks (the ML-KEM check) is [`Error::Rejected`], before
-///   any randomness is drawn; a failed `Rng` is [`Error::Rng`], whatever error it
-///   returned; any other vendor error is [`Error::Rejected`] (unreachable, never a
-///   fabricated value and never a panic).
+///   that fails the algorithm's decoding checks (the ML-KEM check) is [`Error::Rejected`],
+///   before any randomness is drawn; a failed `Rng` is [`Error::Rng`], whatever error it
+///   returned, before any vendor call; any other vendor error is [`Error::Rejected`]
+///   (never a fabricated value and never a panic). DHKEM(X25519) decodes every 32-byte
+///   key: its only key check is the all-zero shared secret (RFC 9180 §7.1.4), which needs
+///   the encapsulation, so a low-order key is [`Error::Rejected`] after the draw.
 /// - [`open`](Self::open): every failure (an `enc` of the wrong length, a failed tag, the
 ///   wrong key, the wrong `aad` or `info`) is [`Error::Rejected`].
 /// - [`export_receiver`](Self::export_receiver): an `enc` that is not
@@ -81,23 +91,12 @@ pub trait HpkeSuite {
     /// The core encapsulation key type of the same KEM.
     type EncapsulationKey: PublicKeyBytes;
 
-    /// The suite's id in the lunecrypto registry, written in the sealed box header.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// // The one backend suite (X-Wing, HKDF-SHA256, ChaCha20-Poly1305) is registry id 3.
-    /// use lunecrypto_core::wire::SuiteId;
-    ///
-    /// assert_eq!(SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.get(), 0x0003);
-    /// ```
-    const SUITE: SuiteId;
     /// Length in bytes of the encapsulated key `enc` (the KEM ciphertext).
     ///
     /// # Examples
     ///
     /// ```
-    /// // The one backend suite's `enc` is the X-Wing ciphertext.
+    /// // The sealed-box suite's `enc` is the X-Wing ciphertext (a DHKEM(X25519) `enc` is 32 bytes).
     /// use lunecrypto_core::kem::{KemKey, XWingDecapsulationKey};
     ///
     /// assert_eq!(XWingDecapsulationKey::CIPHERTEXT_LEN, 1120);
@@ -271,6 +270,106 @@ pub trait HpkeSuite {
     ) -> Result<Secret<32>, Error>;
 }
 
+/// An [`HpkeSuite`] with a lunecrypto suite id, so the sealed box v1
+/// ([`crate::sealed_box`]) can carry it. Only X-Wing / HKDF-SHA256 / ChaCha20-Poly1305
+/// (`0x0003`) implements it; the DHKEM(X25519) suites of the MLS provider do not.
+///
+/// # Examples
+///
+/// ```
+/// // The facade's sealed box writes the suite id of the one sealed-box suite.
+/// use lunecrypto::sealed;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = sealed::generate_key()?;
+/// let boxed = sealed::seal(&sealed::public_key(&key), b"hi", b"")?;
+/// assert_eq!(boxed.get(..3), Some(&[0x01, 0x00, 0x03][..]));
+/// # Ok(())
+/// # }
+/// ```
+pub trait SealedBoxSuite: HpkeSuite {
+    /// The suite's id in the lunecrypto registry, written in the sealed box header.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// // The one sealed-box suite (X-Wing, HKDF-SHA256, ChaCha20-Poly1305) is registry id 3.
+    /// use lunecrypto_core::wire::SuiteId;
+    ///
+    /// assert_eq!(SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.get(), 0x0003);
+    /// ```
+    const SUITE: SuiteId;
+}
+
+/// RFC 9180 `DeriveKeyPair` (§7.1.3) for an [`HpkeSuite`] whose KEM is DHKEM(X25519,
+/// HKDF-SHA256): derives the decapsulation key from input keying material. MLS derives
+/// every leaf, path and init key this way.
+///
+/// # Examples
+///
+/// ```
+/// // A function generic over a suite with DeriveKeyPair, as the MLS provider is.
+/// use lunecrypto_core::hpke_suite::{DeriveKeyPair, HpkeSuite as _, MAX_IKM_LEN};
+/// use lunecrypto_core::{Error, PublicKeyBytes as _};
+///
+/// fn public_from_ikm<S: DeriveKeyPair>(ikm: &[u8]) -> Result<Vec<u8>, Error> {
+///     let key = S::derive_key_pair(ikm)?;
+///     Ok(S::encapsulation_key(&key).as_bytes().to_vec())
+/// }
+/// assert_eq!(MAX_IKM_LEN, 65530);
+/// ```
+pub trait DeriveKeyPair: HpkeSuite {
+    /// `DeriveKeyPair(ikm)` (RFC 9180 §7.1.3): the decapsulation key; its public half is
+    /// [`HpkeSuite::encapsulation_key`]. Deterministic.
+    ///
+    /// The private key is returned in the serialized form of RFC 9180 §7.1.2
+    /// (`SerializePrivateKey`, clamped for X25519), which may differ from the unclamped
+    /// bytes of the RFC's test vectors; the public key is the same.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidParameter`] if `ikm` is longer than [`MAX_IKM_LEN`].
+    ///
+    /// # Security
+    ///
+    /// Returns key material. `ikm` must hold at least 32 bytes of secret entropy (RFC 9180
+    /// §7.1.3); the key is only as secret as `ikm`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::hpke_suite::MAX_IKM_LEN;
+    ///
+    /// // MLS feeds 32-byte secrets, far below the limit.
+    /// assert!(32 <= MAX_IKM_LEN);
+    /// ```
+    fn derive_key_pair(ikm: &[u8]) -> Result<Self::DecapsulationKey, Error>;
+}
+
+/// The longest `ikm` [`DeriveKeyPair::derive_key_pair`] accepts, in bytes: the same bound
+/// as [`MAX_INFO_LEN`].
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_core::hpke_suite::{MAX_IKM_LEN, MAX_INFO_LEN};
+///
+/// assert_eq!(MAX_IKM_LEN, MAX_INFO_LEN);
+/// ```
+pub const MAX_IKM_LEN: usize = MAX_INFO_LEN;
+
+/// DHKEM(X25519, HKDF-SHA256) (RFC 9180 §7.1): the decapsulation key is the 32-byte X25519
+/// private key, `enc` the 32-byte ephemeral public key.
+impl KemKey for X25519SecretKey {
+    const SEED_LEN: usize = 32;
+    const ENCAPSULATION_KEY_LEN: usize = 32;
+    const CIPHERTEXT_LEN: usize = 32;
+
+    fn expose_secret(&self) -> &[u8] {
+        X25519SecretKey::expose_secret(self)
+    }
+}
+
 /// A fake [`HpkeSuite`] for the unit tests of the formats built on it. No real
 /// cryptography: a deterministic, non-cryptographic mix stands in for the KEM, the tag
 /// and the exporter, so that the formats' layout, arguments and error mapping can be
@@ -281,7 +380,7 @@ pub(crate) mod fake {
     use core::marker::PhantomData;
     use core::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{HpkeSuite, MAX_INFO_LEN};
+    use super::{HpkeSuite, MAX_INFO_LEN, SealedBoxSuite};
     use crate::kem::{KemKey, XWingDecapsulationKey, XWingEncapsulationKey};
     use crate::wire::SuiteId;
     use crate::{Error, Rng, Secret, SecretVec};
@@ -382,7 +481,6 @@ pub(crate) mod fake {
     impl<H: Hooks> HpkeSuite for Fake<H> {
         type DecapsulationKey = XWingDecapsulationKey;
         type EncapsulationKey = XWingEncapsulationKey;
-        const SUITE: SuiteId = SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305;
         const ENC_LEN: usize = 1120;
 
         fn encapsulation_key(sk: &XWingDecapsulationKey) -> XWingEncapsulationKey {
@@ -466,6 +564,10 @@ pub(crate) mod fake {
                 context,
             )))
         }
+    }
+
+    impl<H: Hooks> SealedBoxSuite for Fake<H> {
+        const SUITE: SuiteId = SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305;
     }
 
     /// Fills with 1, 2, 3, … and counts the bytes delivered.

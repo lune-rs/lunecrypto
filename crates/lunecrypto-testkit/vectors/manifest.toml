@@ -15,6 +15,14 @@ sha256 = "a79de072571b90eb40c3a63ce0c7f75dcb4b62323c8870228e1f61dcc61d63a9"
 license = "Apache-2.0"
 
 [[file]]
+path = "wycheproof/chacha20_poly1305_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/chacha20_poly1305_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "fe61d25f90e1bde4461d00eafe61049e5f29bd999f36b766df9cda90906ad53d"
+license = "Apache-2.0"
+
+[[file]]
 path = "wycheproof/aes_gcm_test.json"
 source = "wycheproof"
 url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/aes_gcm_test.json"

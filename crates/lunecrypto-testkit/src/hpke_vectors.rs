@@ -48,6 +48,14 @@ pub struct HpkeVector {
     /// The sender's encapsulation input keying material (for X-Wing, the 64 bytes the
     /// encapsulation draws).
     pub ikm_e: Vec<u8>,
+    /// The receiver's key-derivation input keying material (`DeriveKeyPair(ikmR)` gives
+    /// `skRm`/`pkRm`).
+    pub ikm_r: Vec<u8>,
+    /// The sender's ephemeral secret key encoding, where the file has one (RFC 9180's
+    /// DHKEM entries; absent in the hpke-pq file).
+    pub sk_em: Option<Vec<u8>>,
+    /// The sender's ephemeral public key encoding, where the file has one.
+    pub pk_em: Option<Vec<u8>>,
     /// The receiver's secret key encoding.
     pub sk_rm: Vec<u8>,
     /// The receiver's public key encoding.
@@ -84,6 +92,12 @@ struct Raw {
     info: String,
     #[serde(rename = "ikmE")]
     ikm_e: String,
+    #[serde(rename = "ikmR")]
+    ikm_r: String,
+    #[serde(rename = "skEm")]
+    sk_em: Option<String>,
+    #[serde(rename = "pkEm")]
+    pk_em: Option<String>,
     #[serde(rename = "skRm")]
     sk_rm: String,
     #[serde(rename = "pkRm")]
@@ -138,6 +152,17 @@ pub fn hpke_vectors(json: &str) -> Result<Vec<HpkeVector>, String> {
                 aead_id: case.aead_id,
                 info: decode(&at("info"), &case.info)?,
                 ikm_e: decode(&at("ikmE"), &case.ikm_e)?,
+                ikm_r: decode(&at("ikmR"), &case.ikm_r)?,
+                sk_em: case
+                    .sk_em
+                    .as_deref()
+                    .map(|t| decode(&at("skEm"), t))
+                    .transpose()?,
+                pk_em: case
+                    .pk_em
+                    .as_deref()
+                    .map(|t| decode(&at("pkEm"), t))
+                    .transpose()?,
                 sk_rm: decode(&at("skRm"), &case.sk_rm)?,
                 pk_rm: decode(&at("pkRm"), &case.pk_rm)?,
                 enc: decode(&at("enc"), &case.enc)?,

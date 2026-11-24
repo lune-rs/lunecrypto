@@ -36,7 +36,7 @@
 
 use alloc::vec::Vec;
 
-use crate::aead::{Aead, AeadKey};
+use crate::aead::{Aead, AeadKey, BoxAeadKey};
 use crate::wire::FORMAT_V1;
 use crate::{Error, Rng, SecretVec};
 
@@ -68,7 +68,7 @@ pub const HEADER_LEN: usize = 3;
 /// assert_eq!(header::<Aes256GcmKey>(), [0x01, 0x00, 0x02]);
 /// ```
 #[must_use]
-pub const fn header<K: AeadKey>() -> [u8; HEADER_LEN] {
+pub const fn header<K: BoxAeadKey>() -> [u8; HEADER_LEN] {
     let [hi, lo] = K::SUITE.to_be_bytes();
     [FORMAT_V1, hi, lo]
 }
@@ -117,7 +117,10 @@ pub fn seal<A: Aead>(
     key: &A::Key,
     plaintext: &[u8],
     aad: &[u8],
-) -> Result<Vec<u8>, Error> {
+) -> Result<Vec<u8>, Error>
+where
+    A::Key: BoxAeadKey,
+{
     let header = header::<A::Key>();
     let mut nonce = alloc::vec![0u8; <A::Key as AeadKey>::NONCE_LEN];
     rng.try_fill_bytes(&mut nonce).map_err(|_| Error::Rng)?;
@@ -163,7 +166,10 @@ pub fn seal<A: Aead>(
 /// # Ok(())
 /// # }
 /// ```
-pub fn open<A: Aead>(key: &A::Key, sealed: &[u8], aad: &[u8]) -> Result<SecretVec, Error> {
+pub fn open<A: Aead>(key: &A::Key, sealed: &[u8], aad: &[u8]) -> Result<SecretVec, Error>
+where
+    A::Key: BoxAeadKey,
+{
     let expected = header::<A::Key>();
     let (got, rest) = sealed.split_at_checked(HEADER_LEN).ok_or(Error::Rejected)?;
     if got != expected.as_slice() {
@@ -188,7 +194,7 @@ mod tests {
     use core::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{HEADER_LEN, header, open, seal};
-    use crate::aead::{Aead, AeadKey, Aes256GcmKey, XChaCha20Poly1305Key};
+    use crate::aead::{Aead, AeadKey, Aes256GcmKey, BoxAeadKey, XChaCha20Poly1305Key};
     use crate::{Error, Rng, SecretVec};
 
     const FIXED_TAG: [u8; 16] = *b"FAKE-TAG-0123456";
@@ -316,7 +322,10 @@ mod tests {
         open::<FakeX>(&xkey(), sealed, aad).map(|p| p.expose_secret().to_vec())
     }
 
-    fn check_layout<A: Aead>(key: &A::Key) {
+    fn check_layout<A: Aead>(key: &A::Key)
+    where
+        A::Key: BoxAeadKey,
+    {
         let nlen = <A::Key as AeadKey>::NONCE_LEN;
         let mut rng = SeqRng::new();
         let pt = b"hello box";
@@ -327,7 +336,7 @@ mod tests {
         assert_eq!(rng.drawn, nlen, "seal draws exactly NONCE_LEN bytes");
 
         let hdr = header::<A::Key>();
-        let suite = <A::Key as AeadKey>::SUITE.to_be_bytes();
+        let suite = <A::Key as BoxAeadKey>::SUITE.to_be_bytes();
         assert_eq!(hdr, [0x01, suite[0], suite[1]]);
         let (got_hdr, rest) = sealed.split_at(HEADER_LEN);
         let (nonce, body) = rest.split_at(nlen);

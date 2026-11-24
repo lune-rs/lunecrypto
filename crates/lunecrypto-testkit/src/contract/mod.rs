@@ -19,7 +19,7 @@ mod password;
 mod sealed;
 mod sign;
 
-pub use aead::aead;
+pub use aead::{aead, aead_spi};
 pub use hash::hash;
 pub use hkdf::hkdf;
 pub use kem::kem;

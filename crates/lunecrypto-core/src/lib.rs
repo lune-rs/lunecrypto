@@ -37,12 +37,14 @@ pub mod kdf;
 pub mod kem;
 pub mod kex;
 pub mod mac;
+pub mod mls_primitives;
 pub mod password;
 pub mod sealed_box;
 pub mod sign;
 pub mod wire;
 
 pub use error::Error;
+pub use mls_primitives::MlsPrimitives;
 pub use rng::Rng;
 pub use secret::{Secret, SecretVec};
 
@@ -125,7 +127,7 @@ mod tests {
 
     use zeroize::ZeroizeOnDrop;
 
-    use crate::aead::{Aes256GcmKey, XChaCha20Poly1305Key};
+    use crate::aead::{Aes128GcmKey, Aes256GcmKey, ChaCha20Poly1305Key, XChaCha20Poly1305Key};
     use crate::kdf::HkdfSha256Prk;
     use crate::kem::{
         MlKem768DecapsulationKey, MlKem768EncapsulationKey, MlKem1024DecapsulationKey,
@@ -200,6 +202,15 @@ mod tests {
             XChaCha20Poly1305Key::from_bytes(sentinel32())
         ));
         assert_redacted(&format!("{:?}", Aes256GcmKey::from_bytes(sentinel32())));
+        assert_redacted(&format!(
+            "{:?}",
+            ChaCha20Poly1305Key::from_bytes(sentinel32())
+        ));
+        let mut s16 = [0u8; 16];
+        for (d, s) in s16.iter_mut().zip(SENTINEL) {
+            *d = *s;
+        }
+        assert_redacted(&format!("{:?}", Aes128GcmKey::from_bytes(s16)));
         assert_redacted(&format!("{:?}", HkdfSha256Prk::from_bytes(sentinel32())));
         let hmac = HmacSha256Key::try_from_slice(SENTINEL);
         assert_redacted(&format!("{hmac:?}"));
@@ -216,6 +227,8 @@ mod tests {
         zod::<SecretVec>();
         zod::<XChaCha20Poly1305Key>();
         zod::<Aes256GcmKey>();
+        zod::<ChaCha20Poly1305Key>();
+        zod::<Aes128GcmKey>();
         zod::<HmacSha256Key>();
         zod::<HkdfSha256Prk>();
         zod::<Ed25519SigningKey>();
@@ -249,6 +262,8 @@ mod tests {
         assert_not_impl!(SecretVec: Clone, Copy, core::fmt::Display);
         assert_not_impl!(XChaCha20Poly1305Key: Clone, Copy, core::fmt::Display);
         assert_not_impl!(Aes256GcmKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(ChaCha20Poly1305Key: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(Aes128GcmKey: Clone, Copy, core::fmt::Display);
         assert_not_impl!(HmacSha256Key: Clone, Copy, core::fmt::Display);
         assert_not_impl!(HkdfSha256Prk: Clone, Copy, core::fmt::Display);
         assert_not_impl!(Ed25519SigningKey: Clone, Copy, core::fmt::Display);
@@ -385,6 +400,49 @@ mod tests {
         }
         assert_eq!(HmacSha256Key::try_from_slice(&[]), Err(Error::Rejected));
         assert!(HmacSha256Key::try_from_slice(&[0u8; 65]).is_ok());
+    }
+
+    /// The MLS AEAD key types (D83): their lengths, and no other length is accepted.
+    #[test]
+    fn mls_aead_keys_check_lengths() {
+        use crate::aead::AeadKey;
+        assert_eq!(
+            (
+                ChaCha20Poly1305Key::KEY_LEN,
+                ChaCha20Poly1305Key::NONCE_LEN,
+                ChaCha20Poly1305Key::TAG_LEN
+            ),
+            (32, 12, 16)
+        );
+        assert_eq!(
+            (
+                Aes128GcmKey::KEY_LEN,
+                Aes128GcmKey::NONCE_LEN,
+                Aes128GcmKey::TAG_LEN
+            ),
+            (16, 12, 16)
+        );
+        assert_ne!(
+            ChaCha20Poly1305Key::from_bytes([1; 32]),
+            ChaCha20Poly1305Key::from_bytes([2; 32])
+        );
+        assert_eq!(
+            Aes128GcmKey::from_bytes([1; 16]),
+            Aes128GcmKey::from_bytes([1; 16])
+        );
+        for len in [0usize, 15, 17, 24, 31, 33] {
+            let bytes = alloc::vec![0u8; len];
+            assert_eq!(
+                ChaCha20Poly1305Key::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(Aes128GcmKey::try_from_slice(&bytes), Err(Error::Rejected));
+        }
+        assert_eq!(
+            Aes128GcmKey::try_from_slice(&[0u8; 32]),
+            Err(Error::Rejected)
+        );
+        assert!(Aes128GcmKey::try_from_slice(&[0u8; 16]).is_ok());
     }
 
     struct Ones;
