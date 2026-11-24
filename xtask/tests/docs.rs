@@ -353,6 +353,27 @@ fn the_security_table_must_cover_the_dependency_graph() -> TestResult {
             .any(|p| p.contains("`zeroize` resolves to several versions")),
         "{problems:?}"
     );
+    // The same two versions with one `in use` row each pass (D23: hpke is in the graph twice);
+    // a second row for the same version is still a duplicate.
+    repo.edit(
+        "docs/guide/security.md",
+        "| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | zeroing | none stated | in use |",
+        "| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | zeroing | none stated | in use |\n| `zeroize` | 1.0.0 | Apache-2.0 OR MIT | zeroing | none stated | in use |",
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    repo.edit(
+        "docs/guide/security.md",
+        "| `zeroize` | 1.0.0 |",
+        "| `zeroize` | 1.9.2 |",
+    )?;
+    let problems = repo.generate_then_check()?;
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("`zeroize` has two rows for 1.9.2"))
+            && problems.iter().any(|p| p.contains("missing 1.0.0")),
+        "{problems:?}"
+    );
     let repo = Repo::new("status")?;
     repo.edit(
         "docs/guide/security.md",
@@ -738,5 +759,119 @@ fn an_unreadable_or_empty_surface_is_an_error_not_a_pass() -> TestResult {
     let repo = Repo::new("nobindingspage")?;
     fs::remove_file(repo.root.join("docs/guide/bindings.md")).map_err(|e| e.to_string())?;
     assert!(repo.run(Mode::Check).is_err());
+    Ok(())
+}
+
+const SESSION_LIB: &str = "crates/lunecrypto-session/src/lib.rs";
+const FACADE_LIB: &str = "crates/lunecrypto/src/lib.rs";
+
+#[test]
+fn the_session_hazmat_guard_refuses_a_public_olm_module() -> TestResult {
+    // Positive control: the clean fixture names vodozemac in its private `olm` module and in
+    // `pub(crate)` fields and bodies, and passes.
+    let repo = Repo::new("hazmat-clean")?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let repo = Repo::new("hazmat-pub-olm")?;
+    repo.edit(SESSION_LIB, "mod olm;", "pub mod olm;")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{SESSION_LIB}: `pub mod olm`: the ratchet adapter must stay private (it names vodozemac)"
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_session_hazmat_guard_refuses_a_plain_pub_item_in_olm() -> TestResult {
+    const OLM: &str = "crates/lunecrypto-session/src/olm.rs";
+    // The re-export chain: `olm` re-exports a vodozemac type, `lib.rs` re-exports it from the
+    // private module. Neither line names vodozemac where the signature check looks.
+    let repo = Repo::new("hazmat-olm-reexport")?;
+    repo.write(
+        OLM,
+        &format!("{}\npub use vodozemac::olm::Message;\n", repo.read(OLM)?),
+    )?;
+    repo.write(
+        SESSION_LIB,
+        &format!("{}\npub use olm::Message;\n", repo.read(SESSION_LIB)?),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{OLM}: `pub` item `pub use` in the olm module: use `pub(crate)` (it could be re-exported)"
+        )]
+    );
+    // A plain `pub` wrapper item, and a plain `pub` impl member, are refused too.
+    for (name, code, item) in [
+        (
+            "struct",
+            "pub struct Wrapped(pub(crate) vodozemac::olm::Session);",
+            "Wrapped",
+        ),
+        (
+            "member",
+            "impl Ratchet { pub fn leak(&self) -> u8 { 0 } }",
+            "Ratchet::leak",
+        ),
+    ] {
+        let repo = Repo::new(&format!("hazmat-olm-pub-{name}"))?;
+        repo.write(OLM, &format!("{}\n{code}\n", repo.read(OLM)?))?;
+        assert_eq!(
+            repo.generate_then_check()?,
+            [format!(
+                "{OLM}: `pub` item `{item}` in the olm module: use `pub(crate)` (it could be re-exported)"
+            )],
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_session_hazmat_guard_refuses_a_vodozemac_path_in_a_public_signature() -> TestResult {
+    let leaks = [
+        ("fn", "pub fn leak(_: vodozemac::olm::Session) {}"),
+        (
+            "return",
+            "pub fn leak() -> Option<vodozemac::Curve25519PublicKey> { None }",
+        ),
+        (
+            "field",
+            "pub struct Leak { pub inner: vodozemac::olm::Session }",
+        ),
+        ("use", "pub use vodozemac::olm::Session as Leak;"),
+        (
+            "trait impl",
+            "impl From<vodozemac::olm::Session> for Session { fn from(_: vodozemac::olm::Session) -> Self { loop {} } }",
+        ),
+    ];
+    for (name, code) in leaks {
+        for (file, label) in [
+            (SESSION_LIB, "lunecrypto-session"),
+            (FACADE_LIB, "lunecrypto"),
+        ] {
+            let repo = Repo::new(&format!("hazmat-{name}-{label}"))?;
+            repo.write(file, &format!("{}\n{code}\n", repo.read(file)?))?;
+            let problems = repo.generate_then_check()?;
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with(&format!("{file}: public item"))
+                        && p.ends_with(&format!("of {label} names a `vodozemac` path"))),
+                "{name} in {label}: {problems:?}"
+            );
+        }
+    }
+    // A `pub(crate)` signature and a body that name vodozemac are not public surface.
+    let repo = Repo::new("hazmat-private")?;
+    repo.write(
+        SESSION_LIB,
+        &format!(
+            "{}\npub(crate) fn inner(_: vodozemac::olm::Session) {{}}\n/// Body only.\npub fn body() {{ let _ = vodozemac::olm::Session::default; }}\n",
+            repo.read(SESSION_LIB)?
+        ),
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
     Ok(())
 }

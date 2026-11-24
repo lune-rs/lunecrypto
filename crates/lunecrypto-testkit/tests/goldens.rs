@@ -802,3 +802,563 @@ fn the_library_accepts_what_go_made() -> TestResult {
     );
     Ok(())
 }
+
+// ---- Session v1 (M5) and the ratchet fixture (D80) -----------------------------------------
+
+mod session {
+    use std::path::Path;
+
+    use lunecrypto::aead;
+    use lunecrypto::session::{
+        Account, Bundle, IdentityKey, Session, identity_fingerprint, message_session_id,
+    };
+    use lunecrypto::{Error, kem, kex};
+    use lunecrypto_testkit::goldens::{self, RatchetFixture, SessionFile, SessionScenario};
+
+    type TestResult = Result<(), String>;
+
+    fn hex_of(label: &str, text: &str) -> Result<Vec<u8>, String> {
+        hex::decode(text).map_err(|e| format!("{label}: {e}"))
+    }
+
+    fn load() -> Result<(String, SessionFile), String> {
+        let path = goldens::session_path();
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = serde_json::from_str(&text).map_err(|e| format!("session goldens: {e}"))?;
+        Ok((text, file))
+    }
+
+    fn key_of(file: &SessionFile) -> Result<aead::Key, String> {
+        aead::Key::try_from_slice(&hex_of("store_key", &file.store_key)?).map_err(|e| e.to_string())
+    }
+
+    fn rejected<T>(result: Result<T, Error>, what: &str) {
+        assert_eq!(result.map(|_| ()), Err(Error::Rejected), "{what}");
+    }
+
+    #[test]
+    fn the_session_file_is_what_the_library_writes() -> TestResult {
+        let (text, file) = load()?;
+        let regenerated = goldens::generate_session().map_err(|e| e.to_string())?;
+        assert_eq!(
+            regenerated, file,
+            "the library no longer produces the session goldens (a format change, hard rule 9: bump the version; before M5 merges D81 applies)"
+        );
+        assert_eq!(
+            goldens::session_to_text(&regenerated)?,
+            text,
+            "the file text is not what write-goldens writes"
+        );
+        // Two runs are byte-equal: every object of the file is a function of the seeds.
+        let again = goldens::generate_session().map_err(|e| e.to_string())?;
+        assert_eq!(
+            goldens::session_to_text(&again)?,
+            text,
+            "two runs of the producer differ"
+        );
+        assert_eq!(file.format, "session_v1");
+        let ids: Vec<&str> = file.scenarios.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["one-time", "last-resort"]);
+        Ok(())
+    }
+
+    /// Imports Bob's account envelope `envelope` and accepts `message` with it.
+    fn accept(
+        key: &aead::Key,
+        envelope: &str,
+        message: &str,
+    ) -> Result<lunecrypto::session::Accepted, Error> {
+        let mut bob = Account::import(key, &hex::decode(envelope).map_err(|_| Error::Rejected)?)?;
+        bob.accept(&hex::decode(message).map_err(|_| Error::Rejected)?)
+    }
+
+    fn check_scenario(key: &aead::Key, s: &SessionScenario) -> TestResult {
+        let id = &s.id;
+        let (m1, m2) = (
+            hex_of("m1", &s.initial_message_1)?,
+            hex_of("m2", &s.initial_message_2)?,
+        );
+        let (p1, p2) = (hex_of("p1", &s.plaintext_1)?, hex_of("p2", &s.plaintext_2)?);
+        let bundle_bytes = hex_of("bundle", &s.bundle)?;
+        let expected_len = if s.id == "one-time" { 1909 } else { 1872 };
+        assert_eq!(bundle_bytes.len(), expected_len, "{id}: bundle length");
+        let bundle = Bundle::parse(&bundle_bytes).map_err(|e| format!("{id}: bundle: {e}"))?;
+        let bob_identity = IdentityKey::from_bytes(&hex_of("bob ik", &s.bob_identity_key)?)
+            .map_err(|e| e.to_string())?;
+        let alice_identity = IdentityKey::from_bytes(&hex_of("alice ik", &s.alice_identity_key)?)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(bundle.identity_key(), &bob_identity, "{id}");
+        assert_eq!(
+            hex::encode(identity_fingerprint(&bob_identity)),
+            s.bob_fingerprint,
+            "{id}"
+        );
+        assert_eq!(
+            hex::encode(identity_fingerprint(&alice_identity)),
+            s.alice_fingerprint,
+            "{id}"
+        );
+        for m in [&m1, &m2] {
+            assert_eq!(
+                hex::encode(message_session_id(m).map_err(|e| e.to_string())?),
+                s.session_id,
+                "{id}: the id of an initial message"
+            );
+        }
+
+        // Bob accepts the first message from the committed envelope; the committed envelopes
+        // after it are what the library writes (checked above), and they behave.
+        let accepted = accept(key, &s.bob_account_envelope_before, &s.initial_message_1)
+            .map_err(|e| format!("{id}: accept: {e}"))?;
+        assert_eq!(accepted.plaintext.expose_secret(), p1.as_slice(), "{id}");
+        assert_eq!(accepted.peer, alice_identity, "{id}");
+        assert_eq!(hex::encode(accepted.session.session_id()), s.session_id);
+        // A second initial message of the same session accepted as a first one also works
+        // (a late first message), and decrypts to its own plaintext.
+        let late = accept(key, &s.bob_account_envelope_before, &s.initial_message_2)
+            .map_err(|e| format!("{id}: accept m2: {e}"))?;
+        assert_eq!(late.plaintext.expose_secret(), p2.as_slice(), "{id}");
+
+        // After the accept: the one-time keys are gone (or the EK_A is recorded), so the same
+        // message is refused, and so is the sibling message.
+        for message in [&s.initial_message_1, &s.initial_message_2] {
+            rejected(
+                accept(key, &s.bob_account_envelope_after_accept, message),
+                &format!("{id}: a message after its accept"),
+            );
+        }
+
+        // Bob's session after the accept decrypts the second message, exactly once.
+        let session = |envelope: &str| -> Result<Session, String> {
+            Session::import(key, &hex_of("session envelope", envelope)?).map_err(|e| e.to_string())
+        };
+        let mut bob_session = session(&s.bob_session_envelope_after_accept)?;
+        assert_eq!(
+            bob_session
+                .decrypt(&m2)
+                .map_err(|e| e.to_string())?
+                .expose_secret(),
+            p2.as_slice(),
+            "{id}"
+        );
+        rejected(bob_session.decrypt(&m2), &format!("{id}: m2 twice"));
+        rejected(bob_session.decrypt(&m1), &format!("{id}: m1 after accept"));
+        let mut after_second = session(&s.bob_session_envelope_after_second)?;
+        rejected(after_second.decrypt(&m2), &format!("{id}: m2 after second"));
+        assert_eq!(hex::encode(after_second.session_id()), s.session_id);
+        assert_eq!(after_second.peer_identity(), &alice_identity);
+
+        // Alice's envelope is her session: right peer and id.
+        let alice_session = session(&s.alice_session_envelope_before_receiving)?;
+        assert_eq!(hex::encode(alice_session.session_id()), s.session_id);
+        assert_eq!(alice_session.peer_identity(), &bob_identity);
+        Ok(())
+    }
+
+    #[test]
+    fn every_session_golden_is_accepted_and_decrypts() -> TestResult {
+        let (_, file) = load()?;
+        let key = key_of(&file)?;
+        for scenario in &file.scenarios {
+            check_scenario(&key, scenario)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_test_only_intermediates_belong_to_the_bundle() -> TestResult {
+        let (_, file) = load()?;
+        for s in &file.scenarios {
+            let id = &s.id;
+            let bundle = hex_of("bundle", &s.bundle)?;
+            // Bundle: header 4 | IK 65 | sig 64 | spk_id 4 | EC 33 | sig 64 | pq_id 4 | KEM 1569
+            // | sig 64 | flag 1 | [opk_id 4 | EC 33].
+            let x25519_public = |secret: &str| -> Result<Vec<u8>, String> {
+                let key = kex::x25519::SecretKey::try_from_slice(&hex_of("secret", secret)?)
+                    .map_err(|e| e.to_string())?;
+                Ok(kex::x25519::public_key(&key).as_bytes().to_vec())
+            };
+            assert_eq!(
+                bundle.get(37..69),
+                Some(x25519_public(&s.bob_identity_dh)?.as_slice()),
+                "{id}: identity DH key"
+            );
+            assert_eq!(
+                bundle.get(138..170),
+                Some(x25519_public(&s.bob_spk)?.as_slice()),
+                "{id}: signed prekey"
+            );
+            let pq =
+                kem::mlkem1024::DecapsulationKey::try_from_slice(&hex_of("pq", &s.bob_pq_seed)?)
+                    .map_err(|e| e.to_string())?;
+            assert_eq!(
+                bundle.get(239..1807),
+                Some(&kem::mlkem1024::encapsulation_key(&pq).as_bytes()[..]),
+                "{id}: PQ prekey"
+            );
+            if s.bob_opk.is_empty() {
+                assert_eq!(bundle.get(1871), Some(&0), "{id}");
+                assert_eq!(bundle.len(), 1872, "{id}");
+            } else {
+                assert_eq!(bundle.get(1871), Some(&1), "{id}");
+                assert_eq!(
+                    bundle.get(1877..1909),
+                    Some(x25519_public(&s.bob_opk)?.as_slice()),
+                    "{id}: one-time prekey"
+                );
+            }
+            for (name, value, len) in [
+                ("sk", &s.sk, 32),
+                ("k0", &s.k0, 32),
+                ("r", &s.r, 32),
+                ("r1", &s.r1, 32),
+                ("c1", &s.c1, 32),
+            ] {
+                assert_eq!(hex_of(name, value)?.len(), len, "{id}: {name}");
+            }
+            // The five derived values are distinct: no schedule step returned its input.
+            let derived = [&s.sk, &s.k0, &s.r, &s.r1, &s.c1];
+            for (i, a) in derived.iter().enumerate() {
+                for b in derived.iter().skip(i + 1) {
+                    assert_ne!(a, b, "{id}: two intermediates are equal");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_mutation_of_every_initial_message_is_rejected_by_accept() -> TestResult {
+        let (_, file) = load()?;
+        let key = key_of(&file)?;
+        let mut checked = 0usize;
+        for s in &file.scenarios {
+            let message = hex_of("m1", &s.initial_message_1)?;
+            let envelope = hex_of("envelope", &s.bob_account_envelope_before)?;
+            let base = Account::import(&key, &envelope).map_err(|e| e.to_string())?;
+            drop(base);
+            // Every byte of the header, every 13th byte of the fixed part (identity, ephemeral
+            // key, ciphertext, ids, flag) and every 53rd of the rest, and the last 40 bytes
+            // (the box's tag); both extreme bits.
+            let positions: Vec<usize> = (0..message.len())
+                .filter(|i| {
+                    *i < 4
+                        || (*i < 1750 && i % 13 == 0)
+                        || (1750..1760).contains(i)
+                        || i % 53 == 0
+                        || *i + 40 >= message.len()
+                })
+                .collect();
+            for at in positions {
+                for bit in [0x01u8, 0x80] {
+                    let mut bad = message.clone();
+                    if let Some(byte) = bad.get_mut(at) {
+                        *byte ^= bit;
+                    }
+                    let mut bob = Account::import(&key, &envelope).map_err(|e| e.to_string())?;
+                    rejected(bob.accept(&bad), &format!("{} flip {at}/{bit:#x}", s.id));
+                    checked += 1;
+                }
+            }
+            for len in [0, 1, 3, 4, 100, 1742, 1743, message.len() - 1] {
+                let mut bob = Account::import(&key, &envelope).map_err(|e| e.to_string())?;
+                rejected(
+                    bob.accept(message.get(..len).unwrap_or_default()),
+                    &format!("{} truncated to {len}", s.id),
+                );
+                checked += 1;
+            }
+            let mut extended = message.clone();
+            extended.push(0);
+            let mut bob = Account::import(&key, &envelope).map_err(|e| e.to_string())?;
+            rejected(bob.accept(&extended), &format!("{} trailing byte", s.id));
+            // A wrong store key and a bit flip in the envelope.
+            let wrong = aead::Key::try_from_slice(&[0x55; 32]).map_err(|e| e.to_string())?;
+            rejected(Account::import(&wrong, &envelope), "wrong store key");
+            let mut flipped = envelope.clone();
+            if let Some(byte) = flipped.last_mut() {
+                *byte ^= 1;
+            }
+            rejected(Account::import(&key, &flipped), "flipped envelope");
+        }
+        assert!(checked > 500, "only {checked} mutations ran");
+        Ok(())
+    }
+
+    // ---- The independent Python reference (reference/pqxdh_v1.py, D26) --------------------------
+
+    #[derive(serde::Deserialize)]
+    struct PqxdhReference {
+        format: String,
+        reference: String,
+        scenarios_verified: Vec<ReferenceScenario>,
+        python_initial_messages: Vec<PythonMessage>,
+    }
+
+    /// What the reference recomputed from Bob's secrets and the golden messages, one entry
+    /// per scenario of `session_v1.json`. A pure function of that file.
+    #[derive(serde::Deserialize)]
+    struct ReferenceScenario {
+        id: String,
+        bob_identity_key: String,
+        bob_fingerprint: String,
+        alice_fingerprint: String,
+        session_id: String,
+        sk: String,
+        k0: String,
+        r: String,
+        r1: String,
+        c1: String,
+        plaintext_1: String,
+        plaintext_2: String,
+    }
+
+    /// An initial message the reference made as a fresh Alice from its own randomness (it
+    /// differs on every run of the script, by design).
+    #[derive(serde::Deserialize)]
+    struct PythonMessage {
+        scenario: String,
+        alice_identity_key: String,
+        message: String,
+        plaintext: String,
+        session_id: String,
+    }
+
+    fn load_reference() -> Result<PqxdhReference, String> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pqxdh_v1.out.json");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("pqxdh reference: {e}"))
+    }
+
+    /// The reference agrees with the library on every recomputed value, for every golden
+    /// scenario: the file in `reference/` was written by `pqxdh_v1.py` from the session
+    /// goldens alone, and it carries the values it recomputed (never a copy of the golden).
+    #[test]
+    fn the_python_reference_agrees_with_every_session_golden() -> TestResult {
+        let (_, file) = load()?;
+        let reference = load_reference()?;
+        assert_eq!(reference.format, "pqxdh_v1_reference");
+        assert_eq!(reference.reference, "pqxdh_v1.py");
+        let golden_ids: Vec<&str> = file.scenarios.iter().map(|s| s.id.as_str()).collect();
+        let verified_ids: Vec<&str> = reference
+            .scenarios_verified
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            verified_ids, golden_ids,
+            "the reference did not verify exactly the golden scenarios"
+        );
+        for (golden, python) in file.scenarios.iter().zip(&reference.scenarios_verified) {
+            let id = &golden.id;
+            for (name, python_value, golden_value) in [
+                (
+                    "bob_identity_key",
+                    &python.bob_identity_key,
+                    &golden.bob_identity_key,
+                ),
+                (
+                    "bob_fingerprint",
+                    &python.bob_fingerprint,
+                    &golden.bob_fingerprint,
+                ),
+                (
+                    "alice_fingerprint",
+                    &python.alice_fingerprint,
+                    &golden.alice_fingerprint,
+                ),
+                ("session_id", &python.session_id, &golden.session_id),
+                ("sk", &python.sk, &golden.sk),
+                ("k0", &python.k0, &golden.k0),
+                ("r", &python.r, &golden.r),
+                ("r1", &python.r1, &golden.r1),
+                ("c1", &python.c1, &golden.c1),
+                ("plaintext_1", &python.plaintext_1, &golden.plaintext_1),
+                ("plaintext_2", &python.plaintext_2, &golden.plaintext_2),
+            ] {
+                assert_eq!(
+                    python_value, golden_value,
+                    "{id}: the Python reference and the library disagree on {name}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Bob, from the golden account envelope, accepts what Python (a fresh Alice, its own
+    /// randomness, its own Olm v1 message) made against the golden bundles: with and without
+    /// an `OPK`. Each message is accepted once, and its plaintext is Python's.
+    #[test]
+    fn bob_accepts_the_initial_messages_python_made() -> TestResult {
+        let (_, file) = load()?;
+        let key = key_of(&file)?;
+        let reference = load_reference()?;
+        let ids: Vec<&str> = reference
+            .python_initial_messages
+            .iter()
+            .map(|m| m.scenario.as_str())
+            .collect();
+        assert_eq!(ids, ["one-time", "last-resort"], "one message per scenario");
+        for python in &reference.python_initial_messages {
+            let golden = file
+                .scenarios
+                .iter()
+                .find(|s| s.id == python.scenario)
+                .ok_or_else(|| format!("no golden scenario {}", python.scenario))?;
+            let id = &python.scenario;
+            let message = hex_of("message", &python.message)?;
+            let plaintext = hex_of("plaintext", &python.plaintext)?;
+            let python_alice =
+                IdentityKey::from_bytes(&hex_of("alice ik", &python.alice_identity_key)?)
+                    .map_err(|e| e.to_string())?;
+            assert_ne!(
+                hex::encode(python_alice.as_bytes()),
+                golden.alice_identity_key,
+                "{id}: Python made a new Alice"
+            );
+            assert_eq!(
+                hex::encode(message_session_id(&message).map_err(|e| e.to_string())?),
+                python.session_id,
+                "{id}: the id of Python's message"
+            );
+            let bob_envelope = hex_of("bob envelope", &golden.bob_account_envelope_before)?;
+            let mut bob = Account::import(&key, &bob_envelope).map_err(|e| e.to_string())?;
+            let accepted = bob
+                .accept(&message)
+                .map_err(|e| format!("{id}: Bob refused Python's message: {e}"))?;
+            assert_eq!(accepted.plaintext.expose_secret(), plaintext, "{id}");
+            assert_eq!(accepted.peer, python_alice, "{id}");
+            assert_eq!(
+                hex::encode(accepted.session.session_id()),
+                python.session_id,
+                "{id}"
+            );
+            // Once: the one-time keys are consumed, or the last-resort EK_A is recorded.
+            rejected(
+                bob.accept(&message),
+                &format!("{id}: Python's message twice"),
+            );
+            // A flipped bit anywhere in the box is refused, with the account untouched.
+            let mut bad = message.clone();
+            if let Some(byte) = bad.last_mut() {
+                *byte ^= 1;
+            }
+            let mut fresh = Account::import(&key, &bob_envelope).map_err(|e| e.to_string())?;
+            rejected(fresh.accept(&bad), &format!("{id}: a flipped bit"));
+            let again = fresh
+                .accept(&message)
+                .map_err(|e| format!("{id}: the refusal changed the account: {e}"))?;
+            assert_eq!(again.plaintext.expose_secret(), plaintext, "{id}");
+        }
+        Ok(())
+    }
+
+    // ---- The ratchet fixture ---------------------------------------------------------------
+
+    fn load_fixture() -> Result<RatchetFixture, String> {
+        let path = goldens::ratchet_fixture_path();
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("ratchet fixture: {e}"))
+    }
+
+    /// D80: the fixture is checked by decrypting only. It is never compared with a fresh
+    /// producer run: two runs differ, because the ratchet crate draws its ratchet keys from
+    /// the operating system.
+    #[test]
+    fn the_ratchet_fixture_decrypts() -> TestResult {
+        let fixture = load_fixture()?;
+        assert_eq!(fixture.format, "session_ratchet_fixture_v1");
+        let key = aead::Key::try_from_slice(&hex_of("store_key", &fixture.store_key)?)
+            .map_err(|e| e.to_string())?;
+        let import = |envelope: &str| -> Result<Session, String> {
+            Session::import(&key, &hex_of("envelope", envelope)?).map_err(|e| e.to_string())
+        };
+        let (reply, reply_plain) = (
+            hex_of("reply", &fixture.bob_reply)?,
+            hex_of("reply plaintext", &fixture.reply_plaintext)?,
+        );
+        let (next, next_plain) = (
+            hex_of("next", &fixture.alice_next)?,
+            hex_of("next plaintext", &fixture.next_plaintext)?,
+        );
+        // The messages are normal messages: header 01 0004 03, no initial header.
+        for message in [&reply, &next] {
+            assert_eq!(message.get(..4), Some(&[0x01, 0x00, 0x04, 0x03][..]));
+            assert!(
+                message_session_id(message).is_err(),
+                "a normal message has no id"
+            );
+        }
+        // Alice, before receiving, decrypts Bob's reply.
+        let mut alice = import(&fixture.alice_envelope_before_receiving)?;
+        assert_eq!(
+            alice
+                .decrypt(&reply)
+                .map_err(|e| e.to_string())?
+                .expose_secret(),
+            reply_plain.as_slice()
+        );
+        // Bob's envelope decrypts Alice's next message.
+        let mut bob = import(&fixture.bob_envelope)?;
+        assert_eq!(
+            bob.decrypt(&next)
+                .map_err(|e| e.to_string())?
+                .expose_secret(),
+            next_plain.as_slice()
+        );
+        rejected(bob.decrypt(&next), "next twice");
+        // Alice's envelope after the reply continues: what it sends, Bob's envelope decrypts.
+        let mut alice_after = import(&fixture.alice_envelope_after_reply)?;
+        let again = alice_after
+            .encrypt(b"after the reply")
+            .map_err(|e| e.to_string())?;
+        let mut bob_again = import(&fixture.bob_envelope)?;
+        assert_eq!(
+            bob_again
+                .decrypt(&again)
+                .map_err(|e| e.to_string())?
+                .expose_secret(),
+            b"after the reply"
+        );
+        // And a modified reply is refused, as is the reply on the wrong envelope.
+        let mut bad = reply.clone();
+        if let Some(byte) = bad.last_mut() {
+            *byte ^= 1;
+        }
+        rejected(
+            import(&fixture.alice_envelope_before_receiving)?.decrypt(&bad),
+            "modified reply",
+        );
+        rejected(
+            import(&fixture.bob_envelope)?.decrypt(&reply),
+            "the reply on Bob's own envelope",
+        );
+        Ok(())
+    }
+
+    /// The flag refuses to overwrite: it exits non-zero and leaves the file untouched.
+    #[test]
+    fn record_ratchet_fixture_refuses_an_existing_file() -> TestResult {
+        let path = goldens::ratchet_fixture_path();
+        assert!(Path::new(&path).exists(), "the fixture is committed");
+        let before = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_write-goldens"))
+            .arg("--record-ratchet-fixture")
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(
+            !output.status.success(),
+            "the flag overwrote an existing fixture"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("recorded once"),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(&path).map_err(|e| e.to_string())?, before);
+        Ok(())
+    }
+}

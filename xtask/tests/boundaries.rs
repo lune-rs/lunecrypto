@@ -9,7 +9,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use xtask::boundaries::{FsSources, Kind, Metadata, SourceFile, Sources, Table, Violation, check};
+use xtask::boundaries::{
+    FsSources, Kind, Metadata, SourceFile, Sources, Table, Violation, check, check_features,
+    check_workspace_features,
+};
 
 type TestResult = Result<(), String>;
 
@@ -900,5 +903,149 @@ fn the_real_table_keeps_its_shape() -> TestResult {
     ] {
         assert!(text.contains(needle), "the table has no row for {needle}");
     }
+    Ok(())
+}
+
+// ---- Session crate (M5 step 1): the ratchet crate is named only in `olm` ---------------
+
+#[test]
+fn the_session_crate_naming_the_ratchet_only_in_olm_is_clean() -> TestResult {
+    let violations = run_fixture("session-clean")?;
+    assert!(violations.is_empty(), "{violations:?}");
+    Ok(())
+}
+
+#[test]
+fn the_ratchet_crate_named_outside_the_olm_module() -> TestResult {
+    let violations = run_fixture("session-names-vodozemac-outside-olm")?;
+    expect_one(
+        &violations,
+        Kind::VendorOutsideModule,
+        "lunecrypto-session",
+        "vodozemac in src/lib.rs",
+    )
+}
+
+// ---- Feature rules over `cargo tree -e features` output ---------------------------------
+//
+// The trees are the real output of `cargo tree --workspace --locked -e features --target all
+// -i vodozemac` for this workspace (`clean.txt`) and for the same workspace with one manifest
+// line changed per case, with the checkout path replaced by `/fixture`.
+
+fn tree(name: &str) -> Result<String, String> {
+    let path = fixtures().join("features").join(format!("{name}.txt"));
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn feature_violations(name: &str) -> Result<Vec<Violation>, String> {
+    check_features(&table()?, "vodozemac", &tree(name)?)
+}
+
+#[test]
+fn the_clean_feature_tree_has_no_violations() -> TestResult {
+    let violations = feature_violations("clean")?;
+    assert!(violations.is_empty(), "{violations:?}");
+    Ok(())
+}
+
+#[test]
+fn libolm_compat_on() -> TestResult {
+    expect_one(
+        &feature_violations("libolm-compat-on")?,
+        Kind::FeatureNotAllowed,
+        "vodozemac",
+        "`libolm-compat`",
+    )
+}
+
+#[test]
+fn precomputed_tables_on() -> TestResult {
+    expect_one(
+        &feature_violations("precomputed-tables-on")?,
+        Kind::FeatureNotAllowed,
+        "vodozemac",
+        "`precomputed-tables`",
+    )
+}
+
+#[test]
+fn experimental_session_config_on() -> TestResult {
+    expect_one(
+        &feature_violations("experimental-session-config-on")?,
+        Kind::FeatureNotAllowed,
+        "vodozemac",
+        "`experimental-session-config`",
+    )
+}
+
+#[test]
+fn insecure_pk_encryption_on_also_turns_libolm_compat_on() -> TestResult {
+    let found: Vec<String> = feature_violations("insecure-pk-encryption-on")?
+        .iter()
+        .map(|v| format!("{}: {}", v.kind.name(), v.detail))
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().any(|f| f.contains("`insecure-pk-encryption`")));
+    assert!(found.iter().any(|f| f.contains("`libolm-compat`")));
+    assert!(found.iter().all(|f| f.starts_with("feature_not_allowed")));
+    Ok(())
+}
+
+#[test]
+fn low_level_api_reaching_the_facade_directly() -> TestResult {
+    expect_one(
+        &feature_violations("low-level-api-from-facade")?,
+        Kind::FeatureOwner,
+        "lunecrypto",
+        "`low-level-api`",
+    )
+}
+
+#[test]
+fn an_unusable_feature_tree_is_an_error_not_a_pass() -> TestResult {
+    let table = table()?;
+    let check = |tree: &str| check_features(&table, "vodozemac", tree);
+    expect_error(check(""), "empty")?;
+    expect_error(check("not a tree\n"), "unexpected root line")?;
+    // The right crate but nothing enabled: the check read the wrong workspace.
+    expect_error(check("vodozemac v0.11.2\n"), "no `low-level-api` feature")?;
+    // A depth-1 line that is not one of the crate's features.
+    expect_error(
+        check("vodozemac v0.11.2\n├── something else\n"),
+        "unexpected line",
+    )?;
+    // The first feature present, the second required one missing.
+    let only_one = "vodozemac v0.11.2\n├── vodozemac feature \"low-level-api\"\n│   └── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session)\n";
+    expect_error(check(only_one), "no `wasm_js` feature")?;
+    expect_error(
+        check_features(&table, "ghost", &tree("clean")?),
+        "no [[feature_rule]] row for `ghost`",
+    )
+}
+
+#[test]
+fn a_table_without_feature_rules_makes_the_check_refuse() -> TestResult {
+    let text =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("boundaries.toml"))
+            .map_err(|e| e.to_string())?;
+    let start = text
+        .find("\n[[feature_rule]]\n")
+        .ok_or("no feature rule in the table")?;
+    let end = text[start..]
+        .find("# ---- Support crates")
+        .ok_or("no marker after the feature rule")?;
+    let without = format!("{}{}", &text[..start], &text[start + end..]);
+    // A table with no feature rule parses (other tools read it) but the check refuses to run.
+    let table_without = Table::parse(&without)?;
+    expect_error(
+        check_workspace_features(&table_without, Path::new(".")),
+        "no [[feature_rule]] rows",
+    )?;
+    // A rule that requires a feature it does not allow.
+    let bad = text.replace(
+        "allowed = [\"low-level-api\", \"wasm_js\"]",
+        "allowed = [\"wasm_js\"]",
+    );
+    assert!(Table::parse(&bad).is_err());
     Ok(())
 }

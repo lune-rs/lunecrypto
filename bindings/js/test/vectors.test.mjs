@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import init, * as lc from 'lunecrypto';
 
-import { caseLines, operations, parseLine, runLine, runVectors } from './runner.mjs';
+import { caseLines, isSessionOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
 
 await init();
 
@@ -28,7 +28,7 @@ test('every case of the vector file passes, and every case ran', () => {
 });
 
 test('every op of the file has a handler and every handler has a case', () => {
-  const ops = Object.keys(operations(lc));
+  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op));
   const seen = new Set(lines.map((line) => line.split(' ', 1)[0]));
   assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
   assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
@@ -67,4 +67,54 @@ test('the runner refuses a corrupted expectation of each kind of op', () => {
     tokens[tokens.length - 1] = last === 'OK' ? 'ERR:1' : last.startsWith('ERR:') ? 'OK' : 'aa';
     assert.throws(() => runLine(ops, tokens.join(' ')), undefined, prefix);
   }
+});
+
+// ---------------------------------------------------------------------------------------
+// The session vector file (D78)
+// ---------------------------------------------------------------------------------------
+
+const sessionFile = new URL('../../../crates/lunecrypto-testkit/goldens/session_cross_language_v1.txt', import.meta.url);
+const sessionText = readFileSync(sessionFile, 'utf8');
+const sessionLines = caseLines(sessionText);
+
+test('every case of the session vector file passes, and every case ran', () => {
+  assert.ok(sessionLines.length > 0);
+  const { ran, total, failures } = runVectors(lc, sessionText);
+  assert.deepEqual(failures, []);
+  assert.equal(total, sessionLines.length);
+  assert.equal(ran, sessionLines.length);
+  console.log(`session cases: ${ran}`);
+});
+
+test('every op of the session file has a handler and every session handler has a case', () => {
+  const ops = Object.keys(operations(lc)).filter(isSessionOp);
+  const seen = new Set(sessionLines.map((line) => line.split(' ', 1)[0]));
+  assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
+  assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
+  assert.ok(ops.length >= 6);
+  // The primitives file has no session op and the session file has no primitive op.
+  assert.deepEqual(lines.filter((line) => isSessionOp(line.split(' ', 1)[0])), []);
+  assert.deepEqual(sessionLines.filter((line) => !isSessionOp(line.split(' ', 1)[0])), []);
+});
+
+test('the runner refuses a corrupted expectation of each kind of session op', () => {
+  const ops = operations(lc);
+  for (const prefix of ['session_message_session_id ', 'session_account_accept ', 'session_decrypt ', 'session_bundle_identity ', 'session_identity_fingerprint ']) {
+    const good = sessionLines.find((l) => l.startsWith(prefix) && !/ ERR:\d+$/.test(l));
+    assert.ok(good, prefix);
+    runLine(ops, good);
+    const tokens = good.split(' ');
+    const wrong = [...tokens.slice(0, -1), 'aa'].join(' ');
+    assert.throws(() => runLine(ops, wrong), undefined, `${prefix}: a wrong expectation was accepted`);
+    const error = [...tokens.slice(0, -1), 'ERR:1'].join(' ');
+    assert.throws(() => runLine(ops, error), undefined, `${prefix}: a success was accepted as an error`);
+    assert.throws(() => runLine(ops, good.replace(prefix.trim(), `${prefix.trim()}x`)), undefined, `${prefix}: an unknown op was accepted`);
+    assert.throws(() => runLine(ops, prefix.trim()), undefined, `${prefix}: a short line was accepted`);
+    assert.throws(() => runLine(ops, [...tokens.slice(0, -1), '00', tokens.at(-1)].join(' ')), undefined, `${prefix}: an extra argument was accepted`);
+  }
+  const refused = sessionLines.find((l) => l.startsWith('session_decrypt ') && l.endsWith(' ERR:1'));
+  assert.ok(refused);
+  const tokens = refused.split(' ');
+  tokens[tokens.length - 1] = '00';
+  assert.throws(() => runLine(ops, tokens.join(' ')), undefined, 'a refused message was accepted as a success');
 });

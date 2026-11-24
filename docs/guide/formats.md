@@ -194,6 +194,325 @@ A string that fits these rules verifies whichever tool wrote it (the checked-in
 `&str`, so non-UTF-8 bytes cannot reach the parser. The defaults of a later release verify as
 long as they fit these bounds; changing a bound is a documented behaviour change.
 
+## Session objects v1 (suite `0x0004`)
+
+`lunecrypto::session` (feature `session`, milestone M5) composes PQXDH (Signal, Revision 3,
+`signal.org/docs/specifications/pqxdh`) with the Olm Double Ratchet. This section is the whole
+byte-level definition of its objects: an implementation written from it, the PQXDH specification
+(§2–§3), the Double Ratchet specification (§3.3, §7.1) and the Olm specification
+(`gitlab.matrix.org/matrix-org/olm`, `docs/olm.md`) interoperates with the library. All the
+formats stay 0.x until the M7 freeze; a change after it is a new suite id.
+
+Suite `0x0004` is: PQXDH over X25519, SHA-256 and ML-KEM-1024; Ed25519 + X25519 identities;
+XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0.11.2 with the
+8-byte-MAC configuration. The authentication is Ed25519 and X25519, so it is not post-quantum
+(PQXDH §4.8); the confidentiality of the key agreement is.
+
+Notation: `‖` is concatenation. Integers are big-endian. A *key id* is a `u32`. "Strict Ed25519"
+is RFC 8032 pure Ed25519 with the empty context, verifying with the strict rules (a small-order
+public key or `R`, and a non-canonical `S`, are refused). HKDF is HKDF-SHA-256 (RFC 5869);
+`HKDF(salt, ikm, info, L)` is Extract then Expand; `Expand(prk, info, L)` is Expand alone.
+`X25519(a, B)` is RFC 7748; an all-zero output is an error everywhere it can occur.
+
+### Header and kinds
+
+Every session object starts with the 4-byte header `0x01 ‖ 0x0004 ‖ kind`:
+
+| Kind | Object |
+|---|---|
+| `0x01` | prekey bundle |
+| `0x02` | initial message |
+| `0x03` | normal message |
+| `0x04` | session envelope |
+| `0x05` | account envelope |
+
+Each parser accepts exactly one layout per kind. A wrong version, suite or kind, an unknown type
+or flag byte, a truncation, a trailing byte, or any other length is the single error `Rejected`.
+
+### Encodings
+
+| Name | Bytes | Length |
+|---|---|---|
+| `EncodeEC(P)` | `0x01 ‖ P` (X25519 public key, 32 bytes, RFC 7748) | 33 |
+| `EncodeKEM(K)` | `0x02 ‖ K` (ML-KEM-1024 encapsulation key, FIPS 203, 1568 bytes) | 1569 |
+| `IdentityKey` | `0x03 ‖ ed25519 (32) ‖ x25519 (32)` | 65 |
+| `SignedIdentity` | `IdentityKey ‖ signature (64)` | 129 |
+
+An ML-KEM-1024 *ciphertext* inside an initial message is the raw FIPS 203 ciphertext (1568
+bytes) with no type byte. The ML-KEM-1024 secret key the library stores is the 64-byte seed
+`d ‖ z` (FIPS 203 `KeyGen_internal(d, z)`), as in the table of M2 encodings above.
+
+### Signed messages and derived names
+
+Every signature is strict Ed25519 over a message that starts with a fixed ASCII label (no
+separator, no length prefix):
+
+| Signature | Signer | Message |
+|---|---|---|
+| identity self-signature | the identity's own Ed25519 key | `"lunecrypto-pqxdh-v1 identity" ‖ IdentityKey` |
+| signed prekey | the identity's Ed25519 key | `"lunecrypto-pqxdh-v1 spk" ‖ spk_id (u32) ‖ EncodeEC(SPK)` |
+| PQ prekey | the identity's Ed25519 key | `"lunecrypto-pqxdh-v1 pqpk" ‖ pq_id (u32) ‖ EncodeKEM(PQPK)` |
+
+The one-time prekey `OPK` is not signed, as in PQXDH.
+
+- **Fingerprint**: `SHA-256("lunecrypto-pqxdh-v1 fingerprint" ‖ IdentityKey)`, 32 bytes. It covers
+  the keys only, so a re-signed identity keeps it.
+- **Session id**: `SHA-256("lunecrypto-pqxdh-v1 session" ‖ H)` where `H` is every byte of an
+  initial message before its box (`1743` or `1747` bytes, see below), 32 bytes.
+
+Key ids are `u32`, handed out sequentially from a random offset; a signature covers its id, so a
+substituted id is refused.
+
+### Prekey bundle (kind `0x01`)
+
+Exactly 1872 bytes without a one-time prekey (the *last-resort* bundle) and 1909 with one.
+
+| Offset | Length | Field |
+|---|---|---|
+| 0 | 4 | header `01 00 04 01` |
+| 4 | 65 | `IdentityKey` of Bob |
+| 69 | 64 | identity self-signature |
+| 133 | 4 | `spk_id` |
+| 137 | 33 | `EncodeEC(SPK_B)` (signed prekey) |
+| 170 | 64 | signature over `spk` message |
+| 234 | 4 | `pq_id` |
+| 238 | 1569 | `EncodeKEM(PQPK_B)` |
+| 1807 | 64 | signature over `pqpk` message |
+| 1871 | 1 | `opk_flag`: `0x00` none, `0x01` present; any other value is refused |
+| 1872 | 4 | `opk_id` (only if `opk_flag = 0x01`) |
+| 1876 | 33 | `EncodeEC(OPK_B)` (only if `opk_flag = 0x01`) |
+
+A bundle is accepted only if the three signatures verify under Bob's Ed25519 key. A
+*one-time bundle* carries a fresh `OPK_B` and a fresh one-time `PQPK_B`; a server hands each out
+once. The *last-resort bundle* carries the current signed prekey and the last-resort PQ prekey
+and no `OPK_B`.
+
+### Initial message (kind `0x02`)
+
+| Offset | Length | Field |
+|---|---|---|
+| 0 | 4 | header `01 00 04 02` |
+| 4 | 65 | `IdentityKey` of Alice (`IK_A`) |
+| 69 | 64 | identity self-signature of Alice |
+| 133 | 33 | `EncodeEC(EK_A)`, Alice's ephemeral key |
+| 166 | 1568 | `CT`, the ML-KEM-1024 ciphertext (raw) |
+| 1734 | 4 | `spk_id` of the signed prekey used |
+| 1738 | 4 | `pq_id` of the PQ prekey used |
+| 1742 | 1 | `opk_flag` |
+| 1743 | 4 | `opk_id` (only if `opk_flag = 0x01`) |
+| `H` length | rest | the *initial box* (below), at least 44 bytes (the 43-byte box overhead of AEAD box v1 plus one byte, because an inner Olm message is never empty) |
+
+`H`, the part before the box, is 1743 bytes without and 1747 with an `opk_id`. The
+**initial box** is an AEAD box v1 (above, suite `0x0001`): `01 00 01 ‖ nonce (24) ‖ ciphertext ‖
+tag (16)`, sealed under the key `k0` (below) with the inner Olm message (below) as plaintext, a
+fresh random 24-byte nonce per message, and
+
+```
+caller aad = IK_A ‖ IK_B ‖ EncodeKEM(PQPK_B) ‖ H          (65 + 65 + 1569 + |H| bytes)
+AEAD aad   = 01 00 01 ‖ caller aad                         (the box rule above)
+```
+
+`IK_B` and `PQPK_B` are Bob's own stored values (Alice takes them from the bundle), never the
+sender's copy, which is what binds both identities and the KEM key into the box (PQXDH §4.12).
+
+Until Alice has decrypted a first message from Bob, **every** message she sends is an initial
+message with the same `H` and its own nonce and Olm message, so a lost or late first message does
+not break the session. Bob's session accepts initial messages whose `H` hashes to its session id.
+
+### Normal message (kind `0x03`)
+
+`01 00 04 03 ‖ olm`, where `olm` (at least one byte) is an Olm v1 message (below). After Alice
+has decrypted a message from Bob, both sides send only these.
+
+### Key agreement
+
+Alice picks `EK_A` (X25519) and encapsulates to `PQPK_B`: `(CT, SS) = ML-KEM-1024.Encaps(PQPK_B)`
+with fresh randomness `m` of 32 bytes (FIPS 203; `SS` is 32 bytes). With `IK_A.x` and `IK_B.x` the X25519 halves
+of the identities, `SPK_B` and the optional `OPK_B`:
+
+```
+DH1 = X25519(IK_A.x secret, SPK_B)        DH2 = X25519(EK_A secret, IK_B.x)
+DH3 = X25519(EK_A secret, SPK_B)          DH4 = X25519(EK_A secret, OPK_B)   (only with an OPK)
+SK  = HKDF(salt = 0x00 * 32,
+           ikm  = 0xFF * 32 ‖ DH1 ‖ DH2 ‖ DH3 [‖ DH4] ‖ SS,
+           info = "lunecrypto-pqxdh-v1_CURVE25519_SHA-256_ML-KEM-1024",
+           L = 32)
+k0  = Expand(prk = SK, info = "lunecrypto-pqxdh-v1 initial-aead", 32)
+R   = Expand(prk = SK, info = "lunecrypto-pqxdh-v1 olm-root", 32)
+```
+
+`SK` is used as an HKDF pseudorandom key as it is (no second Extract), and keys nothing itself.
+Bob computes the same values with his secrets (`SPK_B`, `IK_B.x`, `OPK_B`, the PQ secret) and the
+public values in the message. Bob refuses a message whose `EK_A` or `IK_A.x` makes a DH output
+all-zero.
+
+### The ratchet start (Olm `KDF_RK`)
+
+The Double Ratchet is initialised as in the Double Ratchet specification §3.3 (RatchetInitAlice)
+and §7.1 (Bob's signed prekey is his first ratchet key), with Olm's root-key function:
+
+```
+a            Alice's ratchet key pair (X25519), fresh at initiate; a_pub is the "ratchet key" of
+             every Olm message she sends on this chain
+(R1 ‖ C1)  = HKDF(salt = R, ikm = X25519(a secret, SPK_B), info = "OLM_RATCHET", L = 64)
+             R1 = bytes 0..32 (the next root key), C1 = bytes 32..64 (Alice's first chain key)
+```
+
+Bob derives the same `(R1, C1)` as `HKDF(salt = R, ikm = X25519(SPK_B secret, a_pub), …)` when
+the first inner message arrives.
+
+### The inner Olm message
+
+The plaintext of an initial box, and the body of a normal message, is an Olm v1 message with a
+truncated MAC (Olm specification, "Message format", version 3):
+
+| Bytes | Field |
+|---|---|
+| `03` | version (MAC truncated to 8 bytes) |
+| `0A 20` ‖ 32 bytes | the sender's ratchet public key (`a_pub` for Alice's first chain), raw X25519 |
+| `10` ‖ varint | chain index `i`, **always present**, also for 0 (protobuf varint) |
+| `22` ‖ varint length ‖ bytes | ciphertext: AES-256-CBC with PKCS#7 padding |
+| 8 bytes | MAC |
+
+Per message on the chain that starts at `C1` (message `i` uses chain key `C_i`, `C_0 = C1`):
+
+```
+message key M_i = HMAC-SHA256(key = C_i, 0x01)
+C_(i+1)         = HMAC-SHA256(key = C_i, 0x02)
+keys            = HKDF(salt = 0x00 (one byte), ikm = M_i, info = "OLM_KEYS", L = 80)
+                  AES-256 key = keys[0..32], MAC key = keys[32..64], CBC IV = keys[64..80]
+MAC             = HMAC-SHA256(MAC key, every byte of the message before the MAC)[0..8]
+```
+
+Alice's pre-reply messages are chain indexes 0, 1, 2, … on the one ratchet key `a_pub`. The MAC
+size is fixed by the version byte: a message with another version byte is refused (the 32-byte
+MAC variant, version 4, is not part of suite `0x0004`).
+
+### Envelopes (kinds `0x04` and `0x05`)
+
+```
+envelope = header (4, kind 0x05 account / 0x04 session) ‖ AEAD box v1 (suite 0x0001)
+box      = seal(key = the caller's aead::Key, plaintext = inner, caller aad = header)
+```
+
+The AEAD aad is `01 00 01 ‖ header`. `import` refuses a wrong key, any changed byte, an envelope of
+the other kind, and an inner layout that is not exactly the one below. Inner layouts are
+fixed-field, big-endian, with bounded counts; a count over its bound is refused before anything
+is read for it, and no byte may follow the layout. They are canonical: `encode(decode(x)) = x`.
+
+**Account inner layout**
+
+```
+identity_signing (32, Ed25519 seed) ‖ identity_dh (32, X25519 secret) ‖ identity_signature (64)
+‖ next_id (u32)
+‖ gen_count (u16, 1..=4) × [ spk_id (u32) ‖ spk (32, X25519 secret) ‖ spk_signature (64)
+                             ‖ pq_id (u32) ‖ pq_seed (64) ‖ pq_signature (64)
+                             ‖ replay_count (u16, 0..=4096) × ek (32), strictly increasing bytewise ]
+‖ opk_count (u16, 0..=2048) × [ opk_id (u32) ‖ secret (32) ]   ids strictly increasing
+‖ pq_count (u16, 0..=2048)  × [ pq_id (u32) ‖ seed (64) ]       ids strictly increasing
+```
+
+Generations are oldest first; the last is current. The stored `identity_signature` must verify
+over the identity derived from the two secrets. Every id (signed prekey, PQ prekey, one-time
+prekey, one-time PQ prekey) is distinct within the account, and every one is below `next_id`.
+`replay` holds the `EK_A` of every message accepted against that generation's last-resort keys
+alone (no one-time key), the replay mitigation of PQXDH §4.2.
+
+**Session inner layout**
+
+```
+role (u8: 0x01 initiator, 0x02 responder) ‖ k0 (32)
+‖ ad_prefix (1699 = IK_A ‖ IK_B ‖ EncodeKEM(PQPK_B))
+‖ header_len (u16, 1743 or 1747) ‖ H (header_len bytes, the initial message's part before the box)
+‖ pickle_len (u32, at most 1 048 576) ‖ pickle (vodozemac 0.11.2 SessionPickle as JSON)
+```
+
+`H` must parse as an initial message's header whose sender identity is the `IK_A` of `ad_prefix`.
+The peer's identity and the session id are derived from `ad_prefix` and `H`, never stored twice.
+The pickle is vodozemac's own serde format; a different vodozemac version may not read it, which
+is why the version is pinned exactly.
+
+### Details a second implementation needs
+
+Points an independent implementation (the Python reference) had to settle, stated here so nobody
+infers them from the Rust code:
+
+1. **"Strict Ed25519" reject set.** The library verifies with `ed25519-dalek` 3.0.0
+   `verify_strict`: a signature is refused when the point that the public key's or `R`'s 32 bytes
+   decode to has order dividing 8 (one of the eight torsion points), or when `S` is not below the
+   group order `L`. Decoding reduces `y` modulo `p`, so a non-canonical `y` and either sign bit are
+   refused too wherever they decode to such a point. A verifier that refuses libsodium's seven
+   blacklisted encodings with the sign bit ignored refuses a subset; the goldens and the vectors
+   do not separate the two.
+2. **`ek` in the account's replay lists** is a raw X25519 public key of 32 bytes, with no
+   `EncodeEC` type byte.
+3. **Raw secrets are clamped on use.** The `identity_dh`, `spk` and one-time secret fields hold
+   32 bytes exactly as stored; RFC 7748 clamping is applied when the key is used (as every
+   X25519 implementation does), never when it is stored, so the stored bytes need not be clamped.
+4. **The initial box minimum** is 44 bytes: 3 (box header) + 24 (nonce) + 16 (tag) + at least one
+   byte of inner Olm message.
+5. **ML-KEM encapsulation-key check.** `Bundle::parse` checks the bundle's length and its three
+   signatures and stores the PQ prekey's 1568 bytes unread. Alice's `initiate` runs the FIPS 203
+   §7.2 modulus check on it when she encapsulates and refuses a failing key with `Rejected`
+   before drawing any randomness. Bob's own PQ keys come from his stored seeds and need no
+   check.
+6. **The session pickle** inside a session envelope is vodozemac 0.11.2's own serde JSON: an
+   independent implementation can check only that it is a JSON object of the stated length and
+   that the fields around it are right. A different vodozemac version may not read it.
+
+### What a golden pins, and what it cannot
+
+The ratchet crate draws a fresh ratchet key from the operating system whenever an inactive
+ratchet activates, which is each side's first `encrypt` after it has received a message. So:
+
+- **Producer-equal goldens** (`goldens/session_v1.json`): a bundle, the initial messages, and
+  every envelope taken **before** either side's first send after a receive: Bob's account before
+  and after accept, Bob's session after accept and after decrypting a second pre-reply message,
+  Alice's session before she receives. The library produces them byte for byte under `FixedRng`,
+  and `reference/pqxdh_v1.py` recomputes the key agreement and opens every box.
+- **A recorded fixture** (`goldens/session_ratchet_fixture_v1.json`): Bob's first reply, Alice's
+  next message and the envelopes around them. It was recorded once by the real producer and is
+  only ever decrypted; it is never compared with a fresh run, which differs on every run.
+- **Test-only intermediates** (`SK`, `k0`, `R`, `R1`, `C1`, Bob's secrets) are in the first file
+  so an independent implementation can compare its own values. They are test keys, not secrets.
+
+Fields of `session_v1.json` (every value is lowercase hex, except `format`, which is the text
+`session_v1`, and `id`; a `<name>_note` member beside a test key only marks it for the secret
+scanner; a scenario is `one-time`, a bundle with an `OPK`, or `last-resort`, one without):
+
+| Field | Content |
+|---|---|
+| `store_key` | the 32-byte key every envelope in the file is sealed under (`FixedRng`, test key) |
+| `id` | `one-time` or `last-resort` |
+| `bob_seed`, `alice_seed`, `envelope_seed` | the 32-byte `FixedRng` seeds of Bob's account, Alice's account and session, and the envelope nonces (`FixedRng`: block `i` is `SHA-256(seed ‖ i as u64)`; the draw order is the library's, not part of the format) |
+| `bob_identity_key`, `alice_identity_key` | the two `IdentityKey`s (65 bytes) |
+| `bob_fingerprint`, `alice_fingerprint` | their fingerprints (32 bytes) |
+| `bundle` | the bundle Alice started from (1909 or 1872 bytes) |
+| `initial_message_1`, `plaintext_1` | Alice's first initial message and its plaintext |
+| `initial_message_2`, `plaintext_2` | her second initial message, sent before any reply, and its plaintext |
+| `session_id` | the session id (32 bytes), equal for both messages |
+| `bob_account_envelope_before` | Bob's account envelope before he accepted anything |
+| `bob_account_envelope_after_accept` | Bob's account envelope after he accepted `initial_message_1` |
+| `bob_session_envelope_after_accept` | Bob's session envelope right after that accept |
+| `bob_session_envelope_after_second` | Bob's session envelope after he also decrypted `initial_message_2` |
+| `alice_session_envelope_before_receiving` | Alice's session envelope after sending both messages |
+| `bob_identity_dh`, `bob_spk`, `bob_pq_seed`, `bob_opk` | Bob's X25519 identity secret, the secret of the signed prekey the bundle names, the 64-byte ML-KEM seed of its PQ prekey, and the one-time secret (empty for `last-resort`) |
+| `sk`, `k0`, `r`, `r1`, `c1` | `SK`, `k0`, `R`, `R1` and `C1` of the key agreement and ratchet start above |
+
+Fields of `session_ratchet_fixture_v1.json`: `format` (the text `session_ratchet_fixture_v1`); `store_key`; `alice_envelope_before_receiving`
+(Alice's session after sending her first message); `bob_reply` and `reply_plaintext` (Bob's
+first normal message and its plaintext, decryptable by that envelope); `alice_envelope_after_reply`
+(Alice after decrypting it); `alice_next` and `next_plaintext` (Alice's next normal message,
+sent after the previous envelope was taken); `bob_envelope` (Bob's session after sending the
+reply, which decrypts `alice_next`).
+
+The session cross-language file `goldens/session_cross_language_v1.txt` has the line format of
+`cross_language_v1.txt` (header comment of the file) and the ops `session_bundle_identity`,
+`session_identity_fingerprint`, `session_message_session_id`, `session_account_accept`,
+`session_decrypt` and `rt_session`; its header states each op's arguments and expectation.
+Until M5 merges to `main` the two session goldens are unpublished: a confirmed defect in the
+producer may be corrected in place with the user's decision; after the merge, never.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -210,6 +529,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
+| `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
 
-M2 adds no id: its algorithms have no lunecrypto format. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.

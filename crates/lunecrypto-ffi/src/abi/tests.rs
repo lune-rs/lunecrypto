@@ -263,6 +263,132 @@ mod helpers {
     }
 
     #[test]
+    fn bounded_output_protocol() {
+        // D76 B3′: capacity below the bound R → 3 with *out_len = R, buffer untouched.
+        let (s, len, buf) = run(9, |b| {
+            b.require_bound(10)?;
+            b.write(&[1; 4])
+        });
+        assert_eq!((s, len), (3, 10));
+        assert!(buf.iter().all(|&x| x == CANARY));
+        // Success writes n <= R bytes and *out_len = n; the bytes after n stay untouched.
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            b.write(&[1; 4])
+        });
+        assert_eq!((s, len), (0, 4));
+        assert_eq!(&buf[..4], &[1; 4]);
+        assert!(buf[4..].iter().all(|&x| x == CANARY));
+        // n == R is allowed; n == 0 writes nothing.
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            b.write(&[2; 10])
+        });
+        assert_eq!((s, len, buf), (0, 10, vec![2; 10]));
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            b.write(&[])
+        });
+        assert_eq!((s, len), (0, 0));
+        assert!(buf.iter().all(|&x| x == CANARY));
+        // A failure after the check: *out_len = 0, untouched.
+        let (s, len, buf) = run(10, |b| {
+            b.require_bound(10)?;
+            Err(Fail::Lib(Error::Rejected))
+        });
+        assert_eq!((s, len), (1, 0));
+        assert!(buf.iter().all(|&x| x == CANARY));
+        // A bound above isize::MAX is a caller mistake, *out_len = 0.
+        let (s, len, _) = run(10, |b| b.require_bound(isize::MAX.unsigned_abs() + 1));
+        assert_eq!((s, len), (3, 0));
+        // NULL out with R > 0 and a claimed capacity: 3, *out_len = 0.
+        let mut len = 16usize;
+        // SAFETY: `len` is a valid local; NULL `out` is refused before a write.
+        let s = unsafe {
+            with_out(core::ptr::null_mut(), &raw mut len, |b| {
+                b.require_bound(5)?;
+                b.write(&[1; 3])
+            })
+        };
+        assert_eq!((s, len), (3, 0));
+        // The size query: NULL out, capacity 0, answers R.
+        let mut len = 0usize;
+        // SAFETY: as above.
+        let s = unsafe { with_out(core::ptr::null_mut(), &raw mut len, |b| b.require_bound(7)) };
+        assert_eq!((s, len), (3, 7));
+    }
+
+    /// A handle payload that records its drop, to observe `free_handle`.
+    struct Probe<'a>(&'a core::cell::Cell<u32>, u64);
+
+    impl Drop for Probe<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    #[test]
+    fn handle_rules() {
+        use super::super::{free_handle, handle_mut, handle_ref, out_handle, write_handle};
+        let drops = core::cell::Cell::new(0);
+
+        // H1: a NULL handle output is refused before any work.
+        assert_eq!(
+            out_handle::<Probe<'_>>(core::ptr::null_mut()).map(|_| ()),
+            Err(Error::InvalidParameter)
+        );
+        // H1: the output is written only by `write_handle`; until then the caller's value
+        // stays (a sentinel that is never dereferenced).
+        let sentinel = core::ptr::NonNull::<Probe<'_>>::dangling().as_ptr();
+        let mut slot = sentinel;
+        let out = out_handle(&raw mut slot)
+            .map_err(|_| ())
+            .unwrap_or(core::ptr::null_mut());
+        assert!(!out.is_null());
+        assert_eq!(slot, sentinel);
+        // An unaligned output slot (C promises no alignment beyond the caller's own).
+        let mut raw = [0u8; 1 + size_of::<*mut Probe<'_>>()];
+        // Deliberately misaligned: `write_handle` must not assume more than alignment 1.
+        #[allow(clippy::cast_ptr_alignment)]
+        // SAFETY: `raw` has 1 + size_of pointer bytes, so `raw + 1` is in bounds.
+        let misaligned = unsafe { raw.as_mut_ptr().add(1) }.cast::<*mut Probe<'_>>();
+        // SAFETY: `misaligned` is writable for one pointer; `write_handle` writes unaligned.
+        unsafe { write_handle(misaligned, Probe(&drops, 9)) };
+        // SAFETY: the same bytes, read back unaligned.
+        let unaligned = unsafe { core::ptr::read_unaligned(misaligned) };
+        // SAFETY: `out` points at `slot`, a local writable for one pointer.
+        unsafe { write_handle(out, Probe(&drops, 7)) };
+        assert_ne!(slot, sentinel);
+
+        // H4: readers and writers see the value; NULL is refused.
+        // SAFETY: `slot` is a live handle made by `write_handle`, used by this thread only.
+        assert_eq!(unsafe { handle_ref(slot.cast_const()) }.map(|p| p.1), Ok(7));
+        // SAFETY: as above, no other reference is live.
+        if let Ok(p) = unsafe { handle_mut(slot) } {
+            p.1 = 8;
+        }
+        // SAFETY: as above.
+        assert_eq!(unsafe { handle_ref(slot.cast_const()) }.map(|p| p.1), Ok(8));
+        // SAFETY: NULL is refused before any dereference.
+        let null_ref = unsafe { handle_ref::<Probe<'_>>(core::ptr::null()) };
+        assert_eq!(null_ref.map(|_| ()), Err(Error::InvalidParameter));
+        // SAFETY: as above.
+        let null_mut = unsafe { handle_mut::<Probe<'_>>(core::ptr::null_mut()) };
+        assert_eq!(null_mut.map(|_| ()), Err(Error::InvalidParameter));
+
+        // H2: freeing NULL is a no-op; freeing a handle runs its `Drop` exactly once.
+        // SAFETY: NULL is a no-op.
+        unsafe { free_handle::<Probe<'_>>(core::ptr::null_mut()) };
+        assert_eq!(drops.get(), 0);
+        // SAFETY: `slot` and `unaligned` are live handles of `write_handle`, freed once each.
+        unsafe {
+            free_handle(slot);
+            free_handle(unaligned);
+        }
+        assert_eq!(drops.get(), 2);
+    }
+
+    #[test]
     fn wipe_rules() {
         let mut b = [7u8; 9];
         // SAFETY: `b` is writable for 9 bytes.
@@ -3038,7 +3164,16 @@ fn the_header_covers_exactly_the_c4_surface() {
     // D59: the `_with_rng` twins and `rng::*` are not in the bindings; `mac::Key` is a byte
     // string (any length of at least one byte), not a struct.
     let excluded = |p: &str| p.ends_with("_with_rng") || p.starts_with("rng::");
-    let byte_string_types = ["mac::Key", "mac::hmac_sha256::Key"];
+    // `session::Bundle` is bytes in C (a bundle is parsed where it is used), and
+    // `session::Accepted` is the three outputs of `lc_session_account_accept`.
+    let byte_string_types = [
+        "mac::Key",
+        "mac::hmac_sha256::Key",
+        "session::Bundle",
+        "session::Accepted",
+    ];
+    // D76: the session handle is `lc_session_t`, not `lc_session_session_t`.
+    let renamed_types = [("session::Session", "lc_session_t")];
 
     let mut want_functions = std::collections::BTreeSet::new();
     let mut want_types = std::collections::BTreeSet::new();
@@ -3047,6 +3182,8 @@ fn the_header_covers_exactly_the_c4_surface() {
         let flat = path.split("::").map(snake).collect::<Vec<_>>().join("_");
         if last.starts_with(|c: char| c.is_ascii_lowercase()) {
             want_functions.insert(format!("lc_{flat}"));
+        } else if let Some((_, c)) = renamed_types.iter().find(|(p, _)| p == path) {
+            want_types.insert((*c).to_owned());
         } else if !byte_string_types.contains(&path.as_str()) {
             want_types.insert(format!("lc_{flat}_t"));
         }
@@ -3054,6 +3191,37 @@ fn the_header_covers_exactly_the_c4_surface() {
     // D60 extras.
     want_functions.insert("lc_wipe".to_owned());
     want_functions.insert("lc_error_message".to_owned());
+    // D76: the index lists the session types, not their methods. Each method of the facade
+    // (except the `_with_rng` twins, D59) is `lc_session_account_<method>` or
+    // `lc_session_<method>`, plus the handle frees and `Bundle::parse` + `identity_key`.
+    for method in [
+        "generate",
+        "free",
+        "identity_key",
+        "bundles",
+        "last_resort_bundle",
+        "rotate_signed_prekeys",
+        "forget_previous_signed_prekeys",
+        "needs_rotation",
+        "accept",
+        "export",
+        "import",
+    ] {
+        want_functions.insert(format!("lc_session_account_{method}"));
+    }
+    for method in [
+        "initiate",
+        "free",
+        "encrypt",
+        "decrypt",
+        "session_id",
+        "peer_identity",
+        "export",
+        "import",
+    ] {
+        want_functions.insert(format!("lc_session_{method}"));
+    }
+    want_functions.insert("lc_session_bundle_identity_key".to_owned());
 
     let declared = header_functions(&header);
     let have: std::collections::BTreeSet<String> =
@@ -3099,4 +3267,1309 @@ fn the_header_scan_is_checked_on_a_known_input() {
         ),
         vec!["kem::xwing::generate_key".to_owned()]
     );
+}
+
+// ---- session: handles (D76 H1-H4), bounded outputs (B3'), every export ----------------
+
+mod session_abi {
+    use core::ptr::{null, null_mut};
+
+    use lunecrypto::session::{self, Account, Bundle, IdentityKey, Session, TrustedIdentity};
+    use lunecrypto::{Error, aead};
+
+    use super::super::session::*;
+    use super::super::types::*;
+    use super::{CANARY, code};
+
+    /// A pointer value that is never dereferenced: what a constructor must leave untouched.
+    fn sentinel<T>() -> *mut T {
+        core::ptr::NonNull::<T>::dangling().as_ptr()
+    }
+
+    fn account() -> *mut lc_session_account_t {
+        let mut a = null_mut();
+        // SAFETY: `a` is a local pointer slot.
+        assert_eq!(code(unsafe { lc_session_account_generate(&raw mut a) }), 0);
+        assert!(!a.is_null());
+        a
+    }
+
+    fn identity(a: *const lc_session_account_t) -> lc_session_identity_key_t {
+        let mut k = lc_session_identity_key_t { bytes: [0; 65] };
+        assert_eq!(
+            // SAFETY: `a` is a live handle; `k` a local struct.
+            code(unsafe { lc_session_account_identity_key(a, &raw mut k) }),
+            0
+        );
+        k
+    }
+
+    fn bundles(a: *mut lc_session_account_t, n: usize) -> Vec<u8> {
+        let mut out = vec![CANARY; n * LC_SESSION_BUNDLE_LEN];
+        let mut len = out.len();
+        // SAFETY: `a` is a live handle; `out` is writable for `len` bytes.
+        let s = code(unsafe { lc_session_account_bundles(a, n, out.as_mut_ptr(), &raw mut len) });
+        assert_eq!((s, len), (0, out.len()));
+        out
+    }
+
+    /// Initiates through the ABI with an exact-bound buffer; returns the session and the
+    /// message.
+    fn initiate(
+        alice: *const lc_session_account_t,
+        bundle: &[u8],
+        trusted: &lc_session_trusted_identity_t,
+        pt: &[u8],
+    ) -> (*mut lc_session_t, Vec<u8>) {
+        let mut s = null_mut();
+        let mut out = vec![CANARY; pt.len() + LC_SESSION_MESSAGE_MAX_OVERHEAD];
+        let mut len = out.len();
+        // SAFETY: every pointer is valid for its length; outputs are separate locals.
+        let st = code(unsafe {
+            lc_session_initiate(
+                alice,
+                bundle.as_ptr(),
+                bundle.len(),
+                trusted,
+                pt.as_ptr(),
+                pt.len(),
+                &raw mut s,
+                out.as_mut_ptr(),
+                &raw mut len,
+            )
+        });
+        assert_eq!(st, 0);
+        assert!(!s.is_null() && len <= out.len());
+        out.truncate(len);
+        (s, out)
+    }
+
+    struct Accepted {
+        status: i32,
+        session: *mut lc_session_t,
+        peer: lc_session_identity_key_t,
+        len: usize,
+        out: Vec<u8>,
+    }
+
+    fn accept(bob: *mut lc_session_account_t, msg: &[u8], cap: usize) -> Accepted {
+        let mut r = Accepted {
+            status: -1,
+            session: sentinel(),
+            peer: lc_session_identity_key_t {
+                bytes: [CANARY; 65],
+            },
+            len: cap,
+            out: vec![CANARY; cap],
+        };
+        // SAFETY: every pointer is valid for its length; outputs are separate fields.
+        r.status = code(unsafe {
+            lc_session_account_accept(
+                bob,
+                msg.as_ptr(),
+                msg.len(),
+                &raw mut r.session,
+                &raw mut r.peer,
+                r.out.as_mut_ptr(),
+                &raw mut r.len,
+            )
+        });
+        r
+    }
+
+    fn encrypt(s: *mut lc_session_t, pt: &[u8]) -> Vec<u8> {
+        let mut out = vec![CANARY; pt.len() + LC_SESSION_MESSAGE_MAX_OVERHEAD];
+        let mut len = out.len();
+        // SAFETY: `s` is a live handle; `out` is writable for `len` bytes.
+        let st = code(unsafe {
+            lc_session_encrypt(s, pt.as_ptr(), pt.len(), out.as_mut_ptr(), &raw mut len)
+        });
+        assert_eq!(st, 0);
+        assert!(len <= out.len());
+        out.truncate(len);
+        out
+    }
+
+    fn decrypt(s: *mut lc_session_t, msg: &[u8], cap: usize) -> (i32, usize, Vec<u8>) {
+        let mut out = vec![CANARY; cap];
+        let mut len = cap;
+        // SAFETY: `s` is a live handle; `out` is writable for `len` bytes.
+        let st = code(unsafe {
+            lc_session_decrypt(s, msg.as_ptr(), msg.len(), out.as_mut_ptr(), &raw mut len)
+        });
+        (st, len, out)
+    }
+
+    /// Exports through `f` with a two-call size query; returns the envelope.
+    fn export_with<H>(
+        h: *const H,
+        key: &lc_aead_key_t,
+        f: unsafe extern "C" fn(*const H, *const lc_aead_key_t, *mut u8, *mut usize) -> i32,
+    ) -> Vec<u8> {
+        let mut len = 0usize;
+        // SAFETY: the size query: NULL `out` with capacity 0.
+        assert_eq!(code(unsafe { f(h, key, null_mut(), &raw mut len) }), 3);
+        assert!(len > 0);
+        let r = len;
+        let mut out = vec![CANARY; r - 1];
+        let mut short = r - 1;
+        assert_eq!(
+            // SAFETY: `out` is writable for `short` bytes.
+            code(unsafe { f(h, key, out.as_mut_ptr(), &raw mut short) }),
+            3
+        );
+        assert_eq!(short, r, "a short capacity reports R");
+        assert!(out.iter().all(|&b| b == CANARY));
+        let mut out = vec![CANARY; r + 3];
+        let mut len = out.len();
+        assert_eq!(
+            // SAFETY: `out` is writable for `len` bytes.
+            code(unsafe { f(h, key, out.as_mut_ptr(), &raw mut len) }),
+            0
+        );
+        assert_eq!(len, r, "R is stable for an unchanged handle");
+        assert!(out[r..].iter().all(|&b| b == CANARY));
+        out.truncate(r);
+        out
+    }
+
+    /// The inner layout of an envelope (header || box with aad = header): equal inners
+    /// mean equal state, whatever nonce each export drew.
+    fn inner(envelope: &[u8], key: &lc_aead_key_t) -> Vec<u8> {
+        let k = aead::Key::from_bytes(key.bytes);
+        aead::open(&k, &envelope[4..], &envelope[..4])
+            .map(|p| p.expose_secret().to_vec())
+            .unwrap_or_default()
+    }
+
+    fn store_key() -> lc_aead_key_t {
+        lc_aead_key_t { bytes: [0x42; 32] }
+    }
+
+    fn account_state(a: *const lc_session_account_t) -> Vec<u8> {
+        let key = store_key();
+        let state = inner(&export_with(a, &key, lc_session_account_export), &key);
+        assert!(!state.is_empty());
+        state
+    }
+
+    #[test]
+    fn constants_and_layouts_match_the_facade() -> Result<(), Error> {
+        use core::mem::{align_of, size_of};
+        assert_eq!(
+            size_of::<lc_session_identity_key_t>(),
+            LC_SESSION_IDENTITY_KEY_LEN
+        );
+        assert_eq!(
+            size_of::<lc_session_fingerprint_t>(),
+            LC_SESSION_FINGERPRINT_LEN
+        );
+        assert_eq!(size_of::<lc_session_id_t>(), LC_SESSION_ID_LEN);
+        assert_eq!(align_of::<lc_session_identity_key_t>(), 1);
+        let mut bob = Account::generate()?;
+        assert_eq!(
+            bob.identity_key().as_bytes().len(),
+            LC_SESSION_IDENTITY_KEY_LEN
+        );
+        assert!(
+            bob.bundles(3)?
+                .iter()
+                .all(|b| b.len() == LC_SESSION_BUNDLE_LEN)
+        );
+        assert_eq!(
+            bob.last_resort_bundle().len(),
+            LC_SESSION_LAST_RESORT_BUNDLE_LEN
+        );
+        assert!(bob.bundles(LC_SESSION_MAX_BUNDLES).is_ok());
+        assert_eq!(
+            bob.bundles(LC_SESSION_MAX_BUNDLES + 1).map(|_| ()),
+            Err(Error::InvalidParameter)
+        );
+        // The overhead constant is the sum the docs state.
+        assert_eq!(
+            LC_SESSION_MESSAGE_MAX_OVERHEAD,
+            1747 + LC_AEAD_OVERHEAD + 81
+        );
+        assert_eq!(
+            format!("{:?}", lc_session_identity_key_t { bytes: [1; 65] }),
+            "lc_session_identity_key_t(..)"
+        );
+        Ok(())
+    }
+
+    /// B3': every message is within its bound, for initial and normal messages, with and
+    /// without a one-time prekey, at every padding boundary and with long plaintexts (the
+    /// ciphertext-length varint grows), and with a chain index past one varint byte.
+    #[test]
+    fn messages_stay_within_the_bound() -> Result<(), Error> {
+        let alice = Account::generate()?;
+        let mut bob = Account::generate()?;
+        let one_time = Bundle::parse(&bob.bundles(1)?[0])?;
+        let last_resort = Bundle::parse(&bob.last_resort_bundle())?;
+        let trusted = TrustedIdentity::from_verified(*one_time.identity_key());
+        let lengths: Vec<usize> = (0..=48)
+            .chain([255, 256, 1000, 16_383, 16_384, 70_000])
+            .collect();
+        for bundle in [&one_time, &last_resort] {
+            let (mut a, first) = Session::initiate(&alice, bundle, &trusted, b"x")?;
+            assert!(first.len() <= 1 + LC_SESSION_MESSAGE_MAX_OVERHEAD);
+            for &n in &lengths {
+                let pt = vec![7u8; n];
+                let m = a.encrypt(&pt)?;
+                assert!(
+                    m.len() <= n + LC_SESSION_MESSAGE_MAX_OVERHEAD,
+                    "initial, {n}"
+                );
+            }
+        }
+        // Normal messages on both sides, chain index past 127 (a two-byte varint).
+        let (mut a, first) = Session::initiate(&alice, &one_time, &trusted, b"x")?;
+        let mut b = bob.accept(&first)?.session;
+        for i in 0..200usize {
+            let m = b.encrypt(&vec![1u8; i % 40])?;
+            assert!(m.len() <= i % 40 + LC_SESSION_MESSAGE_MAX_OVERHEAD);
+            assert!(
+                m.len() <= i % 40 + 85,
+                "a normal message adds at most 85 bytes"
+            );
+            let p = a.decrypt(&m)?;
+            assert!(
+                p.expose_secret().len() < m.len(),
+                "a plaintext is shorter than its message"
+            );
+        }
+        for &n in &lengths {
+            let m = a.encrypt(&vec![2u8; n])?;
+            assert!(m.len() <= n + 85, "normal, {n}");
+            assert!(b.decrypt(&m)?.expose_secret().len() < m.len());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn handle_lifecycle_and_null_frees() {
+        // H2: freeing NULL is a no-op for both handle types.
+        // SAFETY: NULL is a no-op.
+        unsafe {
+            lc_session_account_free(null_mut());
+            lc_session_free(null_mut());
+        }
+        // H1: a NULL handle output is refused, nothing is made.
+        // SAFETY: NULL is refused before any work.
+        assert_eq!(code(unsafe { lc_session_account_generate(null_mut()) }), 3);
+        let a = account();
+        let b = account();
+        assert_ne!(a, b, "distinct handles (H3)");
+        assert_ne!(identity(a), identity(b));
+        // SAFETY: `a` and `b` are live handles, freed once each.
+        unsafe {
+            lc_session_account_free(a);
+            lc_session_account_free(b);
+        }
+    }
+
+    #[test]
+    fn null_handles_and_structs_are_refused() {
+        let mut k = lc_session_identity_key_t {
+            bytes: [CANARY; 65],
+        };
+        let mut id = lc_session_id_t {
+            bytes: [CANARY; 32],
+        };
+        let mut flag = true;
+        let mut len = 64usize;
+        let mut buf = [CANARY; 64];
+        // SAFETY: every NULL handle or struct is refused before any dereference; the other
+        // pointers are valid locals.
+        unsafe {
+            assert_eq!(code(lc_session_account_identity_key(null(), &raw mut k)), 3);
+            assert_eq!(
+                code(lc_session_account_rotate_signed_prekeys(null_mut())),
+                3
+            );
+            assert_eq!(
+                code(lc_session_account_forget_previous_signed_prekeys(null_mut())),
+                3
+            );
+            assert_eq!(
+                code(lc_session_account_needs_rotation(null(), &raw mut flag)),
+                3
+            );
+            assert_eq!(code(lc_session_session_id(null(), &raw mut id)), 3);
+            assert_eq!(code(lc_session_peer_identity(null(), &raw mut k)), 3);
+            assert_eq!(
+                code(lc_session_account_bundles(
+                    null_mut(),
+                    1,
+                    buf.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+            len = 64;
+            assert_eq!(
+                code(lc_session_account_last_resort_bundle(
+                    null(),
+                    buf.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+            len = 64;
+            assert_eq!(
+                code(lc_session_encrypt(
+                    null_mut(),
+                    null(),
+                    0,
+                    buf.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            len = 64;
+            assert_eq!(
+                code(lc_session_decrypt(
+                    null_mut(),
+                    buf.as_ptr(),
+                    4,
+                    buf.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            let key = store_key();
+            len = 64;
+            assert_eq!(
+                code(lc_session_account_export(
+                    null(),
+                    &raw const key,
+                    buf.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            len = 64;
+            assert_eq!(
+                code(lc_session_export(
+                    null(),
+                    &raw const key,
+                    buf.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+        }
+        assert!(buf.iter().all(|&b| b == CANARY));
+        assert!(k.bytes.iter().all(|&b| b == CANARY) && id.bytes.iter().all(|&b| b == CANARY));
+        assert!(flag, "needs_rotation output untouched");
+
+        let a = account();
+        // SAFETY: `a` is live; NULL struct outputs are refused before any write.
+        unsafe {
+            assert_eq!(code(lc_session_account_identity_key(a, null_mut())), 3);
+            assert_eq!(code(lc_session_account_needs_rotation(a, null_mut())), 3);
+            assert_eq!(code(lc_session_account_needs_rotation(a, &raw mut flag)), 0);
+            assert!(!flag);
+            assert_eq!(code(lc_session_account_rotate_signed_prekeys(a)), 0);
+            assert_eq!(
+                code(lc_session_account_forget_previous_signed_prekeys(a)),
+                0
+            );
+            lc_session_account_free(a);
+        }
+    }
+
+    #[test]
+    fn bundles_buffer_protocol() {
+        let a = account();
+        let r = 2 * LC_SESSION_BUNDLE_LEN;
+        let before = account_state(a);
+        // Short capacity: R, untouched, account unchanged (no key drawn).
+        let mut out = vec![CANARY; r];
+        let mut len = r - 1;
+        // SAFETY: `out` is writable for `len` bytes.
+        let s = code(unsafe { lc_session_account_bundles(a, 2, out.as_mut_ptr(), &raw mut len) });
+        assert_eq!((s, len), (3, r));
+        assert!(out.iter().all(|&b| b == CANARY));
+        assert_eq!(account_state(a), before);
+        // The size query.
+        let mut len = 0usize;
+        // SAFETY: NULL `out` with capacity 0.
+        let s = code(unsafe { lc_session_account_bundles(a, 2, null_mut(), &raw mut len) });
+        assert_eq!((s, len), (3, r));
+        // NULL out with a claimed capacity: 3, *out_len = 0.
+        let mut len = r;
+        // SAFETY: NULL `out` is refused before a write.
+        let s = code(unsafe { lc_session_account_bundles(a, 2, null_mut(), &raw mut len) });
+        assert_eq!((s, len), (3, 0));
+        // NULL out_len.
+        // SAFETY: NULL `out_len` is refused before anything is touched.
+        let s = code(unsafe { lc_session_account_bundles(a, 2, out.as_mut_ptr(), null_mut()) });
+        assert_eq!(s, 3);
+        // n out of range: 3 with *out_len = 0, account unchanged; n huge never overflows.
+        for n in [0, LC_SESSION_MAX_BUNDLES + 1, usize::MAX] {
+            let mut len = r;
+            // SAFETY: `out` is writable for `len` bytes.
+            let s =
+                code(unsafe { lc_session_account_bundles(a, n, out.as_mut_ptr(), &raw mut len) });
+            assert_eq!((s, len), (3, 0), "n = {n}");
+        }
+        assert!(out.iter().all(|&b| b == CANARY));
+        assert_eq!(account_state(a), before);
+        // Success: exactly R, each bundle parses and carries the account's identity.
+        let joined = bundles(a, 2);
+        let id = identity(a);
+        for chunk in joined.chunks(LC_SESSION_BUNDLE_LEN) {
+            let mut k = lc_session_identity_key_t { bytes: [0; 65] };
+            // SAFETY: `chunk` is readable; `k` a local.
+            let s = code(unsafe {
+                lc_session_bundle_identity_key(chunk.as_ptr(), chunk.len(), &raw mut k)
+            });
+            assert_eq!(s, 0);
+            assert_eq!(k, id);
+        }
+        assert_ne!(account_state(a), before, "the one-time keys were stored");
+        // The last-resort bundle: exact R, short capacity reports it.
+        let mut out = vec![CANARY; LC_SESSION_LAST_RESORT_BUNDLE_LEN];
+        let mut len = out.len() - 1;
+        // SAFETY: `out` is writable for `len` bytes.
+        let s = code(unsafe {
+            lc_session_account_last_resort_bundle(a, out.as_mut_ptr(), &raw mut len)
+        });
+        assert_eq!((s, len), (3, LC_SESSION_LAST_RESORT_BUNDLE_LEN));
+        assert!(out.iter().all(|&b| b == CANARY));
+        let mut len = out.len();
+        // SAFETY: as above.
+        let s = code(unsafe {
+            lc_session_account_last_resort_bundle(a, out.as_mut_ptr(), &raw mut len)
+        });
+        assert_eq!((s, len), (0, LC_SESSION_LAST_RESORT_BUNDLE_LEN));
+        assert!(Bundle::parse(&out).is_ok());
+        // SAFETY: `a` is live, freed once.
+        unsafe { lc_session_account_free(a) };
+    }
+
+    #[test]
+    fn identities_fingerprints_and_session_ids() -> Result<(), Error> {
+        let a = account();
+        let id = identity(a);
+        let mut fp = lc_session_fingerprint_t { bytes: [0; 32] };
+        assert_eq!(
+            // SAFETY: valid locals.
+            code(unsafe { lc_session_identity_fingerprint(&raw const id, &raw mut fp) }),
+            0
+        );
+        let key = IdentityKey::from_bytes(&id.bytes)?;
+        assert_eq!(fp.bytes, session::identity_fingerprint(&key));
+        // A wrong type byte is Rejected and the output untouched; NULLs are 3.
+        let mut bad = id;
+        bad.bytes[0] = 0x02;
+        let mut out = lc_session_fingerprint_t {
+            bytes: [CANARY; 32],
+        };
+        // SAFETY: valid locals; NULL is refused before any access.
+        unsafe {
+            assert_eq!(
+                code(lc_session_identity_fingerprint(
+                    &raw const bad,
+                    &raw mut out
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_identity_fingerprint(null(), &raw mut out)),
+                3
+            );
+            assert_eq!(
+                code(lc_session_identity_fingerprint(&raw const id, null_mut())),
+                3
+            );
+        }
+        assert!(out.bytes.iter().all(|&b| b == CANARY));
+
+        // Bundle identity: a flipped byte is Rejected; NULL with a length is 3; empty is 1.
+        let mut bundle = bundles(a, 1);
+        let mut k = lc_session_identity_key_t {
+            bytes: [CANARY; 65],
+        };
+        bundle[10] ^= 1;
+        // SAFETY: `bundle` is readable; `k` a local; NULL with a length is refused.
+        unsafe {
+            assert_eq!(
+                code(lc_session_bundle_identity_key(
+                    bundle.as_ptr(),
+                    bundle.len(),
+                    &raw mut k
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_bundle_identity_key(null(), 5, &raw mut k)),
+                3
+            );
+            assert_eq!(
+                code(lc_session_bundle_identity_key(null(), 0, &raw mut k)),
+                1
+            );
+            assert_eq!(
+                code(lc_session_bundle_identity_key(
+                    bundle.as_ptr(),
+                    bundle.len(),
+                    null_mut()
+                )),
+                3
+            );
+        }
+        assert!(k.bytes.iter().all(|&b| b == CANARY));
+        bundle[10] ^= 1;
+
+        // Session ids: the message's id equals both sessions' ids; a normal message is 1.
+        let alice = account();
+        let (s, first) = initiate(alice, &bundle, &id, b"hi");
+        let mut mid = lc_session_id_t { bytes: [0; 32] };
+        let mut sid = lc_session_id_t { bytes: [1; 32] };
+        let mut peer = lc_session_identity_key_t { bytes: [0; 65] };
+        // SAFETY: valid pointers; `s` is live.
+        unsafe {
+            assert_eq!(
+                code(lc_session_message_session_id(
+                    first.as_ptr(),
+                    first.len(),
+                    &raw mut mid
+                )),
+                0
+            );
+            assert_eq!(code(lc_session_session_id(s, &raw mut sid)), 0);
+            assert_eq!(code(lc_session_peer_identity(s, &raw mut peer)), 0);
+            assert_eq!(code(lc_session_session_id(s, null_mut())), 3);
+            assert_eq!(code(lc_session_peer_identity(s, null_mut())), 3);
+            assert_eq!(
+                code(lc_session_message_session_id(
+                    first.as_ptr(),
+                    first.len(),
+                    null_mut()
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_session_message_session_id(null(), 1, &raw mut mid)),
+                3
+            );
+        }
+        assert_eq!(mid, sid);
+        assert_eq!(peer, id);
+        assert_eq!(Some(mid.bytes), session::message_session_id(&first).ok());
+        let r = accept(a, &first, first.len());
+        assert_eq!(r.status, 0);
+        let b = r.session;
+        let mut bid = lc_session_id_t { bytes: [2; 32] };
+        // SAFETY: `b` is live.
+        assert_eq!(code(unsafe { lc_session_session_id(b, &raw mut bid) }), 0);
+        assert_eq!(bid, sid);
+        let reply = encrypt(b, b"normal");
+        let mut untouched = lc_session_id_t {
+            bytes: [CANARY; 32],
+        };
+        assert_eq!(
+            // SAFETY: `reply` is readable.
+            code(unsafe {
+                lc_session_message_session_id(reply.as_ptr(), reply.len(), &raw mut untouched)
+            }),
+            1
+        );
+        assert!(untouched.bytes.iter().all(|&x| x == CANARY));
+        // SAFETY: live handles, freed once each.
+        unsafe {
+            lc_session_free(s);
+            lc_session_free(b);
+            lc_session_account_free(a);
+            lc_session_account_free(alice);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn initiate_rules() {
+        let alice = account();
+        let bob = account();
+        let bundle = bundles(bob, 1);
+        let trusted = identity(bob);
+        let pt = b"first message";
+        let r = pt.len() + LC_SESSION_MESSAGE_MAX_OVERHEAD;
+        let call = |a: *const lc_session_account_t,
+                    bundle: &[u8],
+                    t: *const lc_session_trusted_identity_t,
+                    s: *mut *mut lc_session_t,
+                    out: *mut u8,
+                    len: *mut usize| {
+            // SAFETY: the test passes valid pointers or the NULLs under test.
+            code(unsafe {
+                lc_session_initiate(
+                    a,
+                    bundle.as_ptr(),
+                    bundle.len(),
+                    t,
+                    pt.as_ptr(),
+                    pt.len(),
+                    s,
+                    out,
+                    len,
+                )
+            })
+        };
+        let mut out = vec![CANARY; r];
+        // Short capacity: R reported, the handle slot and buffer untouched.
+        let mut s = sentinel();
+        let mut len = r - 1;
+        assert_eq!(
+            call(
+                alice,
+                &bundle,
+                &raw const trusted,
+                &raw mut s,
+                out.as_mut_ptr(),
+                &raw mut len
+            ),
+            3
+        );
+        assert_eq!((len, s), (r, sentinel()));
+        assert!(out.iter().all(|&b| b == CANARY));
+        // Rejections: a flipped bundle, an untrusted identity, a malformed trusted key.
+        let mut flipped = bundle.clone();
+        flipped[100] ^= 1;
+        let other = identity(alice);
+        let mut malformed = trusted;
+        malformed.bytes[0] = 0;
+        for (b, t) in [
+            (&flipped, &trusted),
+            (&bundle, &other),
+            (&bundle, &malformed),
+        ] {
+            let mut len = r;
+            assert_eq!(
+                call(alice, b, t, &raw mut s, out.as_mut_ptr(), &raw mut len),
+                1
+            );
+            assert_eq!((len, s), (0, sentinel()));
+        }
+        assert!(out.iter().all(|&b| b == CANARY));
+        // NULLs: account, trusted, session slot, out_len, out with capacity.
+        let mut len = r;
+        assert_eq!(
+            call(
+                null(),
+                &bundle,
+                &raw const trusted,
+                &raw mut s,
+                out.as_mut_ptr(),
+                &raw mut len
+            ),
+            3
+        );
+        let mut len = r;
+        assert_eq!(
+            call(
+                alice,
+                &bundle,
+                null(),
+                &raw mut s,
+                out.as_mut_ptr(),
+                &raw mut len
+            ),
+            3
+        );
+        let mut len = r;
+        assert_eq!(
+            call(
+                alice,
+                &bundle,
+                &raw const trusted,
+                null_mut(),
+                out.as_mut_ptr(),
+                &raw mut len
+            ),
+            3
+        );
+        assert_eq!(
+            call(
+                alice,
+                &bundle,
+                &raw const trusted,
+                &raw mut s,
+                out.as_mut_ptr(),
+                null_mut()
+            ),
+            3
+        );
+        let mut len = r;
+        assert_eq!(
+            call(
+                alice,
+                &bundle,
+                &raw const trusted,
+                &raw mut s,
+                null_mut(),
+                &raw mut len
+            ),
+            3
+        );
+        assert_eq!((len, s), (0, sentinel()));
+        // A plaintext length near usize::MAX overflows R: 3 before any work.
+        let mut len = r;
+        // SAFETY: the length is refused before any read of `pt`.
+        let st = code(unsafe {
+            lc_session_initiate(
+                alice,
+                bundle.as_ptr(),
+                bundle.len(),
+                &raw const trusted,
+                pt.as_ptr(),
+                usize::MAX - 10,
+                &raw mut s,
+                out.as_mut_ptr(),
+                &raw mut len,
+            )
+        });
+        assert_eq!((st, len, s), (3, 0, sentinel()));
+        // In place: the message overwrites the buffer that held the plaintext (B5).
+        let mut buf = vec![0u8; r];
+        buf[..pt.len()].copy_from_slice(pt);
+        let mut len = r;
+        let base = buf.as_mut_ptr();
+        // SAFETY: `base` is readable for `pt.len()` and writable for `r` bytes.
+        let st = code(unsafe {
+            lc_session_initiate(
+                alice,
+                bundle.as_ptr(),
+                bundle.len(),
+                &raw const trusted,
+                base,
+                pt.len(),
+                &raw mut s,
+                base,
+                &raw mut len,
+            )
+        });
+        assert_eq!(st, 0);
+        assert!(len <= r && s != sentinel());
+        let got = accept(bob, &buf[..len], len);
+        assert_eq!(got.status, 0);
+        assert_eq!(&got.out[..got.len], pt);
+        // SAFETY: live handles, freed once each.
+        unsafe {
+            lc_session_free(s);
+            lc_session_free(got.session);
+            lc_session_account_free(alice);
+            lc_session_account_free(bob);
+        }
+    }
+
+    /// Accept is all-or-nothing through the ABI: on every failure the account's export is
+    /// unchanged (inner layout equality), the handle slot keeps its value and the outputs
+    /// are untouched.
+    #[test]
+    fn accept_leaves_the_account_unchanged_on_failure() {
+        let alice = account();
+        let bob = account();
+        let bundle = bundles(bob, 1);
+        let (s, first) = initiate(alice, &bundle, &identity(bob), b"hello bob");
+        let before = account_state(bob);
+
+        let unchanged = |r: &Accepted, status: i32, len: usize| {
+            assert_eq!(r.status, status);
+            assert_eq!(r.len, len);
+            assert_eq!(
+                r.session,
+                sentinel(),
+                "H1: the slot keeps the caller's value"
+            );
+            assert!(r.peer.bytes.iter().all(|&b| b == CANARY));
+            assert!(r.out.iter().all(|&b| b == CANARY));
+        };
+        // Short capacity: R = message_len reported before any work.
+        let r = accept(bob, &first, first.len() - 1);
+        unchanged(&r, 3, first.len());
+        assert_eq!(account_state(bob), before);
+        // Every byte position class altered: Rejected, account unchanged.
+        for i in [0, 3, 4, 200, 1700, first.len() - 20, first.len() - 1] {
+            let mut m = first.clone();
+            m[i] ^= 1;
+            let r = accept(bob, &m, m.len());
+            unchanged(&r, 1, 0);
+            assert_eq!(account_state(bob), before, "byte {i}");
+        }
+        for m in [&first[..first.len() - 1], &[][..], &first[..10]] {
+            let r = accept(bob, m, first.len());
+            unchanged(&r, 1, 0);
+        }
+        assert_eq!(account_state(bob), before);
+        // NULLs: session slot, peer, out_len, account, message with a length.
+        let mut out = vec![CANARY; first.len()];
+        let mut peer = lc_session_identity_key_t {
+            bytes: [CANARY; 65],
+        };
+        let mut slot = sentinel();
+        let mut len = first.len();
+        // SAFETY: valid pointers or the NULLs under test, each refused before any work.
+        unsafe {
+            assert_eq!(
+                code(lc_session_account_accept(
+                    bob,
+                    first.as_ptr(),
+                    first.len(),
+                    null_mut(),
+                    &raw mut peer,
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+            len = first.len();
+            assert_eq!(
+                code(lc_session_account_accept(
+                    bob,
+                    first.as_ptr(),
+                    first.len(),
+                    &raw mut slot,
+                    null_mut(),
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_session_account_accept(
+                    bob,
+                    first.as_ptr(),
+                    first.len(),
+                    &raw mut slot,
+                    &raw mut peer,
+                    out.as_mut_ptr(),
+                    null_mut()
+                )),
+                3
+            );
+            len = first.len();
+            assert_eq!(
+                code(lc_session_account_accept(
+                    null_mut(),
+                    first.as_ptr(),
+                    first.len(),
+                    &raw mut slot,
+                    &raw mut peer,
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            len = first.len();
+            assert_eq!(
+                code(lc_session_account_accept(
+                    bob,
+                    null(),
+                    4,
+                    &raw mut slot,
+                    &raw mut peer,
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+        }
+        assert_eq!(slot, sentinel());
+        assert!(out.iter().all(|&b| b == CANARY) && peer.bytes.iter().all(|&b| b == CANARY));
+        assert_eq!(account_state(bob), before);
+
+        // Success, in place (B5): the plaintext overwrites the message buffer.
+        let mut buf = first.clone();
+        let mut len = buf.len();
+        let mut b = sentinel();
+        let (base, n) = (buf.as_mut_ptr(), buf.len());
+        // SAFETY: `base` is readable and writable for `n` bytes; the other outputs are locals.
+        let st = code(unsafe {
+            lc_session_account_accept(bob, base, n, &raw mut b, &raw mut peer, base, &raw mut len)
+        });
+        assert_eq!(st, 0);
+        assert_eq!(&buf[..len], b"hello bob");
+        assert_eq!(peer, identity(alice));
+        assert_ne!(b, sentinel());
+        assert_ne!(
+            account_state(bob),
+            before,
+            "the one-time keys were consumed"
+        );
+        // A replay is refused and changes nothing.
+        let after = account_state(bob);
+        let r = accept(bob, &first, first.len());
+        unchanged(&r, 1, 0);
+        assert_eq!(account_state(bob), after);
+        // SAFETY: live handles, freed once each.
+        unsafe {
+            lc_session_free(s);
+            lc_session_free(b);
+            lc_session_account_free(alice);
+            lc_session_account_free(bob);
+        }
+    }
+
+    #[test]
+    fn encrypt_decrypt_rules_and_round_trip() {
+        let alice = account();
+        let bob = account();
+        let bundle = bundles(bob, 1);
+        let (a, first) = initiate(alice, &bundle, &identity(bob), b"one");
+        let second = encrypt(a, b"two");
+        let got = accept(bob, &second, second.len());
+        assert_eq!(got.status, 0);
+        assert_eq!(&got.out[..got.len], b"two");
+        let b = got.session;
+        // Decrypt: short capacity reports R = message_len with the session unchanged, so the
+        // same message still decrypts afterwards.
+        let (st, len, out) = decrypt(b, &first, first.len() - 1);
+        assert_eq!((st, len), (3, first.len()));
+        assert!(out.iter().all(|&x| x == CANARY));
+        let (st, len, out) = decrypt(b, &first, first.len());
+        assert_eq!((st, &out[..len]), (0, &b"one"[..]));
+        assert!(
+            out[len..].iter().all(|&x| x == CANARY),
+            "B3': only n bytes written"
+        );
+        // A replay and a flipped message: 1, *out_len = 0, untouched.
+        let (st, len, out) = decrypt(b, &first, first.len());
+        assert_eq!((st, len), (1, 0));
+        assert!(out.iter().all(|&x| x == CANARY));
+        // Encrypt: short capacity reports R and leaves the session unchanged.
+        let pt = b"reply";
+        let r = pt.len() + LC_SESSION_MESSAGE_MAX_OVERHEAD;
+        let mut out = vec![CANARY; r];
+        let mut len = r - 1;
+        // SAFETY: `out` is writable for `len` bytes.
+        let st = code(unsafe {
+            lc_session_encrypt(b, pt.as_ptr(), pt.len(), out.as_mut_ptr(), &raw mut len)
+        });
+        assert_eq!((st, len), (3, r));
+        assert!(out.iter().all(|&x| x == CANARY));
+        // NULL plaintext with length 0 is the empty plaintext; with a length it is 3.
+        let mut len = r;
+        // SAFETY: NULL with length 0 is never read; NULL with a length is refused.
+        unsafe {
+            assert_eq!(
+                code(lc_session_encrypt(
+                    b,
+                    null(),
+                    0,
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                0
+            );
+            let empty = out[..len].to_vec();
+            let (st, n, _) = decrypt(a, &empty, empty.len());
+            assert_eq!((st, n), (0, 0));
+            len = r;
+            assert_eq!(
+                code(lc_session_encrypt(
+                    b,
+                    null(),
+                    3,
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+            len = r;
+            assert_eq!(
+                code(lc_session_encrypt(
+                    b,
+                    pt.as_ptr(),
+                    usize::MAX,
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+        }
+        // A reply, decrypted in place (B5), then a partially overlapping decrypt.
+        let reply = encrypt(b, pt);
+        let mut buf = reply.clone();
+        let mut len = buf.len();
+        let (base, n) = (buf.as_mut_ptr(), buf.len());
+        // SAFETY: `base` is readable and writable for `n` bytes.
+        let st = code(unsafe { lc_session_decrypt(a, base, n, base, &raw mut len) });
+        assert_eq!((st, &buf[..len]), (0, &pt[..]));
+        let next = encrypt(a, b"overlap");
+        let mut buf = vec![0u8; next.len() + 1];
+        buf[1..].copy_from_slice(&next);
+        let mut len = next.len();
+        let base = buf.as_mut_ptr();
+        // SAFETY: the message is at `base + 1`, the output at `base`; both in bounds.
+        let st =
+            code(unsafe { lc_session_decrypt(b, base.add(1), next.len(), base, &raw mut len) });
+        assert_eq!((st, &buf[..len]), (0, &b"overlap"[..]));
+        // A flipped normal message: 1, untouched.
+        let mut bad = encrypt(b, b"x");
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        let (st, len, mut out) = decrypt(a, &bad, bad.len());
+        assert_eq!((st, len), (1, 0));
+        assert!(out.iter().all(|&x| x == CANARY));
+        // SAFETY: NULL `out_len`, then NULL `out` with a claimed capacity.
+        unsafe {
+            assert_eq!(
+                code(lc_session_decrypt(
+                    a,
+                    bad.as_ptr(),
+                    bad.len(),
+                    out.as_mut_ptr(),
+                    null_mut()
+                )),
+                3
+            );
+            let mut len = bad.len();
+            assert_eq!(
+                code(lc_session_decrypt(
+                    a,
+                    bad.as_ptr(),
+                    bad.len(),
+                    null_mut(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+        }
+        // SAFETY: live handles, freed once each.
+        unsafe {
+            lc_session_free(a);
+            lc_session_free(b);
+            lc_session_account_free(alice);
+            lc_session_account_free(bob);
+        }
+    }
+
+    #[test]
+    fn export_import_rules() {
+        let alice = account();
+        let bob = account();
+        let bundle = bundles(bob, 1);
+        let (a, first) = initiate(alice, &bundle, &identity(bob), b"hi");
+        let key = store_key();
+        // Account and session: the size query, a short capacity, R stable.
+        let account_env = export_with(bob, &key, lc_session_account_export);
+        let session_env = export_with(a, &key, lc_session_export);
+        // Import: a restored account accepts the message; a restored session continues.
+        let mut restored = sentinel();
+        assert_eq!(
+            // SAFETY: valid pointers.
+            code(unsafe {
+                lc_session_account_import(
+                    &raw const key,
+                    account_env.as_ptr(),
+                    account_env.len(),
+                    &raw mut restored,
+                )
+            }),
+            0
+        );
+        assert_ne!(restored, sentinel());
+        assert_eq!(account_state(restored), account_state(bob));
+        let got = accept(restored, &first, first.len());
+        assert_eq!((got.status, &got.out[..got.len]), (0, &b"hi"[..]));
+        let mut a2 = sentinel();
+        assert_eq!(
+            // SAFETY: valid pointers.
+            code(unsafe {
+                lc_session_import(
+                    &raw const key,
+                    session_env.as_ptr(),
+                    session_env.len(),
+                    &raw mut a2,
+                )
+            }),
+            0
+        );
+        let m = encrypt(a2, b"again");
+        let (st, len, out) = decrypt(got.session, &m, m.len());
+        assert_eq!((st, &out[..len]), (0, &b"again"[..]));
+        // Failures: wrong key, flipped byte, the other kind, empty, NULL: slot untouched.
+        let wrong = lc_aead_key_t { bytes: [0x43; 32] };
+        let mut flipped = account_env.clone();
+        flipped[20] ^= 1;
+        let mut slot = sentinel();
+        let mut session_slot = sentinel();
+        // SAFETY: valid pointers or the NULLs under test.
+        unsafe {
+            assert_eq!(
+                code(lc_session_account_import(
+                    &raw const wrong,
+                    account_env.as_ptr(),
+                    account_env.len(),
+                    &raw mut slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_account_import(
+                    &raw const key,
+                    flipped.as_ptr(),
+                    flipped.len(),
+                    &raw mut slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_account_import(
+                    &raw const key,
+                    session_env.as_ptr(),
+                    session_env.len(),
+                    &raw mut slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_account_import(
+                    &raw const key,
+                    null(),
+                    0,
+                    &raw mut slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_account_import(
+                    &raw const key,
+                    null(),
+                    9,
+                    &raw mut slot
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_session_account_import(
+                    null(),
+                    account_env.as_ptr(),
+                    account_env.len(),
+                    &raw mut slot
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_session_account_import(
+                    &raw const key,
+                    account_env.as_ptr(),
+                    account_env.len(),
+                    null_mut()
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_session_import(
+                    &raw const wrong,
+                    session_env.as_ptr(),
+                    session_env.len(),
+                    &raw mut session_slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_import(
+                    &raw const key,
+                    account_env.as_ptr(),
+                    account_env.len(),
+                    &raw mut session_slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_import(
+                    &raw const key,
+                    null(),
+                    0,
+                    &raw mut session_slot
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_session_import(
+                    null(),
+                    session_env.as_ptr(),
+                    session_env.len(),
+                    &raw mut session_slot
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_session_import(
+                    &raw const key,
+                    session_env.as_ptr(),
+                    session_env.len(),
+                    null_mut()
+                )),
+                3
+            );
+            // Export with a NULL key, and NULL out_len.
+            let mut len = 4096usize;
+            let mut out = vec![CANARY; 4096];
+            assert_eq!(
+                code(lc_session_account_export(
+                    bob,
+                    null(),
+                    out.as_mut_ptr(),
+                    &raw mut len
+                )),
+                3
+            );
+            assert_eq!(len, 0);
+            assert_eq!(
+                code(lc_session_export(
+                    a,
+                    &raw const key,
+                    out.as_mut_ptr(),
+                    null_mut()
+                )),
+                3
+            );
+            assert!(out.iter().all(|&x| x == CANARY));
+        }
+        assert_eq!((slot, session_slot), (sentinel(), sentinel()));
+        // The Rust facade opens what the ABI exported.
+        let k = aead::Key::from_bytes(key.bytes);
+        assert!(Account::import(&k, &account_env).is_ok());
+        assert!(Session::import(&k, &session_env).is_ok());
+        // SAFETY: live handles, freed once each.
+        unsafe {
+            lc_session_free(a);
+            lc_session_free(a2);
+            lc_session_free(got.session);
+            lc_session_account_free(restored);
+            lc_session_account_free(alice);
+            lc_session_account_free(bob);
+        }
+    }
+
+    /// Facade and ABI interoperate: a facade initiator, an ABI responder, and back.
+    #[test]
+    fn the_abi_and_the_facade_interoperate() -> Result<(), Error> {
+        let alice = Account::generate()?;
+        let bob = account();
+        let bundle = Bundle::parse(&bundles(bob, 1))?;
+        let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
+        let (mut a, first) = Session::initiate(&alice, &bundle, &trusted, b"from rust")?;
+        let got = accept(bob, &first, first.len());
+        assert_eq!((got.status, &got.out[..got.len]), (0, &b"from rust"[..]));
+        assert_eq!(&got.peer.bytes, alice.identity_key().as_bytes());
+        let reply = encrypt(got.session, b"from the abi");
+        assert_eq!(a.decrypt(&reply)?.expose_secret(), b"from the abi");
+        // SAFETY: live handles, freed once each.
+        unsafe {
+            lc_session_free(got.session);
+            lc_session_account_free(bob);
+        }
+        Ok(())
+    }
 }

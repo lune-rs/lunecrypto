@@ -11,6 +11,12 @@ license.workspace = true
 lunecrypto-core.workspace = true
 lunecrypto-backend-rustcrypto.workspace = true
 subtle.workspace = true
+# The session crate is std and pulls the ratchet crate, so it is behind a feature, off by default
+# (D79). The bindings and the testkit turn it on.
+lunecrypto-session = { workspace = true, optional = true }
+
+[features]
+session = ["dep:lunecrypto-session"]
 
 [dev-dependencies]
 lunecrypto-testkit.workspace = true
@@ -81,6 +87,21 @@ path = "../../examples/inject-randomness/rust/main.rs"
 [[example]]
 name = "secrets-and-errors"
 path = "../../examples/secrets-and-errors/rust/main.rs"
+
+[[example]]
+name = "publish-prekeys"
+path = "../../examples/publish-prekeys/rust/main.rs"
+required-features = ["session"]
+
+[[example]]
+name = "start-session"
+path = "../../examples/start-session/rust/main.rs"
+required-features = ["session"]
+
+[[example]]
+name = "store-sessions"
+path = "../../examples/store-sessions/rust/main.rs"
+required-features = ["session"]
 
 [lints]
 workspace = true

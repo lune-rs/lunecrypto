@@ -11,6 +11,7 @@
 //	lunecrypto/go/kem       key encapsulation (kem/xwing, kem/mlkem768, kem/mlkem1024)
 //	lunecrypto/go/kex       key exchange (kex/x25519)
 //	lunecrypto/go/sealed    sealed boxes (encrypt to a public key)
+//	lunecrypto/go/session   end-to-end sessions (PQXDH, then the Double Ratchet)
 //
 // The module is a thin layer over the C ABI of the static library (cgo lives in the
 // internal/ffi package only): it never makes a cryptographic decision, draws randomness only

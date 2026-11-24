@@ -38,12 +38,15 @@ reported by crates.io for that version.
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
+| `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README was not read separately. Not verified elsewhere. | in use |
+| `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-24). The audit report was not read, so its date, version and scope are not verified; the `low-level-api` constructor lunecrypto uses is not shown to be covered by it. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | JavaScript interop for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.2.130, read 2026-11-24). Not verified elsewhere. | in use |
 | `js-sys` | 0.3.107 | MIT OR Apache-2.0 | JavaScript built-in types (`Uint8Array`, `Error`) for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.3.107, read 2026-11-24). Not verified elsewhere. | in use |
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-21). | in use |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`, also tooling in `xtask` and the testkit); not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.154, read 2026-11-24). Not verified elsewhere. | in use |
 <!-- deps-table:end -->
 
 The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This brings in `hpke`'s DHKEM(X25519) code, which lunecrypto does not expose, plus `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suite does not use).
@@ -183,13 +186,91 @@ version and scope are not verified. The `low-level-api` constructors that this c
 uses (`Session::from_root_key_material`; `from_root_key_material_inbound` is listed under
 "Unreleased" in https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-21) postdate the 2022 audit
 (roadmap assumption, the report's date was taken from its title only: not verified), so they
-are not shown to be covered by it. vodozemac is not a dependency yet (milestone M5); this
-section says what the exception will cover.
+are not shown to be covered by it. vodozemac 0.11.2 is a dependency of `lunecrypto-session`
+(row above); its public API is `lunecrypto::session` (feature `session`), described in the next
+section.
+
+## Sessions: PQXDH and the Double Ratchet (M5)
+
+`lunecrypto::session` (feature `session`; C `lc_session_*`; Go `session`; JavaScript
+`SessionAccount`, `Session`) starts a conversation with PQXDH (Signal, Revision 3) and runs it with
+vodozemac's Olm Double Ratchet. The key agreement, its bundle and message formats, the key
+schedule into vodozemac and the prekey store are lunecrypto's own composition under the D12
+exception above. **That composition is unaudited, has had no independent review, and is 0.x until
+the M7 freeze** (a format change after it is a new suite id). It rests on lunecrypto's own X25519,
+ML-KEM-1024, HKDF-SHA-256, Ed25519 and XChaCha20-Poly1305 (rows above, with their statuses) and
+on vodozemac for the ratchet. The byte-level definition is in [formats](formats.md), suite
+`0x0004`. What it gives and what it does not:
+
+- **Confidentiality of the key agreement is post-quantum; authentication is not.** The shared
+  secret mixes X25519 and ML-KEM-1024, so recording traffic now and breaking X25519 later does
+  not reveal it. Identities and bundle signatures are Ed25519 and X25519: a quantum adversary who
+  breaks them can impersonate a party in a new conversation, though not read past ones (PQXDH
+  §4.8). The ratchet after the first message is classical (X25519, Olm).
+- **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
+  inside it. A server can substitute its own bundle unless the initiator compares the identity
+  fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
+  `TrustedIdentity` for that reason, and the rules page says when to.
+
+The deviations from the specifications, each a decision of the milestone:
+
+- **Two-key identities (D24).** PQXDH specifies XEdDSA, signing with the X25519 identity key.
+  lunecrypto uses an Ed25519 signing key and an X25519 key under one 65-byte identity, which also
+  avoids the key reuse that the specification's own proof excludes. Cost: no wire interoperability
+  with Signal's bundles (not a goal). No new primitive was written for it.
+- **Olm's `KDF_RK` is copied (D25).** No vodozemac release has the receiver-side constructor for a
+  PQXDH start (it is merged upstream but unreleased). Bob's accept builds an Olm session from
+  the PQXDH-derived root key with a placeholder chain, and Alice runs one Olm `KDF_RK` step
+  herself (HKDF-SHA-256, info `OLM_RATCHET`) before handing the result to vodozemac. That is the
+  published Double Ratchet initialisation (Revision 4 §3.3, §7.1) with Olm's KDF, but lunecrypto's
+  copy of Olm's KDF is valid for vodozemac 0.11.2 only. vodozemac is pinned exactly, the round-trip
+  tests and the goldens fail on drift, and every vodozemac bump re-runs the premise probes and the
+  reference. Bob's placeholder chain never leaves `accept`.
+- **An 8-byte Olm MAC (D67).** The ratchet runs vodozemac's default Olm v1 configuration (AES-256-CBC,
+  HMAC-SHA-256 truncated to 8 bytes, as all of Matrix does): an online forgery succeeds with
+  probability 2^-64 per attempt. The 32-byte `version_2` is behind vodozemac's
+  `experimental-session-config` feature and is not used. The initial box keeps a full 16-byte tag.
+- **Replay of last-resort messages is bounded, not free (D73).** A message to a one-time bundle
+  spends its one-time keys and cannot be replayed. A message to the last-resort bundle uses no
+  one-time key, so the account records its ephemeral key and refuses a repeat (PQXDH §4.2), at
+  most 4096 entries per signed prekey. When the set is full such messages are refused until
+  `rotate_signed_prekeys`, and `needs_rotation()` says so: a peer can therefore use up the
+  last-resort capacity, which is a denial of service traded against unbounded storage and
+  against replay. Keep one-time bundles in stock and rotate.
+- **Randomness is not fully injectable (D75, hard rule 7 exception).** lunecrypto draws every
+  identity, prekey, ephemeral key and nonce from the injected `Rng`. vodozemac draws each ratchet
+  key itself, from `rand::rng()`, whenever a ratchet activates: each side's first `encrypt` after
+  it has received. That cannot be replaced without patching vodozemac, which D12 forbids. So a
+  session's replies are not reproducible in a test, in any language.
+- **The golden boundary (D80).** `session_v1.json` pins bytes up to either side's first send after
+  a receive, and an independent Python implementation recomputes the key agreement and opens
+  every box. Replies and everything after them are pinned only by a fixture recorded once by the
+  real producer and checked by decrypting it, never by comparing a fresh run. The part of the
+  ratchet after the first reply therefore has no producer-equal vector.
+- **Persistence is atomic only if you make it so.** An account and a session export to encrypted
+  envelopes (formats, kinds `0x04` and `0x05`) under a key you hold. `accept` changes the account
+  in memory; if the export is not stored before the plaintext is acted on, a crash lets the same
+  message be accepted again, and an older export brings back spent one-time keys or repeats
+  session keys. The library has no storage callback; the requirement is in the docs of `accept`
+  and `export` and in the rules page.
+- **Message bytes are not canonical.** The ratchet crate checks its MAC over the fields it
+  re-encodes, so an inserted unknown field still decrypts (it adds no plaintext and no forgery).
+  Use your own message ids. Out-of-order delivery is limited by vodozemac: at most 40 skipped
+  message keys are kept and a gap above 2000 is refused.
+- **The session pickle is vodozemac's JSON.** A different vodozemac version may not read it; the
+  exact pin is part of the format.
+
+The bindings add no cryptography to this: C, Go and JavaScript call the same facade module and
+copy every secret output from zeroizing types. Byte inputs differ: the JavaScript binding copies
+each one into a zeroizing buffer in wasm memory, while C and Go read the caller's buffer in place
+(the caller owns that memory and wipes it; see [bindings](bindings.md)). What they
+add is handle management (see [bindings](bindings.md)): a double free or a use after free in C is
+undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes made.
 
 ## Duplicate hpke (D23)
 
-vodozemac 0.11.2 depends on `hpke` 0.14.1 while lunecrypto pins `hpke` 0.15.1. When vodozemac
-is added (M5), `deny.toml` gets one `bans.skip` entry for `hpke@0.14.1`, as vodozemac's
-transitive dependency only; advisory and license checks still run on both versions. The skip is
-dropped when the vodozemac release that M5 pins depends on `hpke` 0.15. Until then `deny.toml`
-has no skip.
+vodozemac 0.11.2 depends on `hpke` 0.14.1 while lunecrypto pins `hpke` 0.15.1, so two versions
+of `hpke` are in the graph (one row each in the table above). `deny.toml` has one `bans.skip`
+entry for `hpke@0.14.1`, as vodozemac's transitive dependency only; advisory and license checks
+still run on both versions. The skip is dropped when the vodozemac release that lunecrypto pins
+depends on `hpke` 0.15. lunecrypto never calls vodozemac's HPKE module.

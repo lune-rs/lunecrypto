@@ -897,3 +897,357 @@ fn ids_are_unique_per_op_and_the_count_is_what_the_runners_assert() -> TestResul
     println!("cases: {}", lines.len());
     Ok(())
 }
+
+// ---- The session file (D78) ------------------------------------------------------------------
+
+mod session_file {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use lunecrypto::Error;
+    use lunecrypto::aead;
+    use lunecrypto::session::{
+        Account, Bundle, IdentityKey, Session, TrustedIdentity, identity_fingerprint,
+        message_session_id,
+    };
+    use lunecrypto_testkit::cross_language;
+
+    use super::{TestResult, abbreviate, bytes, check_line, expect_bytes, non_comment_lines};
+
+    fn committed() -> Result<String, String> {
+        let path = cross_language::session_path();
+        std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    #[test]
+    fn the_session_file_is_what_the_library_writes() -> TestResult {
+        let text = committed()?;
+        let regenerated = cross_language::generate_session()?;
+        assert!(
+            regenerated == text,
+            "the library no longer produces the committed session file (a format change, hard rule 9: bump the version; before M5 merges D81 applies)"
+        );
+        assert!(
+            cross_language::generate_session()? == regenerated,
+            "two runs of the producer differ"
+        );
+        assert!(
+            text.len() <= 2 * 1024 * 1024,
+            "the file is {} bytes",
+            text.len()
+        );
+        assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn every_line_obeys_the_line_rule() -> TestResult {
+        let text = committed()?;
+        for (number, line) in text.lines().enumerate() {
+            check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
+        }
+        assert!(!non_comment_lines(&text).is_empty());
+        Ok(())
+    }
+
+    fn status(expect: &str, got: Result<(), Error>) -> TestResult {
+        let got = match got {
+            Ok(()) => "OK".to_string(),
+            Err(e) => format!("ERR:{}", e.code()),
+        };
+        if got == expect {
+            Ok(())
+        } else {
+            Err(format!("expected {expect}, got {got}"))
+        }
+    }
+
+    fn store_key(token: &str) -> Result<aead::Key, Error> {
+        aead::Key::try_from_slice(&bytes(token).map_err(|_| Error::Rejected)?)
+    }
+
+    /// The Rust runner's own dispatcher for the session ops (the producer's is
+    /// `cross_language::execute_session`).
+    fn run_line(line: &str) -> TestResult {
+        let tokens: Vec<&str> = line.split(' ').collect();
+        let [op, _id, args @ .., expect] = tokens.as_slice() else {
+            return Err("fewer than three tokens".to_string());
+        };
+        let (op, expect) = (*op, *expect);
+        let want = |n: usize| -> TestResult {
+            if args.len() == n {
+                Ok(())
+            } else {
+                Err(format!("{op}: {} arguments, want {n}", args.len()))
+            }
+        };
+        let arg = |i: usize| -> Result<Vec<u8>, String> {
+            bytes(
+                args.get(i)
+                    .ok_or_else(|| format!("{op}: missing argument {i}"))?,
+            )
+        };
+        match op {
+            "session_bundle_identity" => {
+                want(1)?;
+                expect_bytes(
+                    expect,
+                    Bundle::parse(&arg(0)?).map(|b| b.identity_key().as_bytes().to_vec()),
+                )
+            }
+            "session_identity_fingerprint" => {
+                want(1)?;
+                expect_bytes(
+                    expect,
+                    IdentityKey::from_bytes(&arg(0)?).map(|k| identity_fingerprint(&k).to_vec()),
+                )
+            }
+            "session_message_session_id" => {
+                want(1)?;
+                expect_bytes(expect, message_session_id(&arg(0)?).map(|id| id.to_vec()))
+            }
+            "session_account_accept" => {
+                want(3)?;
+                let (envelope, message) = (arg(0)?, arg(2)?);
+                let key = store_key(args.get(1).copied().unwrap_or_default());
+                expect_bytes(
+                    expect,
+                    key.and_then(|key| Account::import(&key, &envelope))
+                        .and_then(|mut account| account.accept(&message))
+                        .map(|a| a.plaintext.expose_secret().to_vec()),
+                )
+            }
+            "session_decrypt" => {
+                want(3)?;
+                let (envelope, message) = (arg(0)?, arg(2)?);
+                let key = store_key(args.get(1).copied().unwrap_or_default());
+                expect_bytes(
+                    expect,
+                    key.and_then(|key| Session::import(&key, &envelope))
+                        .and_then(|mut session| session.decrypt(&message))
+                        .map(|p| p.expose_secret().to_vec()),
+                )
+            }
+            "rt_session" => {
+                want(1)?;
+                if expect != "OK" {
+                    return Err(format!("a round trip expects OK, not {expect}"));
+                }
+                status(expect, round_trip(&arg(0)?))
+            }
+            other => Err(format!("unknown op `{other}`")),
+        }
+    }
+
+    /// The round trip of the header, over the operating system's randomness.
+    fn round_trip(plaintext: &[u8]) -> Result<(), Error> {
+        let reject = || Error::Rejected;
+        let alice = Account::generate()?;
+        let mut bob = Account::generate()?;
+        let bundles = bob.bundles(2)?;
+        let bundle = Bundle::parse(bundles.first().ok_or_else(reject)?)?;
+        let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
+        let (mut alice_session, first) = Session::initiate(&alice, &bundle, &trusted, plaintext)?;
+        let second = alice_session.encrypt(b"second")?;
+        let third = alice_session.encrypt(b"third")?;
+        // Bob accepts the last message, then decrypts the other two in reverse order.
+        let accepted = bob.accept(&third)?;
+        if accepted.plaintext.expose_secret() != b"third" || accepted.peer != *alice.identity_key()
+        {
+            return Err(reject());
+        }
+        let mut bob_session = accepted.session;
+        if bob_session.decrypt(&second)?.expose_secret() != b"second"
+            || bob_session.decrypt(&first)?.expose_secret() != plaintext
+        {
+            return Err(reject());
+        }
+        if bob_session.session_id() != alice_session.session_id() {
+            return Err(reject());
+        }
+        if bob.accept(&third).is_ok() {
+            return Err(reject());
+        }
+        let mut reply = bob_session.encrypt(b"reply")?;
+        if alice_session.decrypt(&reply)?.expose_secret() != b"reply" {
+            return Err(reject());
+        }
+        if let Some(last) = reply.last_mut() {
+            *last ^= 1;
+        }
+        if alice_session.decrypt(&reply).map(|_| ()) != Err(Error::Rejected) {
+            return Err(reject());
+        }
+        // Export and import everything under a fresh key; the restored sessions continue.
+        let key = aead::generate_key()?;
+        let mut alice_session = Session::import(&key, &alice_session.export(&key)?)?;
+        let mut bob_session = Session::import(&key, &bob_session.export(&key)?)?;
+        let bob = Account::import(&key, &bob.export(&key)?)?;
+        let to_bob = alice_session.encrypt(b"ping")?;
+        if bob_session.decrypt(&to_bob)?.expose_secret() != b"ping" {
+            return Err(reject());
+        }
+        let to_alice = bob_session.encrypt(b"pong")?;
+        if alice_session.decrypt(&to_alice)?.expose_secret() != b"pong" {
+            return Err(reject());
+        }
+        let mut bob = bob;
+        if bob.accept(&first).is_ok() {
+            return Err(reject());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_rust_runner_runs_every_case() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut ran = 0usize;
+        let mut failures = Vec::new();
+        for line in &lines {
+            match run_line(line) {
+                Ok(()) => ran += 1,
+                Err(e) => {
+                    let name: Vec<&str> = line.split(' ').take(2).collect();
+                    failures.push(format!("{}: {e}", name.join(" ")));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} case(s) failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+        assert_eq!(ran, lines.len(), "ran {ran} of {} cases", lines.len());
+        println!("session cases: {}", lines.len());
+        Ok(())
+    }
+
+    fn op_of(line: &str) -> &str {
+        line.split(' ').next().unwrap_or_default()
+    }
+
+    fn expect_of(line: &str) -> &str {
+        line.rsplit(' ').next().unwrap_or_default()
+    }
+
+    /// The instrument checks: the runner must fail on an unknown op, a wrong token count, a
+    /// wrong expectation and a wrong code.
+    #[test]
+    fn the_runner_fails_on_what_it_must() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let first_of = |op: &str, ok: bool| -> Result<&str, String> {
+            lines
+                .iter()
+                .copied()
+                .find(|l| l.split(' ').next() == Some(op) && expect_of(l).starts_with("ERR:") != ok)
+                .ok_or_else(|| format!("no `{op}` line"))
+        };
+        let good = first_of("session_message_session_id", true)?;
+        run_line(good)?;
+        assert!(
+            run_line(&good.replacen(
+                "session_message_session_id",
+                "session_message_session_ie",
+                1
+            ))
+            .is_err()
+        );
+        assert!(run_line(&format!("{good} aa")).is_err());
+        assert!(run_line("session_message_session_id only-two").is_err());
+        let mut wrong: Vec<&str> = good.split(' ').collect();
+        wrong.pop();
+        wrong.push("00");
+        assert!(run_line(&wrong.join(" ")).is_err());
+        // A line that must fail must not pass when it says OK-looking bytes or another code.
+        let failing = first_of("session_account_accept", false)?;
+        run_line(failing)?;
+        let mut tokens: Vec<&str> = failing.split(' ').collect();
+        tokens.pop();
+        tokens.push("ERR:3");
+        assert!(
+            run_line(&tokens.join(" ")).is_err(),
+            "a matching line must not pass with another code"
+        );
+        tokens.pop();
+        tokens.push("00");
+        assert!(run_line(&tokens.join(" ")).is_err());
+        // An op of the first file is unknown here, and a round trip needs OK.
+        assert!(run_line("hash_sha256_digest id 00 00").is_err());
+        assert!(run_line("rt_session id 00 ERR:1").is_err());
+        assert!(run_line("rt_session id OK").is_err());
+        // A line the producer would never write: the runner computes, it does not trust.
+        let positive = first_of("session_account_accept", true)?;
+        let mut tokens: Vec<&str> = positive.split(' ').collect();
+        tokens.pop();
+        tokens.push("ERR:1");
+        assert!(run_line(&tokens.join(" ")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn every_op_appears_and_every_failing_op_has_an_error_case() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+        for line in &lines {
+            *count.entry(op_of(line)).or_default() += 1;
+            if expect_of(line).starts_with("ERR:") {
+                *errors.entry(op_of(line)).or_default() += 1;
+            }
+        }
+        let known: BTreeSet<&str> = cross_language::SESSION_OPS.iter().copied().collect();
+        assert_eq!(known.len(), cross_language::SESSION_OPS.len());
+        let present: BTreeSet<&str> = count.keys().copied().collect();
+        assert_eq!(present, known, "the file's ops differ from SESSION_OPS");
+        let header: String = text
+            .lines()
+            .filter(|l| l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for op in &known {
+            assert!(header.contains(op), "the header does not document `{op}`");
+        }
+        for op in known.iter().filter(|op| !op.starts_with("rt_")) {
+            assert!(
+                errors.get(op).copied().unwrap_or(0) > 0,
+                "`{op}` has no ERR case"
+            );
+        }
+        // Every ERR is code 1 (Rejected); positive cases of every deterministic op exist.
+        for line in &lines {
+            let expect = expect_of(line);
+            if let Some(code) = expect.strip_prefix("ERR:") {
+                assert_eq!(code, "1", "{}", abbreviate(line));
+            }
+        }
+        for op in known.iter().filter(|op| !op.starts_with("rt_")) {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| op_of(l) == *op && !expect_of(l).starts_with("ERR:")),
+                "`{op}` has no positive case"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ids_are_unique_per_op_and_the_count_matches() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut seen = BTreeSet::new();
+        for line in &lines {
+            let mut tokens = line.split(' ');
+            let key = (
+                tokens.next().unwrap_or_default(),
+                tokens.next().unwrap_or_default(),
+            );
+            assert!(seen.insert(key), "{} {} appears twice", key.0, key.1);
+        }
+        assert_eq!(seen.len(), lines.len());
+        Ok(())
+    }
+}

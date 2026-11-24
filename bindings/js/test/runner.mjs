@@ -403,6 +403,127 @@ function rtKexX25519(lc) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Sessions (the session vector file, D78)
+// ---------------------------------------------------------------------------------------
+
+/** The ops of the session vector file; everything else belongs to the primitives file. */
+export const isSessionOp = (op) => op === 'rt_session' || op.startsWith('session_');
+
+function sessionBundleIdentity(lc) {
+  return (c) => {
+    want(c, 1);
+    const bundle = bytesArg(c, 0);
+    withKeys((own) => {
+      expectBytes(c, attempt(c, () => own(own(lc.SessionBundle.parse(bundle)).identityKey()).toBytes()));
+    });
+  };
+}
+
+function sessionIdentityFingerprint(lc) {
+  return (c) => {
+    want(c, 1);
+    const bytes = bytesArg(c, 0);
+    withKeys((own) => {
+      expectBytes(c, attempt(c, () => lc.sessionIdentityFingerprint(own(lc.SessionIdentityKey.fromBytes(bytes)))));
+    });
+  };
+}
+
+function sessionMessageSessionId(lc) {
+  return (c) => {
+    want(c, 1);
+    expectBytes(c, attempt(c, () => lc.sessionMessageSessionId(bytesArg(c, 0))));
+  };
+}
+
+function sessionAccountAccept(lc) {
+  return (c) => {
+    want(c, 3);
+    const envelope = bytesArg(c, 0);
+    const message = bytesArg(c, 2);
+    withKeys((own) => {
+      const key = fixedKey(c, own, lc.XChaCha20Poly1305Key, 1);
+      expectBytes(c, attempt(c, () => {
+        const account = own(lc.SessionAccount.import(key, envelope));
+        const accepted = account.accept(message);
+        own(accepted.session);
+        own(accepted.peer);
+        return accepted.plaintext;
+      }));
+    });
+  };
+}
+
+function sessionDecrypt(lc) {
+  return (c) => {
+    want(c, 3);
+    const envelope = bytesArg(c, 0);
+    const message = bytesArg(c, 2);
+    withKeys((own) => {
+      const key = fixedKey(c, own, lc.XChaCha20Poly1305Key, 1);
+      expectBytes(c, attempt(c, () => own(lc.Session.import(key, envelope)).decrypt(message)));
+    });
+  };
+}
+
+function expectPlain(c, what, got, want) {
+  if (!equal(got, want)) throw fail(c, `${what}: the plaintext differs`);
+}
+
+/** The round trip the vector file describes: the line names only the plaintext. */
+function rtSession(lc) {
+  return (c) => {
+    want(c, 1);
+    const pt = bytesArg(c, 0);
+    if (c.expect !== 'OK') throw fail(c, `a round trip expects OK, not ${c.expect}`);
+    withKeys((own) => {
+      const alice = own(needOk(c, 'generate alice', () => lc.SessionAccount.generate()));
+      const bob = own(needOk(c, 'generate bob', () => lc.SessionAccount.generate()));
+      const bundles = needOk(c, 'bundles', () => bob.bundles(2));
+      if (bundles.length !== 2 || bundles.some((b) => b.length !== 1909)) throw fail(c, 'two bundles of 1909 bytes expected');
+      const bundle = own(needOk(c, 'parse bundle', () => lc.SessionBundle.parse(bundles[0])));
+      // The runner plays the out-of-band check: Alice trusts the bundle's identity.
+      const trusted = own(bundle.identityKey());
+      const started = needOk(c, 'initiate', () => lc.Session.initiate(alice, bundle, trusted, pt));
+      const as = own(started.session);
+      const first = started.message;
+      const second = needOk(c, 'encrypt second', () => as.encrypt(encoder.encode('second')));
+      const third = needOk(c, 'encrypt third', () => as.encrypt(encoder.encode('third')));
+      // Bob accepts the last, then decrypts the other two in reverse order.
+      const accepted = needOk(c, 'accept', () => bob.accept(third));
+      const bs = own(accepted.session);
+      const peer = own(accepted.peer);
+      const aliceKey = own(alice.identityKey());
+      if (!equal(accepted.plaintext, encoder.encode('third'))) throw fail(c, 'accept gave the wrong plaintext');
+      if (!equal(peer.toBytes(), aliceKey.toBytes())) throw fail(c, 'accept gave the wrong peer');
+      expectPlain(c, 'decrypt second', needOk(c, 'decrypt second', () => bs.decrypt(second)), encoder.encode('second'));
+      expectPlain(c, 'decrypt first', needOk(c, 'decrypt first', () => bs.decrypt(first)), pt);
+      const ida = as.id();
+      const idb = bs.id();
+      if (!equal(ida, idb)) throw fail(c, 'the session ids differ');
+      if (!equal(needOk(c, 'message session id', () => lc.sessionMessageSessionId(first)), ida)) {
+        throw fail(c, 'the message session id differs from the session id');
+      }
+      needRejected(c, 'a second accept', () => bob.accept(third));
+      // Bob replies; a one-bit change of the reply is refused.
+      const reply = needOk(c, 'encrypt reply', () => bs.encrypt(encoder.encode('reply')));
+      needRejected(c, 'decrypt of a flipped reply', () => as.decrypt(flipLast(reply)));
+      expectPlain(c, 'decrypt reply', needOk(c, 'decrypt reply', () => as.decrypt(reply)), encoder.encode('reply'));
+      // Export and import everything under a fresh key; the restored copies continue.
+      const key = own(needOk(c, 'store key', () => lc.aeadGenerateKey()));
+      const as2 = own(needOk(c, 'import alice', () => lc.Session.import(key, needOk(c, 'export alice', () => as.export(key)))));
+      const bs2 = own(needOk(c, 'import bob', () => lc.Session.import(key, needOk(c, 'export bob', () => bs.export(key)))));
+      const bob2 = own(needOk(c, 'import bob account', () => lc.SessionAccount.import(key, needOk(c, 'export bob account', () => bob.export(key)))));
+      const ping = needOk(c, 'encrypt ping', () => as2.encrypt(encoder.encode('ping')));
+      expectPlain(c, 'decrypt ping', needOk(c, 'decrypt ping', () => bs2.decrypt(ping)), encoder.encode('ping'));
+      const pong = needOk(c, 'encrypt pong', () => bs2.encrypt(encoder.encode('pong')));
+      expectPlain(c, 'decrypt pong', needOk(c, 'decrypt pong', () => as2.decrypt(pong)), encoder.encode('pong'));
+      needRejected(c, 'the restored account accepting the first message', () => bob2.accept(first));
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------------------
 // The table and the driver
 // ---------------------------------------------------------------------------------------
 
@@ -520,6 +641,12 @@ export function operations(lc) {
     rt_sealed: rtSealed(lc),
     rt_kex: rtKex(lc),
     rt_kex_x25519: rtKexX25519(lc),
+    session_bundle_identity: sessionBundleIdentity(lc),
+    session_identity_fingerprint: sessionIdentityFingerprint(lc),
+    session_message_session_id: sessionMessageSessionId(lc),
+    session_account_accept: sessionAccountAccept(lc),
+    session_decrypt: sessionDecrypt(lc),
+    rt_session: rtSession(lc),
   };
   for (const [suffix, cls, fn, sigLen] of signSuites) {
     ops[`sign${suffix}_verifying_key`] = signVerifyingKey(lc, `${cls}SigningKey`, `${fn}VerifyingKey`);

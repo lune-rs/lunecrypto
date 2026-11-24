@@ -11,7 +11,11 @@
 //! receive (`fill(0)`) once you are done with it. Randomness is always the platform's
 //! generator (`crypto.getRandomValues`). This crate stays under `unsafe_code = "forbid"`.
 //!
-//! The 32 `_with_rng` twins and `rng::*` of the Rust API are not exported (D59).
+//! Sessions (M5) are classes (`SessionAccount`, `Session`, `SessionIdentityKey`, `SessionBundle`)
+//! that keep their state in wasm memory and zeroize it on `free()`.
+//!
+//! The `_with_rng` twins (the 32 of M4 and those of `session`) and `rng::*` of the Rust API are
+//! not exported (D59).
 
 // The wasm_bindgen expansion of the C-style `ErrorCode` enum compares an f64; the lint fires
 // on that generated code (an item-level allow does not reach it) and this crate has no
@@ -34,6 +38,7 @@ mod kex;
 mod mac;
 mod password;
 mod sealed;
+mod session;
 mod sign;
 
 pub use aead::*;
@@ -45,4 +50,5 @@ pub use kex::*;
 pub use mac::*;
 pub use password::*;
 pub use sealed::*;
+pub use session::*;
 pub use sign::*;

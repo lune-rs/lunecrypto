@@ -321,6 +321,61 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/agree-x25519/go/main.go`](../../examples/agree-x25519/go/main.go)
 - **Example (TypeScript):** [`examples/agree-x25519/ts/main.ts`](../../examples/agree-x25519/ts/main.ts)
 
+<a id="publish-prekeys"></a>
+
+## Publish prekey bundles for end-to-end sessions
+
+- **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum; the composition is unaudited.
+- **Items:**
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Bundle`
+  - `lunecrypto::session::IdentityKey`
+  - `lunecrypto::session::TrustedIdentity`
+  - `lunecrypto::session::identity_fingerprint`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `LC_SESSION_LAST_RESORT_BUNDLE_LEN`, `LC_SESSION_MAX_BUNDLES`, `lc_session_account_bundles`, `lc_session_account_forget_previous_signed_prekeys`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_last_resort_bundle`, `lc_session_account_needs_rotation`, `lc_session_account_rotate_signed_prekeys`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_fingerprint_t`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_trusted_identity_t`
+- **Go:** `session.Account`, `session.Bundle`, `session.BundleLen`, `session.FingerprintLen`, `session.GenerateAccount`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.IdentityKeyFromBytes`, `session.IdentityKeyLen`, `session.LastResortBundleLen`, `session.MaxBundles`, `session.ParseBundle`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `SessionAccount`, `SessionBundle`, `SessionIdentityKey`, `sessionIdentityFingerprint`
+- **Example:** [`examples/publish-prekeys/rust/main.rs`](../../examples/publish-prekeys/rust/main.rs)
+- **Example (C):** [`examples/publish-prekeys/c/main.c`](../../examples/publish-prekeys/c/main.c)
+- **Example (Go):** [`examples/publish-prekeys/go/main.go`](../../examples/publish-prekeys/go/main.go)
+- **Example (TypeScript):** [`examples/publish-prekeys/ts/main.ts`](../../examples/publish-prekeys/ts/main.ts)
+
+<a id="start-session"></a>
+
+## Start and run an end-to-end session
+
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`.
+- **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
+- **Items:**
+  - `lunecrypto::session::Session`
+  - `lunecrypto::session::Accepted`
+  - `lunecrypto::session::message_session_id`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `LC_SESSION_ID_LEN`, `LC_SESSION_MESSAGE_MAX_OVERHEAD`, `lc_session_account_accept`, `lc_session_account_bundles`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_decrypt`, `lc_session_encrypt`, `lc_session_fingerprint_t`, `lc_session_free`, `lc_session_id_t`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_initiate`, `lc_session_message_session_id`, `lc_session_peer_identity`, `lc_session_session_id`, `lc_session_t`, `lc_session_trusted_identity_t`
+- **Go:** `session.Accepted`, `session.Account`, `session.Bundle`, `session.GenerateAccount`, `session.IDLen`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.Initiate`, `session.MessageSessionID`, `session.ParseBundle`, `session.Session`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `Session`, `SessionAccepted`, `SessionAccount`, `SessionBundle`, `sessionIdentityFingerprint`, `SessionIdentityKey`, `SessionInitiation`, `sessionMessageSessionId`
+- **Example:** [`examples/start-session/rust/main.rs`](../../examples/start-session/rust/main.rs)
+- **Example (C):** [`examples/start-session/c/main.c`](../../examples/start-session/c/main.c)
+- **Example (Go):** [`examples/start-session/go/main.go`](../../examples/start-session/go/main.go)
+- **Example (TypeScript):** [`examples/start-session/ts/main.ts`](../../examples/start-session/ts/main.ts)
+
+<a id="store-sessions"></a>
+
+## Store accounts and sessions between runs
+
+- **Use when:** A process restarts and must continue its conversations: export the account and each session as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically, after every accept (before acting on the plaintext), encrypt and decrypt. Feature `session`.
+- **Do not use when:** You want the envelope readable by anyone but the key holder, or you would keep several copies of one session: restoring an older copy repeats message keys. The storage key is not managed here.
+- **Items:**
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Session`
+- **C:** `LC_SESSION_BUNDLE_LEN`, `LC_SESSION_FINGERPRINT_LEN`, `LC_SESSION_IDENTITY_KEY_LEN`, `lc_aead_generate_key`, `lc_aead_key_t`, `lc_session_account_accept`, `lc_session_account_bundles`, `lc_session_account_export`, `lc_session_account_free`, `lc_session_account_generate`, `lc_session_account_identity_key`, `lc_session_account_import`, `lc_session_account_t`, `lc_session_bundle_identity_key`, `lc_session_decrypt`, `lc_session_encrypt`, `lc_session_export`, `lc_session_fingerprint_t`, `lc_session_free`, `lc_session_identity_fingerprint`, `lc_session_identity_key_t`, `lc_session_import`, `lc_session_initiate`, `lc_session_t`, `lc_session_trusted_identity_t`
+- **Go:** `aead.GenerateKey`, `aead.Key`, `session.Account`, `session.Bundle`, `session.GenerateAccount`, `session.IdentityFingerprint`, `session.IdentityKey`, `session.ImportAccount`, `session.ImportSession`, `session.Initiate`, `session.ParseBundle`, `session.Session`, `session.TrustedIdentity`, `session.TrustedIdentityFromVerified`
+- **TypeScript:** `aeadGenerateKey`, `Session`, `SessionAccount`, `SessionBundle`, `sessionIdentityFingerprint`, `SessionIdentityKey`, `XChaCha20Poly1305Key`
+- **Example:** [`examples/store-sessions/rust/main.rs`](../../examples/store-sessions/rust/main.rs)
+- **Example (C):** [`examples/store-sessions/c/main.c`](../../examples/store-sessions/c/main.c)
+- **Example (Go):** [`examples/store-sessions/go/main.go`](../../examples/store-sessions/go/main.go)
+- **Example (TypeScript):** [`examples/store-sessions/ts/main.ts`](../../examples/store-sessions/ts/main.ts)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -360,6 +415,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
   - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Session`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>

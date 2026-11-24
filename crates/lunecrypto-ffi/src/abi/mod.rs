@@ -4,8 +4,10 @@
 //! Every pointer rule of the buffer protocol (D60 B1–B9) lives in the private helpers of
 //! this file: `input` (byte inputs), `read_struct` (typed inputs, read by copy),
 //! `out_struct` and `write_struct` (typed outputs), and `OutBuf` with `with_out`
-//! (library-sized byte outputs). Each exported function only validates through them,
-//! calls the facade, then writes through them.
+//! (library-sized byte outputs, exact under B3 and bounded under D76 B3′). The opaque
+//! handles of D76 have theirs too: `handle_ref` and `handle_mut` (H4), `out_handle` and
+//! `write_handle` (H1), `free_handle` (H2). Each exported function only validates through
+//! them, calls the facade, then writes through them.
 #![allow(unsafe_code)]
 
 use core::ffi::{CStr, c_char};
@@ -22,6 +24,7 @@ pub mod kex;
 pub mod mac;
 pub mod password;
 pub mod sealed;
+pub mod session;
 pub mod sign;
 pub mod types;
 
@@ -270,6 +273,92 @@ pub(crate) unsafe fn with_out(
             error.code()
         }
     }
+}
+
+impl OutBuf {
+    /// The bounded-output check (D76 B3′), for outputs whose exact length depends on secret
+    /// state (plaintext, Olm-framed messages): `bound` is an upper bound R computed from
+    /// public lengths and constants before any cryptographic work. Too small: `*out_len = R`,
+    /// `out` untouched, `TooSmall`. A later `write` of `n <= R` bytes sets `*out_len = n`.
+    ///
+    /// Callers must prove that the output never exceeds R: a call that changes a handle
+    /// (encrypt, decrypt, accept) has changed it by the time it writes, so an output above
+    /// the capacity would lose the result. The checks are the same as `require`'s; the name
+    /// records which rule a call relies on.
+    pub(crate) fn require_bound(&self, bound: usize) -> Result<(), Fail> {
+        self.require(bound)
+    }
+}
+
+// ---- opaque handles (D76 H1–H4) -------------------------------------------------------
+
+/// A handle input that is only read (D76 H4: readers take `const T *`). NULL →
+/// `InvalidParameter`.
+///
+/// # Safety
+///
+/// If `p` is not NULL it must be a live handle made by this library (`write_handle`), not
+/// freed, and not used by another thread during `'a` (H3).
+pub(crate) unsafe fn handle_ref<'a, T>(p: *const T) -> Result<&'a T, Error> {
+    // SAFETY: the caller guarantees that a non-NULL `p` is a live, aligned `Box<T>`
+    // allocation of this library that no other thread uses meanwhile.
+    unsafe { p.as_ref() }.ok_or(Error::InvalidParameter)
+}
+
+/// A handle input that is changed (D76 H4: mutating calls take `T *`). NULL →
+/// `InvalidParameter`.
+///
+/// # Safety
+///
+/// If `p` is not NULL it must be a live handle made by this library (`write_handle`), not
+/// freed, and not used by another thread or another argument of the same call during
+/// `'a` (H3).
+pub(crate) unsafe fn handle_mut<'a, T>(p: *mut T) -> Result<&'a mut T, Error> {
+    // SAFETY: the caller guarantees that a non-NULL `p` is a live, aligned `Box<T>`
+    // allocation of this library with no other user during `'a`.
+    unsafe { p.as_mut() }.ok_or(Error::InvalidParameter)
+}
+
+/// A handle output `T **out` (D76 H1): must not be NULL. Checked before any work, so a NULL
+/// output never costs a key generation or a handshake.
+pub(crate) fn out_handle<T>(out: *mut *mut T) -> Result<*mut *mut T, Error> {
+    if out.is_null() {
+        Err(Error::InvalidParameter)
+    } else {
+        Ok(out)
+    }
+}
+
+/// Moves `value` into a new heap handle and stores its pointer in `*out` (D76 H1): called
+/// only on success, as the last write of the call, so on every failure `*out` keeps the
+/// caller's value. The pointer is written with `write_unaligned`, without forming a
+/// reference to caller memory (D60 B5).
+///
+/// # Safety
+///
+/// `out` must come from `out_handle` (non-NULL) and be valid for writes of a pointer.
+pub(crate) unsafe fn write_handle<T>(out: *mut *mut T, value: T) {
+    let handle = Box::into_raw(Box::new(value));
+    // SAFETY: `out` is non-NULL and writable for one pointer (caller); unaligned because C
+    // promises no more than the caller's own alignment.
+    unsafe { core::ptr::write_unaligned(out, handle) };
+}
+
+/// Frees a handle (D76 H2): NULL is a no-op. The value's `Drop` runs, so a handle's secrets
+/// are zeroized.
+///
+/// # Safety
+///
+/// `p` must be NULL or a live handle made by `write_handle` for the same `T`, not freed
+/// before and not used by anyone during or after the call (a double free or a use after
+/// free is caller UB).
+pub(crate) unsafe fn free_handle<T>(p: *mut T) {
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: the caller guarantees `p` came from `Box::into_raw` in `write_handle` for this
+    // `T` and is freed exactly once, here.
+    drop(unsafe { Box::from_raw(p) });
 }
 
 /// `a + b` for a required output length; overflow or a result above `isize::MAX` is a

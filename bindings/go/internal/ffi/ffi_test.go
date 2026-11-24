@@ -91,3 +91,93 @@ func TestUnknownAlgorithmIsRefused(t *testing.T) {
 		t.Errorf("unknown KEM: status %d", code)
 	}
 }
+
+// The session wrappers refuse what they can see before C does any work: a zero handle, a
+// count out of range, a wrong-sized struct. A free of the zero handle is a no-op, and a failed
+// constructor gives the zero handle.
+func TestSessionWrappersRefuseWhatTheyCanSee(t *testing.T) {
+	canary := func(n int) []byte { return bytes.Repeat([]byte{0xA5}, n) }
+	var account AccountHandle
+	var session SessionHandle
+	SessionAccountFree(account)
+	SessionFree(session)
+	if !account.Nil() || !session.Nil() {
+		t.Fatal("the zero handles are not Nil")
+	}
+	for _, n := range []int{-1, 0, SessionMaxBundles + 1, 1 << 40} {
+		if out, code := SessionAccountBundles(account, n); code != ErrorInvalidParameter || out != nil {
+			t.Errorf("bundles(%d) on no handle: %d bytes, status %d", n, len(out), code)
+		}
+	}
+	if _, code := SessionAccountBundles(account, 1); code != ErrorInvalidParameter {
+		t.Errorf("bundles on no handle: status %d", code)
+	}
+	if _, code := SessionAccountLastResortBundle(account); code != ErrorInvalidParameter {
+		t.Errorf("last resort on no handle: status %d", code)
+	}
+	if code := SessionAccountRotateSignedPrekeys(account); code != ErrorInvalidParameter {
+		t.Errorf("rotate on no handle: status %d", code)
+	}
+	if _, _, _, code := SessionAccountAccept(account, []byte("m")); code != ErrorInvalidParameter {
+		t.Errorf("accept on no handle: status %d", code)
+	}
+	if _, code := SessionEncrypt(session, []byte("m")); code != ErrorInvalidParameter {
+		t.Errorf("encrypt on no handle: status %d", code)
+	}
+	if _, code := SessionDecrypt(session, []byte("m")); code != ErrorInvalidParameter {
+		t.Errorf("decrypt on no handle: status %d", code)
+	}
+	key := make([]byte, AeadXChaCha20Poly1305KeyLen)
+	if out, code := SessionExport(session, key); code != ErrorInvalidParameter || out != nil {
+		t.Errorf("export on no handle: %d bytes, status %d", len(out), code)
+	}
+	// A failed import gives the zero handle and the library's status.
+	if h, code := SessionImport(key, []byte("not an envelope")); code != ErrorRejected || !h.Nil() {
+		t.Errorf("import of garbage: status %d, nil handle %v", code, h.Nil())
+	}
+	if h, code := SessionAccountImport(key, nil); code != ErrorRejected || !h.Nil() {
+		t.Errorf("account import of nothing: status %d, nil handle %v", code, h.Nil())
+	}
+
+	// With a live account: wrong-sized structs are refused and never written.
+	account, code := SessionAccountGenerate()
+	if code != OK || account.Nil() {
+		t.Fatalf("generate: status %d", code)
+	}
+	defer SessionAccountFree(account)
+	for _, n := range []int{0, 1, SessionIdentityKeyLen - 1, SessionIdentityKeyLen + 1, 1 << 12} {
+		out := canary(n)
+		if code := SessionAccountIdentityKey(account, out); code != ErrorInvalidParameter {
+			t.Errorf("identity key into %d bytes: status %d", n, code)
+		}
+		if n != 0 && !bytes.Equal(out, canary(n)) {
+			t.Errorf("identity key wrote into a %d-byte buffer", n)
+		}
+	}
+	for _, n := range []int{0, 31, 33} {
+		k := canary(n)
+		if out, code := SessionAccountExport(account, k); code != ErrorInvalidParameter || out != nil {
+			t.Errorf("export under a %d-byte key: %d bytes, status %d", n, len(out), code)
+		}
+	}
+	// A bundle count in range works and has exactly the documented length; an export is
+	// stable in length between its two calls and a repeat has the same length.
+	bundles, code := SessionAccountBundles(account, 2)
+	if code != OK || len(bundles) != 2*SessionBundleLen {
+		t.Fatalf("bundles(2): %d bytes, status %d", len(bundles), code)
+	}
+	first, code := SessionAccountExport(account, key)
+	if code != OK || len(first) == 0 {
+		t.Fatalf("export: %d bytes, status %d", len(first), code)
+	}
+	again, code := SessionAccountExport(account, key)
+	if code != OK || len(again) != len(first) {
+		t.Fatalf("second export: %d bytes (first %d), status %d", len(again), len(first), code)
+	}
+	// An empty or garbage message reaches the library and is rejected there.
+	for _, m := range [][]byte{nil, {}, {1, 2, 3}} {
+		if h, _, _, code := SessionAccountAccept(account, m); code != ErrorRejected || !h.Nil() {
+			t.Errorf("accept of %d bytes: status %d", len(m), code)
+		}
+	}
+}

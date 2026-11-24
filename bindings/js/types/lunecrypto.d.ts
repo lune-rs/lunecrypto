@@ -2,6 +2,33 @@
 /* eslint-disable */
 
 /**
+ * The result of `SessionAccount.accept`: the new session, the sender's identity key and the
+ * first plaintext. Check `peer` against the identity you expect before acting on the
+ * plaintext. The plaintext is a copy in JS memory: overwrite it (`fill(0)`) when done.
+ */
+export interface SessionAccepted {
+    /** The new session. Free it when done. */
+    session: Session;
+    /** The sender's identity key. It is signed by itself: it proves nothing until compared. */
+    peer: SessionIdentityKey;
+    /** The first message's content (secret). */
+    plaintext: Uint8Array;
+}
+
+/**
+ * The result of `Session.initiate`: the new session and the first message to send to the
+ * peer.
+ */
+export interface SessionInitiation {
+    /** The new session. Free it when done. */
+    session: Session;
+    /** The first message, an initial message carrying the plaintext. */
+    message: Uint8Array;
+}
+
+
+
+/**
  * The result of `kexInitiate`: the message to send to the responder and the shared key. The
  * shared key is a copy in JS memory: derive keys from it (`kdfDerive`) and overwrite it
  * (`fill(0)`) when done.
@@ -352,6 +379,236 @@ export class MlKem768EncapsulationKey {
     static fromBytes(bytes: Uint8Array): MlKem768EncapsulationKey;
     /**
      * A copy of the key bytes. Public data.
+     */
+    toBytes(): Uint8Array;
+}
+
+/**
+ * One Double Ratchet conversation. It holds message keys in wasm memory, zeroized on
+ * `free()`. Persist it with `export`; never keep two live copies of one session. Using it
+ * after `free()` throws wasm-bindgen's `Error: null pointer passed to rust`, not a
+ * `LunecryptoError`.
+ */
+export class Session {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Decrypts a message from the peer and returns the plaintext (secret: overwrite it with
+     * `fill(0)` when done). Messages may arrive in any order and a gap is tolerated up to a
+     * bound. Persist the session (`export`) afterwards. Message bytes are not canonical:
+     * never use them as an identifier or a deduplication key.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for any message that is malformed, altered, a repeat, too old or
+     * not for this session; the error never says which.
+     */
+    decrypt(message: Uint8Array): Uint8Array;
+    /**
+     * Encrypts `plaintext` for the peer and returns the message (at most 1871 bytes longer
+     * than the plaintext). Until the session has decrypted its first message, the message is
+     * a full initial message (a session started by `initiate`); afterwards it is a normal
+     * ratchet message. Persist the session (`export`) before sending.
+     *
+     * # Errors
+     *
+     * `Rng` (code 2) if the randomness source failed.
+     */
+    encrypt(plaintext: Uint8Array): Uint8Array;
+    /**
+     * The session as a session envelope v1 encrypted under `key`. Store it somewhere
+     * durable and replace the old copy atomically.
+     *
+     * # Errors
+     *
+     * `Rng` (code 2) if the randomness source failed.
+     */
+    export(key: XChaCha20Poly1305Key): Uint8Array;
+    /**
+     * The session id (32 bytes): equal on both sides, and equal to `sessionMessageSessionId`
+     * of the initial messages.
+     */
+    id(): Uint8Array;
+    /**
+     * Restores a session from an envelope made by `export` under the same key.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong key, a modified or truncated envelope and anything
+     * that is not a session envelope; the error never says which.
+     */
+    static import(key: XChaCha20Poly1305Key, envelope: Uint8Array): Session;
+    /**
+     * Starts a session with the owner of `bundle` and returns it with the first message,
+     * which carries `plaintext`. Send that message to the peer; until the first reply is
+     * decrypted, every message of this session is a full initial message, so a lost or late
+     * first message does not break the session.
+     *
+     * `trusted` must be the identity key you verified out of band (compare its
+     * `sessionIdentityFingerprint` with the peer's over a channel the server does not
+     * control); without that check a server can substitute its own keys.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) if the bundle's identity key is not `trusted` or a key in the
+     * bundle is unusable; `Rng` (code 2) if the randomness source failed.
+     */
+    static initiate(account: SessionAccount, bundle: SessionBundle, trusted: SessionIdentityKey, plaintext: Uint8Array): SessionInitiation;
+    /**
+     * The peer's identity key, as it was trusted (initiator) or as the initial message
+     * carried it (responder).
+     */
+    peerIdentity(): SessionIdentityKey;
+}
+
+/**
+ * A party's long-term state: its identity, signed prekeys, one-time prekeys and replay sets.
+ * Bob accepts sessions with it; Alice initiates with its identity. It holds private keys in
+ * wasm memory, zeroized on `free()`. Persist it with `export` and restore it with `import`;
+ * never keep two live copies. Using it after `free()` throws wasm-bindgen's `Error: null
+ * pointer passed to rust`, not a `LunecryptoError`.
+ */
+export class SessionAccount {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Accepts an initial message sent to one of this account's bundles. Check `peer`
+     * against the identity you expect before acting on the plaintext.
+     *
+     * All-or-nothing: on any failure the account is unchanged. On success the one-time keys
+     * the message used are deleted (or, for a last-resort message, its ephemeral key is
+     * recorded), so the same message is refused next time: replace the stored account export
+     * atomically before acting on the plaintext.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) if the message is malformed, not for this account, altered, a
+     * replay or otherwise refused; the error never says which.
+     */
+    accept(message: Uint8Array): SessionAccepted;
+    /**
+     * Makes `n` one-time prekey bundles (a whole number from 1 to 100), each 1909 bytes.
+     * Each carries the current signed prekey, a fresh one-time key and a fresh one-time PQ
+     * prekey; publish them and hand each out once. Export the account afterwards, or the
+     * published bundles cannot be accepted after a restart.
+     *
+     * # Errors
+     *
+     * `InvalidParameter` (code 3) for `n` outside 1 to 100 or one that is not a whole
+     * number, or when the account would hold more than 2048 one-time keys of a kind; `Rng`
+     * (code 2) if the randomness source failed.
+     */
+    bundles(n: number): Uint8Array[];
+    /**
+     * The account as an account envelope v1 encrypted under `key`. Store it somewhere
+     * durable and replace the old copy atomically.
+     *
+     * # Errors
+     *
+     * `Rng` (code 2) if the randomness source failed.
+     */
+    export(key: XChaCha20Poly1305Key): Uint8Array;
+    /**
+     * Deletes every signed prekey generation but the current one (forward secrecy for the
+     * old ones), and the unused one-time keys of the bundles made under them. Messages to
+     * bundles of the old generations are refused from then on; one-time bundles made under
+     * the current generation stay usable.
+     */
+    forgetPreviousSignedPrekeys(): void;
+    /**
+     * Creates an account (an Ed25519 + X25519 identity, one signed prekey and one
+     * last-resort PQ prekey) from the platform's randomness.
+     *
+     * # Errors
+     *
+     * `Rng` (code 2) if the randomness source failed.
+     */
+    static generate(): SessionAccount;
+    /**
+     * The account's identity key. Publish it, or its fingerprint, for peers to verify out of
+     * band.
+     */
+    identityKey(): SessionIdentityKey;
+    /**
+     * Restores an account from an envelope made by `export` under the same key.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong key, a modified or truncated envelope and anything
+     * that is not an account envelope; the error never says which.
+     */
+    static import(key: XChaCha20Poly1305Key, envelope: Uint8Array): SessionAccount;
+    /**
+     * The last-resort bundle (1872 bytes): the current signed prekey and the last-resort PQ
+     * prekey, no one-time key. Serve it when no one-time bundle is left; messages to it are
+     * replay-checked.
+     */
+    lastResortBundle(): Uint8Array;
+    /**
+     * Whether a replay set of the current signed prekey is full: last-resort messages are
+     * then refused until `rotateSignedPrekeys` runs.
+     */
+    needsRotation(): boolean;
+    /**
+     * Makes a new signed prekey and a new last-resort PQ prekey. The previous ones are kept
+     * (up to four generations) so messages to bundles already handed out still arrive;
+     * publish fresh bundles afterwards. When the oldest generation is dropped, the unused
+     * one-time keys of the bundles made under it go with it (those bundles can no longer
+     * start a session), which frees room for new bundles.
+     *
+     * # Errors
+     *
+     * `Rng` (code 2) if the randomness source failed; the account is unchanged.
+     */
+    rotateSignedPrekeys(): void;
+}
+
+/**
+ * A peer's prekey bundle whose three signatures have been verified. Parsing proves only
+ * that the bundle is well formed and signed by the identity key inside it: compare
+ * `identityKey()`'s fingerprint with the peer's out of band before trusting it.
+ */
+export class SessionBundle {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The identity key inside the bundle (not yet trusted).
+     */
+    identityKey(): SessionIdentityKey;
+    /**
+     * Parses and verifies bundle bytes received from a server (1909 bytes with a one-time
+     * key, 1872 without).
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for any malformed bundle or bad signature; the error never says
+     * which.
+     */
+    static parse(bytes: Uint8Array): SessionBundle;
+}
+
+/**
+ * A party's public identity: an Ed25519 signing key and an X25519 key (65 bytes, the first
+ * one `0x03`). Public data.
+ */
+export class SessionIdentityKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The identity key with these bytes (copied). Throws `LunecryptoError` with code 1 when
+     * `bytes` is not exactly 65 bytes starting with `0x03`.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for anything but a well-formed identity key.
+     */
+    static fromBytes(bytes: Uint8Array): SessionIdentityKey;
+    /**
+     * A copy of the 65 bytes. Public data.
      */
     toBytes(): Uint8Array;
 }
@@ -1018,6 +1275,23 @@ export function sealedPublicKey(key: XWingDecapsulationKey): XWingEncapsulationK
 export function sealedSeal(key: XWingEncapsulationKey, plaintext: Uint8Array, aad: Uint8Array): Uint8Array;
 
 /**
+ * The fingerprint of an identity key: 32 bytes, SHA-256 over a label and the key. It covers
+ * the keys only, so a re-signed bundle keeps it. Show it to the peer, or have them show
+ * theirs, over a channel the server does not control.
+ */
+export function sessionIdentityFingerprint(key: SessionIdentityKey): Uint8Array;
+
+/**
+ * The id of the session an initial message belongs to, for routing it to an existing
+ * `Session`; it equals `Session.id()` on both sides. A normal message carries no session id.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) for anything but a well-formed initial message.
+ */
+export function sessionMessageSessionId(message: Uint8Array): Uint8Array;
+
+/**
  * Generates a fresh signing key from the platform's randomness.
  *
  * # Errors
@@ -1166,6 +1440,10 @@ export interface InitOutput {
     readonly __wbg_mlkem1024encapsulationkey_free: (a: number, b: number) => void;
     readonly __wbg_mlkem768decapsulationkey_free: (a: number, b: number) => void;
     readonly __wbg_mlkem768encapsulationkey_free: (a: number, b: number) => void;
+    readonly __wbg_session_free: (a: number, b: number) => void;
+    readonly __wbg_sessionaccount_free: (a: number, b: number) => void;
+    readonly __wbg_sessionbundle_free: (a: number, b: number) => void;
+    readonly __wbg_sessionidentitykey_free: (a: number, b: number) => void;
     readonly __wbg_x25519publickey_free: (a: number, b: number) => void;
     readonly __wbg_x25519secretkey_free: (a: number, b: number) => void;
     readonly __wbg_xchacha20poly1305key_free: (a: number, b: number) => void;
@@ -1253,6 +1531,29 @@ export interface InitOutput {
     readonly sealedOpen: (a: number, b: any, c: any) => [number, number, number];
     readonly sealedPublicKey: (a: number) => number;
     readonly sealedSeal: (a: number, b: any, c: any) => [number, number, number];
+    readonly sessionIdentityFingerprint: (a: number) => any;
+    readonly sessionMessageSessionId: (a: any) => [number, number, number];
+    readonly session_decrypt: (a: number, b: any) => [number, number, number];
+    readonly session_encrypt: (a: number, b: any) => [number, number, number];
+    readonly session_export: (a: number, b: number) => [number, number, number];
+    readonly session_id: (a: number) => any;
+    readonly session_import: (a: number, b: any) => [number, number, number];
+    readonly session_initiate: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly session_peerIdentity: (a: number) => number;
+    readonly sessionaccount_accept: (a: number, b: any) => [number, number, number];
+    readonly sessionaccount_bundles: (a: number, b: number) => [number, number, number];
+    readonly sessionaccount_export: (a: number, b: number) => [number, number, number];
+    readonly sessionaccount_forgetPreviousSignedPrekeys: (a: number) => void;
+    readonly sessionaccount_generate: () => [number, number, number];
+    readonly sessionaccount_identityKey: (a: number) => number;
+    readonly sessionaccount_import: (a: number, b: any) => [number, number, number];
+    readonly sessionaccount_lastResortBundle: (a: number) => any;
+    readonly sessionaccount_needsRotation: (a: number) => number;
+    readonly sessionaccount_rotateSignedPrekeys: (a: number) => [number, number];
+    readonly sessionbundle_identityKey: (a: number) => number;
+    readonly sessionbundle_parse: (a: any) => [number, number, number];
+    readonly sessionidentitykey_fromBytes: (a: any) => [number, number, number];
+    readonly sessionidentitykey_toBytes: (a: number) => any;
     readonly signEd25519GenerateKey: () => [number, number, number];
     readonly signEd25519Sign: (a: number, b: any) => [number, number, number];
     readonly signEd25519Verify: (a: number, b: any, c: any) => [number, number];

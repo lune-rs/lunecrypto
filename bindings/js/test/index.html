@@ -26,6 +26,25 @@
     const sealedBox = lc.sealedSeal(pub, enc.encode('to you'), enc.encode('ctx'));
     check('sealed round trip', dec.decode(lc.sealedOpen(secret, sealedBox, enc.encode('ctx'))) === 'to you');
 
+    // One session round trip (M5): PQXDH over a bundle, an out-of-order accept, a reply, with
+    // crypto.getRandomValues behind getrandom for every key and nonce.
+    {
+      const alice = lc.SessionAccount.generate();
+      const bob = lc.SessionAccount.generate();
+      const bundle = lc.SessionBundle.parse(bob.bundles(1)[0]);
+      const trusted = bundle.identityKey();
+      const started = lc.Session.initiate(alice, bundle, trusted, enc.encode('hello bob'));
+      const second = started.session.encrypt(enc.encode('second'));
+      const accepted = bob.accept(second);
+      const late = accepted.session.decrypt(started.message);
+      const reply = accepted.session.encrypt(enc.encode('hello alice'));
+      const answer = started.session.decrypt(reply);
+      check('session round trip',
+        dec.decode(accepted.plaintext) === 'second' && dec.decode(late) === 'hello bob' &&
+        dec.decode(answer) === 'hello alice');
+      for (const o of [alice, bob, bundle, trusted, started.session, accepted.session, accepted.peer]) o.free();
+    }
+
     box[box.length - 1] ^= 1;
     let caught = null;
     try { lc.aeadOpen(key, box, empty); } catch (error) { caught = error; }

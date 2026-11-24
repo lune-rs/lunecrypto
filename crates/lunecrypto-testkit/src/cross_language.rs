@@ -11,12 +11,19 @@
 //! equals [`generate`] byte for byte, so a change of library behaviour fails there and is
 //! never fixed by regenerating the file.
 //!
-//! `cargo run -p lunecrypto-testkit --bin write-cross-language` writes it.
+//! `cargo run -p lunecrypto-testkit --bin write-cross-language` writes it, and the session
+//! file (D78): `goldens/session_cross_language_v1.txt`, in the same line format, with its own
+//! header and ops ([`generate_session`], [`execute_session`]). The first file stays frozen as
+//! it is. Lines over a reply copy their inputs from the committed ratchet fixture (D80), so
+//! the session file is a pure function of the committed files and the facade.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use lunecrypto::kem::{self, mlkem768, mlkem1024, xwing};
+use lunecrypto::session::{
+    Account, Bundle, IdentityKey, Session, identity_fingerprint, message_session_id,
+};
 use lunecrypto::sign::{self, ed25519, mldsa65, mldsa87};
 use lunecrypto::{Error, aead, hash, kdf, kex, mac, password, sealed};
 
@@ -594,7 +601,11 @@ impl Builder {
     }
 
     fn text(&self) -> String {
-        let mut out = String::from(HEADER);
+        self.text_with(HEADER)
+    }
+
+    fn text_with(&self, header: &str) -> String {
+        let mut out = String::from(header);
         for case in &self.cases {
             let _ = write!(out, "{} {}", case.op, case.id);
             for arg in &case.args {
@@ -1296,4 +1307,523 @@ pub fn generate() -> Result<String, String> {
     error_family(&mut b)?;
     round_trips(&mut b);
     Ok(b.text())
+}
+
+// ---- The session file (D78 rev 1) -------------------------------------------------------------
+
+/// Where the committed session file lives.
+#[must_use]
+pub fn session_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/session_cross_language_v1.txt")
+}
+
+/// The comment header of the session file. The line rules are those of
+/// `cross_language_v1.txt`; every runner reads this header as the specification of its dispatcher.
+const SESSION_HEADER: &str = "\
+# lunecrypto session cross-language vectors, format v1 (D78). Frozen: a change of library
+# behaviour is a format change (hard rule 9; before M5 merges, D81); never regenerate this
+# file to make a runner pass.
+# Written by `cargo run -p lunecrypto-testkit --bin write-cross-language` from the facade
+# (`lunecrypto::session`) and the committed goldens/session_ratchet_fixture_v1.json only.
+#
+# LINE RULES: the same as goldens/cross_language_v1.txt.
+#       <op> <case-id> <arg>... <expect>
+#   A byte argument is lowercase hex or '-' for no bytes; <expect> is lowercase hex, '-', OK or
+#   ERR:<decimal code>. A runner fails on an unknown op, a wrong token count, a mismatch, and
+#   when the number of cases it ran differs from the number of non-comment lines. Every ERR is
+#   ERR:1 (Rejected): the runner compares the code only.
+#
+# DETERMINISTIC OPS (the runner calls the function and compares)
+#   session_bundle_identity  <bundle>  -> the bundle's IdentityKey (65 bytes)
+#       (Bundle::parse: the three signatures are checked; ERR:1 for any malformed bundle)
+#   session_identity_fingerprint  <identity-key>  -> the 32-byte fingerprint
+#       (IdentityKey::from_bytes then identity_fingerprint; ERR:1 unless 65 bytes starting 03)
+#   session_message_session_id  <initial-message>  -> the 32-byte session id
+#       (ERR:1 for anything but a well-formed initial message; the box is not opened)
+#   session_account_accept  <account-envelope> <store-key> <initial-message>  -> the plaintext
+#       (Account::import with the 32-byte store key, then Account::accept on the imported
+#       account; every failure is ERR:1)
+#   session_decrypt  <session-envelope> <store-key> <message>  -> the plaintext
+#       (Session::import with the 32-byte store key, then Session::decrypt; every failure is
+#       ERR:1)
+#
+# ROUND TRIP (the runner draws every key and every random byte from its own OS generator; the
+# line names only the plaintext; expect is always OK, meaning: two fresh accounts; Bob makes two
+# one-time bundles; Alice parses the first, trusts Bob's identity, initiates with the
+# plaintext and sends two more messages; Bob accepts the LAST of the three and then decrypts
+# the other two in reverse order, each equal to its plaintext; both sessions report the same
+# session id; the accepted message is refused a second time; Bob replies and Alice decrypts it;
+# a one-bit change of the reply is refused with ERR:1; then both sessions and Bob's account
+# are exported under a fresh store key and imported, the restored sessions exchange one more
+# message each way, and the restored account refuses the first message)
+#   rt_session  <plaintext>
+";
+
+/// Every op of the session file, in the order the header lists them.
+pub const SESSION_OPS: &[&str] = &[
+    "session_bundle_identity",
+    "session_identity_fingerprint",
+    "session_message_session_id",
+    "session_account_accept",
+    "session_decrypt",
+    "rt_session",
+];
+
+fn store_key(bytes: &[u8]) -> Result<aead::Key, Error> {
+    aead::Key::try_from_slice(bytes)
+}
+
+/// The facade's answer for one line of the session file; see [`execute`].
+///
+/// # Errors
+///
+/// A message if the line is malformed or names an op that has no deterministic form
+/// (`rt_session`).
+pub fn execute_session(op: &str, args: &[String]) -> Result<String, String> {
+    let a = Args(args);
+    let outcome = match op {
+        "session_bundle_identity" => {
+            a.arity(op, 1)?;
+            bytes_outcome(
+                Bundle::parse(&a.bytes(0)?).map(|bundle| bundle.identity_key().as_bytes().to_vec()),
+            )
+        }
+        "session_identity_fingerprint" => {
+            a.arity(op, 1)?;
+            bytes_outcome(
+                IdentityKey::from_bytes(&a.bytes(0)?)
+                    .map(|key| identity_fingerprint(&key).to_vec()),
+            )
+        }
+        "session_message_session_id" => {
+            a.arity(op, 1)?;
+            bytes_outcome(message_session_id(&a.bytes(0)?).map(|id| id.to_vec()))
+        }
+        "session_account_accept" => {
+            a.arity(op, 3)?;
+            let (envelope, message) = (a.bytes(0)?, a.bytes(2)?);
+            bytes_outcome(
+                store_key(&a.bytes(1)?)
+                    .and_then(|key| Account::import(&key, &envelope))
+                    .and_then(|mut account| account.accept(&message))
+                    .map(|accepted| accepted.plaintext.expose_secret().to_vec()),
+            )
+        }
+        "session_decrypt" => {
+            a.arity(op, 3)?;
+            let (envelope, message) = (a.bytes(0)?, a.bytes(2)?);
+            bytes_outcome(
+                store_key(&a.bytes(1)?)
+                    .and_then(|key| Session::import(&key, &envelope))
+                    .and_then(|mut session| session.decrypt(&message))
+                    .map(|plaintext| plaintext.expose_secret().to_vec()),
+            )
+        }
+        other => return Err(format!("`{other}` has no deterministic form")),
+    };
+    Ok(outcome)
+}
+
+impl Builder {
+    /// Adds a session-file case; the expectation is the facade's answer.
+    fn add_session(&mut self, op: &str, id: &str, args: &[&[u8]]) -> Result<String, String> {
+        let tokens: Vec<String> = args.iter().map(|a| hx(a)).collect();
+        let expect = execute_session(op, &tokens).map_err(|e| format!("{op} {id}: {e}"))?;
+        self.cases.push(Case {
+            op: op.to_string(),
+            id: id.to_string(),
+            args: tokens,
+            expect: expect.clone(),
+        });
+        Ok(expect)
+    }
+
+    fn session_expecting(
+        &mut self,
+        op: &str,
+        id: &str,
+        args: &[&[u8]],
+        want: &[u8],
+    ) -> Result<(), String> {
+        let expect = self.add_session(op, id, args)?;
+        if expect == hx(want) {
+            Ok(())
+        } else {
+            Err(format!("{op} {id}: the facade disagrees with the golden"))
+        }
+    }
+
+    fn session_err(&mut self, op: &str, id: &str, args: &[&[u8]]) -> Result<(), String> {
+        let expect = self.add_session(op, id, args)?;
+        if expect == "ERR:1" {
+            Ok(())
+        } else {
+            Err(format!(
+                "{op} {id}: expected ERR:1, the facade said {expect}"
+            ))
+        }
+    }
+
+    /// A case whose answer is not an error (a mutation the format cannot detect).
+    fn session_not_err(&mut self, op: &str, id: &str, args: &[&[u8]]) -> Result<(), String> {
+        let expect = self.add_session(op, id, args)?;
+        if expect.starts_with("ERR:") {
+            Err(format!(
+                "{op} {id}: expected success, the facade said {expect}"
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)] // one flat list of cases per scenario, by design
+fn session_family(b: &mut Builder, s: &goldens::SessionScenario, key: &[u8]) -> Result<(), String> {
+    let sid = s.id.as_str();
+    let h = |name: &str, text: &str| unhex(text).map_err(|e| format!("{sid} {name}: {e}"));
+    let (bundle, bob_ik, alice_ik) = (
+        h("bundle", &s.bundle)?,
+        h("bob ik", &s.bob_identity_key)?,
+        h("alice ik", &s.alice_identity_key)?,
+    );
+    let (m1, m2) = (
+        h("m1", &s.initial_message_1)?,
+        h("m2", &s.initial_message_2)?,
+    );
+    let (p1, p2) = (h("p1", &s.plaintext_1)?, h("p2", &s.plaintext_2)?);
+    let session_id = h("id", &s.session_id)?;
+    let env_before = h("env", &s.bob_account_envelope_before)?;
+    let env_after = h("env", &s.bob_account_envelope_after_accept)?;
+    let sess_accept = h("env", &s.bob_session_envelope_after_accept)?;
+    let sess_second = h("env", &s.bob_session_envelope_after_second)?;
+    let alice_env = h("env", &s.alice_session_envelope_before_receiving)?;
+    let wrong_key = fill(32, 55);
+
+    // The bundle.
+    b.session_expecting("session_bundle_identity", sid, &[&bundle], &bob_ik)?;
+    for (name, bad) in mutations(&bundle) {
+        // The one-time prekey is the only unsigned part of a bundle: flipping the last byte
+        // of a bundle that has one still parses.
+        if name == "flip-last" && bundle.len() == 1909 {
+            b.session_not_err("session_bundle_identity", &format!("{sid}-{name}"), &[&bad])?;
+        } else {
+            b.session_err("session_bundle_identity", &format!("{sid}-{name}"), &[&bad])?;
+        }
+    }
+    // One flip inside each signed field: the identity key, its signature, the signed prekey
+    // id, key and signature, the PQ prekey id and signature.
+    for (name, at) in [
+        ("flip-identity-ed25519", 10),
+        ("flip-identity-x25519", 40),
+        ("flip-identity-signature", 69),
+        ("flip-spk-id", 135),
+        ("flip-spk", 140),
+        ("flip-spk-signature", 170),
+        ("flip-pq-id", 236),
+        ("flip-pqpk", 936),
+        ("flip-pqpk-signature", 1807),
+    ] {
+        b.session_err(
+            "session_bundle_identity",
+            &format!("{sid}-{name}"),
+            &[&flip(&bundle, at)],
+        )?;
+    }
+
+    // Fingerprints and identity keys.
+    for (who, ik, want) in [
+        ("bob", &bob_ik, &s.bob_fingerprint),
+        ("alice", &alice_ik, &s.alice_fingerprint),
+    ] {
+        b.session_expecting(
+            "session_identity_fingerprint",
+            &format!("{sid}-{who}"),
+            &[ik],
+            &h("fingerprint", want)?,
+        )?;
+    }
+    b.session_err(
+        "session_identity_fingerprint",
+        &format!("{sid}-short"),
+        &[&truncate(&bob_ik, 64)],
+    )?;
+    b.session_err(
+        "session_identity_fingerprint",
+        &format!("{sid}-long"),
+        &[&append(&bob_ik, 0)],
+    )?;
+    b.session_err(
+        "session_identity_fingerprint",
+        &format!("{sid}-type-byte"),
+        &[&flip(&bob_ik, 0)],
+    )?;
+    b.session_err(
+        "session_identity_fingerprint",
+        &format!("{sid}-empty"),
+        &[&[]],
+    )?;
+
+    // Session ids.
+    b.session_expecting(
+        "session_message_session_id",
+        &format!("{sid}-m1"),
+        &[&m1],
+        &session_id,
+    )?;
+    b.session_expecting(
+        "session_message_session_id",
+        &format!("{sid}-m2"),
+        &[&m2],
+        &session_id,
+    )?;
+    for (name, at) in [
+        ("flip-version", 0),
+        ("flip-suite", 2),
+        ("flip-kind", 3),
+        ("flip-ec-type", 133),
+    ] {
+        b.session_err(
+            "session_message_session_id",
+            &format!("{sid}-{name}"),
+            &[&flip(&m1, at)],
+        )?;
+    }
+    for (name, len) in [
+        ("truncate-4", 4),
+        ("truncate-ciphertext", 1000),
+        ("truncate-header", 1742),
+    ] {
+        b.session_err(
+            "session_message_session_id",
+            &format!("{sid}-{name}"),
+            &[&truncate(&m1, len)],
+        )?;
+    }
+    b.session_err(
+        "session_message_session_id",
+        &format!("{sid}-empty"),
+        &[&[]],
+    )?;
+    // The box is not opened: a change inside it still gives the id of the header.
+    b.session_not_err(
+        "session_message_session_id",
+        &format!("{sid}-flip-box"),
+        &[&flip(&m1, 1800)],
+    )?;
+
+    // Accept.
+    b.session_expecting(
+        "session_account_accept",
+        &format!("{sid}-m1"),
+        &[&env_before, key, &m1],
+        &p1,
+    )?;
+    b.session_expecting(
+        "session_account_accept",
+        &format!("{sid}-m2"),
+        &[&env_before, key, &m2],
+        &p2,
+    )?;
+    for (name, message) in [("m1", &m1), ("m2", &m2)] {
+        b.session_err(
+            "session_account_accept",
+            &format!("{sid}-{name}-after-accept"),
+            &[&env_after, key, message],
+        )?;
+    }
+    b.session_err(
+        "session_account_accept",
+        &format!("{sid}-wrong-key"),
+        &[&env_before, &wrong_key, &m1],
+    )?;
+    for (name, bad) in mutations(&m1) {
+        b.session_err(
+            "session_account_accept",
+            &format!("{sid}-m1-{name}"),
+            &[&env_before, key, &bad],
+        )?;
+    }
+    for (name, at) in [
+        ("flip-version", 0),
+        ("flip-kind", 3),
+        ("flip-identity-signature", 69),
+        ("flip-identity-key", 40),
+        ("flip-ephemeral", 134),
+        ("flip-ciphertext", 270),
+        ("flip-spk-id", 1737),
+        ("flip-pq-id", 1741),
+        ("flip-opk-flag", 1742),
+        ("flip-box-header", 1750),
+        ("flip-box-nonce", 1760),
+        ("flip-box-ciphertext", 1800),
+    ] {
+        b.session_err(
+            "session_account_accept",
+            &format!("{sid}-m1-{name}"),
+            &[&env_before, key, &flip(&m1, at)],
+        )?;
+    }
+    for (name, bad) in mutations(&env_before) {
+        b.session_err(
+            "session_account_accept",
+            &format!("{sid}-envelope-{name}"),
+            &[&bad, key, &m1],
+        )?;
+    }
+    b.session_err(
+        "session_account_accept",
+        &format!("{sid}-session-envelope"),
+        &[&sess_accept, key, &m1],
+    )?;
+    b.session_err(
+        "session_account_accept",
+        &format!("{sid}-envelope-as-message"),
+        &[&env_before, key, &env_before],
+    )?;
+
+    // Decrypt.
+    b.session_expecting(
+        "session_decrypt",
+        &format!("{sid}-bob-m2"),
+        &[&sess_accept, key, &m2],
+        &p2,
+    )?;
+    b.session_err(
+        "session_decrypt",
+        &format!("{sid}-bob-m1-again"),
+        &[&sess_accept, key, &m1],
+    )?;
+    b.session_err(
+        "session_decrypt",
+        &format!("{sid}-bob-m2-again"),
+        &[&sess_second, key, &m2],
+    )?;
+    b.session_err(
+        "session_decrypt",
+        &format!("{sid}-wrong-key"),
+        &[&sess_accept, &wrong_key, &m2],
+    )?;
+    for (name, bad) in mutations(&m2) {
+        b.session_err(
+            "session_decrypt",
+            &format!("{sid}-m2-{name}"),
+            &[&sess_accept, key, &bad],
+        )?;
+    }
+    for (name, bad) in mutations(&sess_accept) {
+        b.session_err(
+            "session_decrypt",
+            &format!("{sid}-envelope-{name}"),
+            &[&bad, key, &m2],
+        )?;
+    }
+    b.session_err(
+        "session_decrypt",
+        &format!("{sid}-account-envelope"),
+        &[&env_before, key, &m2],
+    )?;
+    // Alice cannot open her own initial message: only the responder accepts one.
+    b.session_err(
+        "session_decrypt",
+        &format!("{sid}-alice-own-message"),
+        &[&alice_env, key, &m2],
+    )?;
+    Ok(())
+}
+
+fn session_fixture_family(
+    b: &mut Builder,
+    fixture: &goldens::RatchetFixture,
+    first_scenario: &goldens::SessionScenario,
+    scenario_key: &[u8],
+) -> Result<(), String> {
+    let h = |name: &str, text: &str| unhex(text).map_err(|e| format!("fixture {name}: {e}"));
+    let key = h("store key", &fixture.store_key)?;
+    let (alice_before, reply, reply_plain) = (
+        h("alice envelope", &fixture.alice_envelope_before_receiving)?,
+        h("reply", &fixture.bob_reply)?,
+        h("reply plaintext", &fixture.reply_plaintext)?,
+    );
+    let (bob_env, next, next_plain) = (
+        h("bob envelope", &fixture.bob_envelope)?,
+        h("next", &fixture.alice_next)?,
+        h("next plaintext", &fixture.next_plaintext)?,
+    );
+    b.session_expecting(
+        "session_decrypt",
+        "fixture-reply",
+        &[&alice_before, &key, &reply],
+        &reply_plain,
+    )?;
+    b.session_expecting(
+        "session_decrypt",
+        "fixture-next",
+        &[&bob_env, &key, &next],
+        &next_plain,
+    )?;
+    for (name, bad) in mutations(&reply) {
+        b.session_err(
+            "session_decrypt",
+            &format!("fixture-reply-{name}"),
+            &[&alice_before, &key, &bad],
+        )?;
+    }
+    for (name, bad) in mutations(&next) {
+        b.session_err(
+            "session_decrypt",
+            &format!("fixture-next-{name}"),
+            &[&bob_env, &key, &bad],
+        )?;
+    }
+    b.session_err(
+        "session_decrypt",
+        "fixture-reply-on-bob",
+        &[&bob_env, &key, &reply],
+    )?;
+    b.session_err(
+        "session_decrypt",
+        "fixture-next-on-alice",
+        &[&alice_before, &key, &next],
+    )?;
+    // A normal message is not an initial message: no id, and no accept.
+    b.session_err(
+        "session_message_session_id",
+        "fixture-normal-message",
+        &[&reply],
+    )?;
+    let env_before = unhex(&first_scenario.bob_account_envelope_before)?;
+    b.session_err(
+        "session_account_accept",
+        "fixture-normal-message",
+        &[&env_before, scenario_key, &reply],
+    )?;
+    Ok(())
+}
+
+fn session_round_trips(b: &mut Builder) {
+    b.add_rt("rt_session", "pt1", &[b"x"]);
+    b.add_rt("rt_session", "pt1000", &[&fill(1000, 13)]);
+}
+
+/// The whole session file text, produced by the library from the committed goldens.
+///
+/// # Errors
+///
+/// A message if the library fails on an input it must accept, if a positive case does not give
+/// a success, or if the ratchet fixture is missing.
+pub fn generate_session() -> Result<String, String> {
+    let file = lib(goldens::generate_session())?;
+    let fixture = goldens::load_ratchet_fixture()?;
+    let key = unhex(&file.store_key)?;
+    let mut b = Builder::default();
+    for scenario in &file.scenarios {
+        session_family(&mut b, scenario, &key)?;
+    }
+    let first = file
+        .scenarios
+        .first()
+        .ok_or_else(|| "no session scenario".to_string())?;
+    session_fixture_family(&mut b, &fixture, first, &key)?;
+    session_round_trips(&mut b);
+    Ok(b.text_with(SESSION_HEADER))
 }

@@ -254,3 +254,180 @@ test('many calls in a row do not leak or fail (a thousand seals and opens)', () 
   }
   key.free();
 });
+
+// ---------------------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------------------
+
+/** Alice's session after initiating with `hello`, Bob's after accepting it, and the pieces. */
+function sessionPair() {
+  const alice = lc.SessionAccount.generate();
+  const bob = lc.SessionAccount.generate();
+  const [raw] = bob.bundles(1);
+  const bundle = lc.SessionBundle.parse(raw);
+  const trusted = bundle.identityKey();
+  const started = lc.Session.initiate(alice, bundle, trusted, enc.encode('hello'));
+  const accepted = bob.accept(started.message);
+  assert.deepEqual(accepted.plaintext, enc.encode('hello'));
+  return { alice, bob, bundle, trusted, as: started.session, bs: accepted.session, first: started.message, peer: accepted.peer };
+}
+
+function freeAll(...objects) {
+  for (const o of objects) o.free();
+}
+
+test('sessions: a conversation with out-of-order delivery, a reply and export/import', () => {
+  const { alice, bob, bundle, trusted, as, bs, first, peer } = sessionPair();
+  assert.deepEqual(peer.toBytes(), alice.identityKey().toBytes());
+  assert.deepEqual(bundle.identityKey().toBytes(), bob.identityKey().toBytes());
+  assert.equal(lc.sessionIdentityFingerprint(trusted).length, 32);
+  assert.deepEqual(as.id(), bs.id());
+  assert.deepEqual(lc.sessionMessageSessionId(first), as.id());
+  assert.deepEqual(bs.peerIdentity().toBytes(), alice.identityKey().toBytes());
+  assert.deepEqual(as.peerIdentity().toBytes(), bob.identityKey().toBytes());
+  // Alice sends two more; they arrive in reverse order; a repeat is refused.
+  const m2 = as.encrypt(enc.encode('two'));
+  const m3 = as.encrypt(enc.encode('three'));
+  assert.deepEqual(bs.decrypt(m3), enc.encode('three'));
+  assert.deepEqual(bs.decrypt(m2), enc.encode('two'));
+  assert.throws(() => bs.decrypt(m3), (e) => isLunecryptoError(e, 1));
+  // The first message was already accepted: the account refuses it a second time.
+  assert.throws(() => bob.accept(first), (e) => isLunecryptoError(e, 1));
+  // A reply is a normal message and has no session id.
+  const reply = bs.encrypt(enc.encode('hi alice'));
+  assert.throws(() => lc.sessionMessageSessionId(reply), (e) => isLunecryptoError(e, 1));
+  assert.deepEqual(as.decrypt(reply), enc.encode('hi alice'));
+  // Export and import everything under a store key; the restored copies continue.
+  const key = lc.aeadGenerateKey();
+  const as2 = lc.Session.import(key, as.export(key));
+  const bs2 = lc.Session.import(key, bs.export(key));
+  const bob2 = lc.SessionAccount.import(key, bob.export(key));
+  assert.deepEqual(bs2.decrypt(as2.encrypt(enc.encode('again'))), enc.encode('again'));
+  assert.deepEqual(as2.decrypt(bs2.encrypt(enc.encode('and back'))), enc.encode('and back'));
+  assert.throws(() => bob2.accept(first), (e) => isLunecryptoError(e, 1));
+  // A wrong key, a modified envelope and an envelope of the other kind are refused.
+  const envelope = as.export(key);
+  assert.throws(() => lc.Session.import(lc.aeadGenerateKey(), envelope), (e) => isLunecryptoError(e, 1));
+  const flipped = Uint8Array.from(envelope);
+  flipped[flipped.length >> 1] ^= 1;
+  assert.throws(() => lc.Session.import(key, flipped), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => lc.SessionAccount.import(key, envelope), (e) => isLunecryptoError(e, 1));
+  freeAll(alice, bob, bundle, trusted, as, bs, peer, key, as2, bs2, bob2);
+});
+
+test('sessions: empty and large plaintexts; bundles, the last-resort bundle and rotation', () => {
+  const { alice, bob, bundle, trusted, as, bs, peer } = sessionPair();
+  for (const n of [0, 1, 1000, 1 << 20]) {
+    const pt = new Uint8Array(n).fill(0x5a);
+    const m = as.encrypt(pt);
+    assert.ok(m.length <= n + 1871, `${n}: ${m.length}`);
+    assert.deepEqual(bs.decrypt(m), pt);
+  }
+  assert.equal(bob.bundles(3).length, 3);
+  for (const b of bob.bundles(2)) assert.equal(b.length, 1909);
+  const last = bob.lastResortBundle();
+  assert.equal(last.length, 1872);
+  lc.SessionBundle.parse(last).free();
+  bob.rotateSignedPrekeys();
+  bob.forgetPreviousSignedPrekeys();
+  assert.equal(bob.needsRotation(), false);
+  for (const bad of [0, -1, 101, 1.5, NaN, Infinity]) {
+    assert.throws(() => bob.bundles(bad), (e) => isLunecryptoError(e, 3), String(bad));
+  }
+  assert.equal(bob.bundles(100).length, 100);
+  freeAll(alice, bob, bundle, trusted, as, bs, peer);
+});
+
+test('sessions: bytes from a peer give code 1, a wrong argument type gives code 3', () => {
+  const { alice, bob, bundle, trusted, as, bs, peer } = sessionPair();
+  const garbage = [empty, new Uint8Array(1), new Uint8Array(100), new Uint8Array(3000).fill(0xff)];
+  const key = lc.aeadGenerateKey();
+  for (const g of garbage) {
+    assert.throws(() => as.decrypt(g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => bs.decrypt(g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => bob.accept(g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => lc.sessionMessageSessionId(g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => lc.SessionBundle.parse(g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => lc.SessionIdentityKey.fromBytes(g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => lc.Session.import(key, g), (e) => isLunecryptoError(e, 1));
+    assert.throws(() => lc.SessionAccount.import(key, g), (e) => isLunecryptoError(e, 1));
+  }
+  // A bundle of an identity that is not the trusted one is refused.
+  const other = lc.SessionAccount.generate().identityKey();
+  assert.throws(() => lc.Session.initiate(alice, bundle, other, enc.encode('x')), (e) => isLunecryptoError(e, 1));
+  // A failed accept leaves the account usable: a one-byte change anywhere is refused, then the
+  // real message is accepted.
+  const [raw] = bob.bundles(1);
+  const parsed = lc.SessionBundle.parse(raw);
+  const started = lc.Session.initiate(alice, parsed, parsed.identityKey(), enc.encode('x'));
+  for (let i = 0; i < started.message.length; i += (started.message.length / 7) | 0 || 1) {
+    const bad = Uint8Array.from(started.message);
+    bad[i] ^= 1;
+    assert.throws(() => bob.accept(bad), (e) => isLunecryptoError(e, 1), `byte ${i}`);
+  }
+  const ok = bob.accept(started.message);
+  assert.deepEqual(ok.plaintext, enc.encode('x'));
+  // Arguments that are not Uint8Arrays.
+  for (const bad of ['text', [1, 2, 3], 5, null, undefined, {}, new ArrayBuffer(4)]) {
+    assert.throws(() => as.encrypt(bad), (e) => isLunecryptoError(e, 3), String(bad));
+    assert.throws(() => bs.decrypt(bad), (e) => isLunecryptoError(e, 3), String(bad));
+    assert.throws(() => bob.accept(bad), (e) => isLunecryptoError(e, 3), String(bad));
+    assert.throws(() => lc.SessionBundle.parse(bad), (e) => isLunecryptoError(e, 3), String(bad));
+    assert.throws(() => lc.sessionMessageSessionId(bad), (e) => isLunecryptoError(e, 3), String(bad));
+  }
+  // A Buffer is a Uint8Array and is accepted.
+  assert.equal(as.encrypt(Buffer.from('hi')).length > 2, true);
+  freeAll(alice, bob, bundle, trusted, as, bs, peer, key, other, parsed, started.session, ok.session, ok.peer);
+});
+
+test('sessions: inputs are copied and outputs are copies', () => {
+  const { alice, bob, bundle, trusted, as, bs, peer } = sessionPair();
+  const plaintext = enc.encode('attack at dawn');
+  const message = as.encrypt(plaintext);
+  plaintext.fill(0); // the caller mutates its buffer after the call
+  const copy = Uint8Array.from(message);
+  assert.deepEqual(bs.decrypt(message), enc.encode('attack at dawn'));
+  assert.deepEqual(message, copy, 'decrypt modified its input');
+  const bytes = trusted.toBytes();
+  bytes.fill(0xdd); // and mutates the copy it got back
+  assert.notDeepEqual(trusted.toBytes(), bytes);
+  const input = trusted.toBytes();
+  const again = lc.SessionIdentityKey.fromBytes(input);
+  input.fill(0xee);
+  assert.deepEqual(again.toBytes(), trusted.toBytes(), 'fromBytes kept a reference to its input');
+  freeAll(alice, bob, bundle, trusted, as, bs, peer, again);
+});
+
+test('sessions: a freed object throws on use and does not crash the process', () => {
+  const { alice, bob, bundle, trusted, as, bs, peer } = sessionPair();
+  const key = lc.aeadGenerateKey();
+  const objects = [as, bob, bundle, trusted];
+  for (const o of objects) o.free();
+  // wasm-bindgen refuses a freed object with its own error (a null pointer), not a
+  // LunecryptoError; what matters is that every use throws and the process goes on.
+  assert.throws(() => as.encrypt(enc.encode('x')), (e) => e instanceof Error && e.name === 'Error' && /null pointer/.test(e.message));
+  assert.throws(() => as.decrypt(enc.encode('x')));
+  assert.throws(() => as.id());
+  assert.throws(() => as.export(key));
+  assert.throws(() => bob.bundles(1));
+  assert.throws(() => bob.accept(enc.encode('x')));
+  assert.throws(() => bob.identityKey());
+  assert.throws(() => bundle.identityKey());
+  assert.throws(() => lc.sessionIdentityFingerprint(trusted));
+  assert.throws(() => lc.Session.initiate(alice, bundle, peer, enc.encode('x')));
+  for (const o of objects) assert.throws(() => o.free()); // a second free is refused, nothing worse
+  // The package still works afterwards.
+  const fresh = sessionPair();
+  assert.deepEqual(fresh.as.decrypt(fresh.bs.encrypt(enc.encode('still works'))), enc.encode('still works'));
+  assert.equal(bs.encrypt(empty).length > 0, true);
+  freeAll(alice, bs, peer, key, fresh.alice, fresh.bob, fresh.bundle, fresh.trusted, fresh.as, fresh.bs, fresh.peer);
+});
+
+test('sessions: objects do not print their contents', () => {
+  const { alice, bob, bundle, trusted, as, bs, peer } = sessionPair();
+  for (const o of [alice, bob, as, bs]) {
+    assert.deepEqual(Object.keys(o), ['__wbg_ptr']);
+    for (const text of [String(o), JSON.stringify(o), `${o}`]) assert.ok(!text.includes('hello'), text);
+  }
+  freeAll(alice, bob, bundle, trusted, as, bs, peer);
+});
