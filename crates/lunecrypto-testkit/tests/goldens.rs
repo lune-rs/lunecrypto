@@ -1086,6 +1086,175 @@ mod session {
         Ok(())
     }
 
+    // ---- The independent Python reference (reference/pqxdh_v1.py, D26) --------------------------
+
+    #[derive(serde::Deserialize)]
+    struct PqxdhReference {
+        format: String,
+        reference: String,
+        scenarios_verified: Vec<ReferenceScenario>,
+        python_initial_messages: Vec<PythonMessage>,
+    }
+
+    /// What the reference recomputed from Bob's secrets and the golden messages, one entry
+    /// per scenario of `session_v1.json`. A pure function of that file.
+    #[derive(serde::Deserialize)]
+    struct ReferenceScenario {
+        id: String,
+        bob_identity_key: String,
+        bob_fingerprint: String,
+        alice_fingerprint: String,
+        session_id: String,
+        sk: String,
+        k0: String,
+        r: String,
+        r1: String,
+        c1: String,
+        plaintext_1: String,
+        plaintext_2: String,
+    }
+
+    /// An initial message the reference made as a fresh Alice from its own randomness (it
+    /// differs on every run of the script, by design).
+    #[derive(serde::Deserialize)]
+    struct PythonMessage {
+        scenario: String,
+        alice_identity_key: String,
+        message: String,
+        plaintext: String,
+        session_id: String,
+    }
+
+    fn load_reference() -> Result<PqxdhReference, String> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pqxdh_v1.out.json");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("pqxdh reference: {e}"))
+    }
+
+    /// The reference agrees with the library on every recomputed value, for every golden
+    /// scenario: the file in `reference/` was written by `pqxdh_v1.py` from the session
+    /// goldens alone, and it carries the values it recomputed (never a copy of the golden).
+    #[test]
+    fn the_python_reference_agrees_with_every_session_golden() -> TestResult {
+        let (_, file) = load()?;
+        let reference = load_reference()?;
+        assert_eq!(reference.format, "pqxdh_v1_reference");
+        assert_eq!(reference.reference, "pqxdh_v1.py");
+        let golden_ids: Vec<&str> = file.scenarios.iter().map(|s| s.id.as_str()).collect();
+        let verified_ids: Vec<&str> = reference
+            .scenarios_verified
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            verified_ids, golden_ids,
+            "the reference did not verify exactly the golden scenarios"
+        );
+        for (golden, python) in file.scenarios.iter().zip(&reference.scenarios_verified) {
+            let id = &golden.id;
+            for (name, python_value, golden_value) in [
+                (
+                    "bob_identity_key",
+                    &python.bob_identity_key,
+                    &golden.bob_identity_key,
+                ),
+                (
+                    "bob_fingerprint",
+                    &python.bob_fingerprint,
+                    &golden.bob_fingerprint,
+                ),
+                (
+                    "alice_fingerprint",
+                    &python.alice_fingerprint,
+                    &golden.alice_fingerprint,
+                ),
+                ("session_id", &python.session_id, &golden.session_id),
+                ("sk", &python.sk, &golden.sk),
+                ("k0", &python.k0, &golden.k0),
+                ("r", &python.r, &golden.r),
+                ("r1", &python.r1, &golden.r1),
+                ("c1", &python.c1, &golden.c1),
+                ("plaintext_1", &python.plaintext_1, &golden.plaintext_1),
+                ("plaintext_2", &python.plaintext_2, &golden.plaintext_2),
+            ] {
+                assert_eq!(
+                    python_value, golden_value,
+                    "{id}: the Python reference and the library disagree on {name}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Bob, from the golden account envelope, accepts what Python (a fresh Alice, its own
+    /// randomness, its own Olm v1 message) made against the golden bundles: with and without
+    /// an `OPK`. Each message is accepted once, and its plaintext is Python's.
+    #[test]
+    fn bob_accepts_the_initial_messages_python_made() -> TestResult {
+        let (_, file) = load()?;
+        let key = key_of(&file)?;
+        let reference = load_reference()?;
+        let ids: Vec<&str> = reference
+            .python_initial_messages
+            .iter()
+            .map(|m| m.scenario.as_str())
+            .collect();
+        assert_eq!(ids, ["one-time", "last-resort"], "one message per scenario");
+        for python in &reference.python_initial_messages {
+            let golden = file
+                .scenarios
+                .iter()
+                .find(|s| s.id == python.scenario)
+                .ok_or_else(|| format!("no golden scenario {}", python.scenario))?;
+            let id = &python.scenario;
+            let message = hex_of("message", &python.message)?;
+            let plaintext = hex_of("plaintext", &python.plaintext)?;
+            let python_alice =
+                IdentityKey::from_bytes(&hex_of("alice ik", &python.alice_identity_key)?)
+                    .map_err(|e| e.to_string())?;
+            assert_ne!(
+                hex::encode(python_alice.as_bytes()),
+                golden.alice_identity_key,
+                "{id}: Python made a new Alice"
+            );
+            assert_eq!(
+                hex::encode(message_session_id(&message).map_err(|e| e.to_string())?),
+                python.session_id,
+                "{id}: the id of Python's message"
+            );
+            let bob_envelope = hex_of("bob envelope", &golden.bob_account_envelope_before)?;
+            let mut bob = Account::import(&key, &bob_envelope).map_err(|e| e.to_string())?;
+            let accepted = bob
+                .accept(&message)
+                .map_err(|e| format!("{id}: Bob refused Python's message: {e}"))?;
+            assert_eq!(accepted.plaintext.expose_secret(), plaintext, "{id}");
+            assert_eq!(accepted.peer, python_alice, "{id}");
+            assert_eq!(
+                hex::encode(accepted.session.session_id()),
+                python.session_id,
+                "{id}"
+            );
+            // Once: the one-time keys are consumed, or the last-resort EK_A is recorded.
+            rejected(
+                bob.accept(&message),
+                &format!("{id}: Python's message twice"),
+            );
+            // A flipped bit anywhere in the box is refused, with the account untouched.
+            let mut bad = message.clone();
+            if let Some(byte) = bad.last_mut() {
+                *byte ^= 1;
+            }
+            let mut fresh = Account::import(&key, &bob_envelope).map_err(|e| e.to_string())?;
+            rejected(fresh.accept(&bad), &format!("{id}: a flipped bit"));
+            let again = fresh
+                .accept(&message)
+                .map_err(|e| format!("{id}: the refusal changed the account: {e}"))?;
+            assert_eq!(again.plaintext.expose_secret(), plaintext, "{id}");
+        }
+        Ok(())
+    }
+
     // ---- The ratchet fixture ---------------------------------------------------------------
 
     fn load_fixture() -> Result<RatchetFixture, String> {

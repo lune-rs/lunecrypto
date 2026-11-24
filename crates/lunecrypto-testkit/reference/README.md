@@ -96,10 +96,13 @@ and `../goldens/kex_v1.json` (plan D52, D53, D56). It was written from the forma
 Run, from `crates/lunecrypto-testkit/reference/oneshot_v1` (Go 1.26 or later):
 
 ```
-go run . > ../oneshot_v1.out.json
+go run . > ../oneshot_v1.out.json.tmp && mv ../oneshot_v1.out.json.tmp ../oneshot_v1.out.json
 ```
 
-Any disagreement exits non-zero with a message and writes nothing. The output,
+The output goes to a temporary file that is moved over `oneshot_v1.out.json` only when Go
+exits zero: a plain `> ../oneshot_v1.out.json` would truncate the committed file before Go
+runs, so a disagreement would leave it empty. Any disagreement exits non-zero with a message
+and the committed file stays as it was. The output,
 `oneshot_v1.out.json`, is committed. `cargo test -p lunecrypto-testkit --test goldens` asserts
 that the library's output, the goldens and Go's verified lists agree byte for byte, and that
 the library accepts everything Go made, so the gate needs no Go. Re-running it reproduces
@@ -109,3 +112,54 @@ Version of the one-time run: Go 1.27.4 (darwin/arm64).
 
 The goldens are frozen. If they ever differ from the library, the format changed: bump the
 format version (hard rule 9). Do not regenerate them as a fix.
+
+# Session objects v1 reference (PQXDH + Olm)
+
+`pqxdh_v1.py` is the independent reference for `../goldens/session_v1.json` (plan D26). It was
+written from the PQXDH specification (Signal, Revision 3, sections 2 and 3), the Double Ratchet
+specification (section 3.3), the Olm specification (`docs/olm.md`) and the section "Session
+objects v1" of `docs/guide/formats.md` alone, never from the Rust session crate, and it shares
+no code with it. It uses pyca `cryptography` (X25519, Ed25519, AES-256-CBC), PyNaCl
+(XChaCha20-Poly1305) and `kyber-py` (ML-KEM-1024, pure Python); its HKDF is its own RFC 5869
+code over HMAC-SHA-256.
+
+- First it checks its instruments: RFC 5869 test case 1, the RFC 8032 empty-message signature
+  (and that its strict verify refuses a flipped signature, `S + L` and a small-order key),
+  RFC 7748 section 6.1, and kyber-py 1.2.0 against the vendored NIST ACVP ML-KEM-1024 cases
+  (encapsulation, every decapsulation case, and the key derivation from `d || z`).
+- For both scenarios of the goldens it verifies the bundle's three signatures and Alice's
+  self-signature (strict Ed25519); decapsulates with Bob's ML-KEM seed; recomputes `SK`, `k0`,
+  `R`, `R1` and `C1` from Bob's secrets and the messages, and compares each with the file;
+  opens both initial boxes with the recomputed AD; parses the inner Olm v1 message, checks its
+  MAC, decrypts it and compares the plaintext; recomputes the session id and both fingerprints;
+  and opens every envelope of the file with the store key, checking each inner layout
+  (including `encode(decode(x)) = x`) against the other values of the file.
+- It then cross-produces one initial message per scenario (with and without an `OPK`) as a
+  fresh Alice from its own randomness, with an Olm v1 inner message on chain `C1`, index 0.
+- Any disagreement exits non-zero with a message and writes nothing. The output is written to
+  a temporary file and moved over `pqxdh_v1.out.json` only when everything agrees. A
+  disagreement is reported, never fixed by editing a golden or the reference to match.
+
+The ratchet fixture (`../goldens/session_ratchet_fixture_v1.json`) is out of scope: its bytes
+come from vodozemac's own randomness and are only ever decrypted by the library.
+
+Set up the pinned environment once (any directory), then run from `crates/lunecrypto-testkit`:
+
+```
+python3 -m venv /path/to/pqxdh-venv
+/path/to/pqxdh-venv/bin/pip install cryptography==43.0.3 PyNaCl==1.5.0 kyber-py==1.2.0
+/path/to/pqxdh-venv/bin/python -I reference/pqxdh_v1.py
+```
+
+The output, `pqxdh_v1.out.json`, is committed. Its `scenarios_verified` part is a pure function
+of `session_v1.json` and reproduces byte for byte; `python_initial_messages` is made from the
+script's own randomness and differs on every run, by design. The Rust test
+`cargo test -p lunecrypto-testkit --test goldens` asserts that every recomputed value equals the
+golden's, and that Bob, from the golden account envelope, accepts both Python-made messages and
+returns Python's plaintext, so the gate needs no Python.
+
+Versions of the one-time run: Python 3.12.8, `cryptography` 43.0.3, PyNaCl 1.5.0, kyber-py 1.2.0.
+
+The goldens are unpublished until M5 merges (plan D81) and frozen after it. If the reference
+and a golden ever disagree, the format changed or one side is defective: report it, do not
+regenerate either to make them agree (hard rule 9).
