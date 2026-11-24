@@ -4,7 +4,13 @@ title = "Say hello"
 when = "You want a greeting. Really."
 not_when = "You want a farewell."
 rust = ["greet::hello", "Thing"]
+c = ["LC_HELLO_LEN", "lc_hello", "lc_hello_t"]
+go = ["greet.Hello", "greet.Thing"]
+ts = ["hello", "Thing"]
 example_rust = "examples/hello/rust/main.rs"
 
 [advanced]
 items = ["greet::bye"]
+c = ["lc_bye"]
+go = ["greet.Bye"]
+ts = ["bye"]

@@ -16,8 +16,9 @@ lunecrypto wire format carries a suite id so that a weak primitive can be replac
 ## Dependency table
 
 Status `in use` means the crate is in the dependency tree of the current release.
-`planned (M2/M3)` means a later milestone adds it. A version is the one resolved in
-`Cargo.lock` for `in use`, and the version pinned by the plan for `planned`. Licenses are those
+`planned (..)`, with the milestone in the brackets, is the status of a crate a later milestone
+will add; no row uses it now. A version is the one resolved in `Cargo.lock` for `in use`, and the
+version pinned by the plan for `planned`. Licenses are those
 reported by crates.io for that version.
 
 <!-- deps-table:start -->
@@ -39,6 +40,8 @@ reported by crates.io for that version.
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
+| `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | JavaScript interop for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.2.130, read 2026-11-24). Not verified elsewhere. | in use |
+| `js-sys` | 0.3.107 | MIT OR Apache-2.0 | JavaScript built-in types (`Uint8Array`, `Error`) for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.3.107, read 2026-11-24). Not verified elsewhere. | in use |
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-21). | in use |
 <!-- deps-table:end -->
@@ -107,8 +110,9 @@ instead of giving a value that looks fine:
 of lunecrypto's own. Both are HPKE (RFC 9180) in base mode with the suite X-Wing, HKDF-SHA256
 and ChaCha20-Poly1305, run entirely by the `hpke` crate. lunecrypto adds only a fixed
 `info` label and a header on the sealed box (see [formats](formats.md)); `kex` is HPKE's
-secret export with the caller's `context`. The suite is proven by the vendor's own known
-answers: the hpke-pq draft vector for exactly this suite (seal and open byte for byte through
+secret export with the caller's `context`. The suite is proven by known
+answers published with the standards (vendored from the `hpke` crate's repository, which copies the
+IETF files; the IETF repositories grant no public licence): the hpke-pq draft vector for exactly this suite (seal and open byte for byte through
 the adapter's own functions) and RFC 9180's DHKEM(X25519) vector for the HKDF-SHA256 and
 ChaCha20-Poly1305 layer, plus an independent Go implementation (`crypto/hpke`) that opens every
 sealed golden and reproduces every kex golden. The honest limits: `hpke` has no paid audit;
@@ -129,6 +133,41 @@ allow: a stored string that asks for gigabytes of memory (a denial of service on
 path) and one that names a weaker algorithm (`argon2i`, `argon2d`). The limit has a cost: a
 string made with parameters beyond these bounds, for example m = 1 GiB, is `Rejected`, not
 verified. `password::hash` uses m = 19456 KiB, t = 2, p = 1, always inside the bounds.
+
+## Bindings: C, Go and JavaScript (D60-D62)
+
+The C ABI (`lunecrypto-ffi`), the Go module and the WASM package (`lunecrypto-wasm`) add no
+cryptography and no cryptographic dependency: every call ends in the same facade functions, and
+randomness is always the operating system's. They add code that handles pointers, lengths and bytes
+from outside, so what they add to the trusted base is their memory handling and the language
+runtimes. Read [bindings](bindings.md) for the rules; the facts that matter for security are:
+
+- **The C ABI is the one place with `unsafe` (D15).** `lunecrypto-ffi` is the only crate allowed
+  `unsafe`, in one module tree (`abi`), and every `unsafe` block carries a `// SAFETY:` comment,
+  checked by lint. Every function checks its inputs before it reads them: a byte input is NULL only
+  with length 0, a length above `PTRDIFF_MAX` or an overflowing sum is refused, an output is sized
+  from public lengths before any cryptographic work, and a failed call writes nothing to the output;
+  it reports the required length when the buffer is too small and 0 otherwise. Outputs may overlap byte inputs (inputs are read first); `out_len`, struct
+  outputs and the outputs of one call must not overlap, and that is the caller's responsibility
+  (undefined behaviour otherwise). The ABI has no global state and does not unwind.
+  `lc_wipe` does nothing for a length above `PTRDIFF_MAX` or a NULL pointer.
+- **Peer input fails closed with one code.** A signature, ciphertext, box, key or PHC string of the
+  wrong length or encoding is `Rejected` (code 1), the same as a failed check, in every language;
+  `InvalidParameter` is only for the caller's own mistakes.
+- **Go and JavaScript copy secrets into garbage-collected heaps, and cannot reliably wipe them.**
+  Go: `Wipe()` and `lunecrypto.Wipe` zero the memory they are given, but the runtime may have copied
+  it earlier and the collector does not erase freed memory. JavaScript: a key class keeps its bytes
+  in wasm memory and zeroizes them on `free()`; every secret a call returns is a `Uint8Array` copy
+  in the JavaScript heap, and every input is copied into a zeroizing buffer in wasm memory. In both,
+  a wipe reaches only the copy you hold. If a memory-reading attacker is in your threat model, use
+  the C binding for key handling.
+- **No guarantee beyond what the underlying crates give.** The bindings inherit every statement on
+  this page: the unaudited post-quantum crates, the Argon2id bounds, the strictness choices. The
+  ABI and the packages are 0.x and have had no independent review.
+- **Supply chain.** The WASM package adds two crates (`wasm-bindgen`, `js-sys`; rows above) and
+  two JavaScript development dependencies (`playwright-core` for the browser test and `typescript`
+  for the examples), exactly pinned with committed lockfiles; neither ships to a user of the
+  package. The Go module has no dependency outside the standard library.
 
 ## Scoped exception to the audited-crates rule (D12)
 

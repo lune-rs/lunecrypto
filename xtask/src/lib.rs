@@ -6,3 +6,4 @@ pub mod boundaries;
 pub mod doc_contract;
 pub mod docs;
 pub mod examples;
+pub mod surfaces;

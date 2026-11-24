@@ -1,0 +1,471 @@
+//! The C types of the ABI (D60): one `#[repr(C)]` struct `{ uint8_t bytes[N]; }` per
+//! fixed-size facade type (alignment 1, passed by pointer, read by copy), `typedef`s for
+//! the facade's aliases, and the length constants.
+//!
+//! Secret structs zeroize themselves when a Rust copy drops, so every copy the ABI reads
+//! with `read_struct` is wiped on every return path. C copies are the caller's to wipe
+//! (`lc_wipe`).
+// The C names are the ABI (D60): `lc_<rust path>_t`.
+#![allow(non_camel_case_types)]
+
+use core::fmt;
+
+use zeroize::Zeroize;
+
+/// Length in bytes of an XChaCha20-Poly1305 key.
+pub const LC_AEAD_XCHACHA20POLY1305_KEY_LEN: usize = 32;
+/// Length in bytes of an AES-256-GCM key.
+pub const LC_AEAD_AES256GCM_KEY_LEN: usize = 32;
+/// Bytes an XChaCha20-Poly1305 AEAD box v1 adds to the plaintext: a 3-byte header, a
+/// 24-byte nonce and a 16-byte tag.
+pub const LC_AEAD_XCHACHA20POLY1305_OVERHEAD: usize = 43;
+/// Bytes an AES-256-GCM AEAD box v1 adds to the plaintext: a 3-byte header, a 12-byte
+/// nonce and a 16-byte tag.
+pub const LC_AEAD_AES256GCM_OVERHEAD: usize = 31;
+/// Bytes the default AEAD (`lc_aead_seal`, XChaCha20-Poly1305) adds to the plaintext.
+pub const LC_AEAD_OVERHEAD: usize = LC_AEAD_XCHACHA20POLY1305_OVERHEAD;
+
+/// Length in bytes of an X-Wing decapsulation (secret) key.
+pub const LC_KEM_XWING_DECAPSULATION_KEY_LEN: usize = 32;
+/// Length in bytes of an X-Wing encapsulation (public) key.
+pub const LC_KEM_XWING_ENCAPSULATION_KEY_LEN: usize = 1216;
+/// Length in bytes of an X-Wing shared secret.
+pub const LC_KEM_XWING_SHARED_SECRET_LEN: usize = 32;
+/// Length in bytes of an X-Wing ciphertext.
+pub const LC_KEM_XWING_CIPHERTEXT_LEN: usize = 1120;
+/// Length in bytes of a ciphertext of the default KEM (`lc_kem_encapsulate`, X-Wing).
+pub const LC_KEM_CIPHERTEXT_LEN: usize = LC_KEM_XWING_CIPHERTEXT_LEN;
+
+/// Bytes a sealed box v1 adds to the plaintext: a 3-byte header, the 1120-byte X-Wing
+/// ciphertext and a 16-byte tag.
+pub const LC_SEALED_OVERHEAD: usize = 1139;
+
+/// Length in bytes of the PHC string `lc_password_hash` writes for lunecrypto's fixed
+/// Argon2id parameters: `$argon2id$v=19$m=19456,t=2,p=1$<22-char salt>$<43-char hash>`.
+/// No NUL terminator.
+pub const LC_PASSWORD_HASH_LEN: usize = 97;
+
+/// Secret struct behaviour: zeroized on drop, `Debug` redacted, no `Clone`/`Copy`. The
+/// struct itself is written out by hand (cbindgen does not expand macros).
+macro_rules! secret_impls {
+    ($name:ident) => {
+        impl Drop for $name {
+            fn drop(&mut self) {
+                self.bytes.zeroize();
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($name), "([redacted])"))
+            }
+        }
+    };
+}
+
+/// Public struct behaviour: `Debug` prints the type name only.
+macro_rules! public_impls {
+    ($name:ident) => {
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($name), "(..)"))
+            }
+        }
+    };
+}
+
+/// An XChaCha20-Poly1305 key (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_aead_xchacha20poly1305_key_t {
+    /// The raw key bytes.
+    pub bytes: [u8; LC_AEAD_XCHACHA20POLY1305_KEY_LEN],
+}
+secret_impls!(lc_aead_xchacha20poly1305_key_t);
+
+/// An AES-256-GCM key (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_aead_aes256gcm_key_t {
+    /// The raw key bytes.
+    pub bytes: [u8; LC_AEAD_AES256GCM_KEY_LEN],
+}
+secret_impls!(lc_aead_aes256gcm_key_t);
+
+/// The default AEAD key, used by `lc_aead_*`: an XChaCha20-Poly1305 key.
+pub type lc_aead_key_t = lc_aead_xchacha20poly1305_key_t; // gitleaks:allow (a type name, not a key)
+
+/// An X-Wing decapsulation (secret) key, the 32-byte seed. Secret: wipe C copies with
+/// `lc_wipe`.
+#[repr(C)]
+pub struct lc_kem_xwing_decapsulation_key_t {
+    /// The raw key bytes.
+    pub bytes: [u8; LC_KEM_XWING_DECAPSULATION_KEY_LEN],
+}
+secret_impls!(lc_kem_xwing_decapsulation_key_t);
+
+/// An X-Wing encapsulation (public) key, 1216 bytes. Public; validated when used.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_kem_xwing_encapsulation_key_t {
+    /// The raw key bytes.
+    pub bytes: [u8; LC_KEM_XWING_ENCAPSULATION_KEY_LEN],
+}
+public_impls!(lc_kem_xwing_encapsulation_key_t);
+
+/// An X-Wing shared secret (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kem_xwing_shared_secret_t {
+    /// The raw secret bytes.
+    pub bytes: [u8; LC_KEM_XWING_SHARED_SECRET_LEN],
+}
+secret_impls!(lc_kem_xwing_shared_secret_t);
+
+/// The default KEM's decapsulation (secret) key, used by `lc_kem_*`: X-Wing.
+pub type lc_kem_decapsulation_key_t = lc_kem_xwing_decapsulation_key_t;
+/// The default KEM's encapsulation (public) key, used by `lc_kem_*`: X-Wing.
+pub type lc_kem_encapsulation_key_t = lc_kem_xwing_encapsulation_key_t;
+/// The default KEM's shared secret, written by `lc_kem_*`: X-Wing.
+pub type lc_kem_shared_secret_t = lc_kem_xwing_shared_secret_t;
+
+/// The secret key of a sealed box, used by `lc_sealed_*`: an X-Wing decapsulation key.
+pub type lc_sealed_secret_key_t = lc_kem_xwing_decapsulation_key_t;
+/// The public key of a sealed box, used by `lc_sealed_*`: an X-Wing encapsulation key.
+pub type lc_sealed_public_key_t = lc_kem_xwing_encapsulation_key_t;
+
+// ---- hash ----
+
+/// Length in bytes of a SHA-256 digest.
+pub const LC_HASH_SHA256_DIGEST_LEN: usize = 32;
+
+/// Length in bytes of a SHA-512 digest.
+pub const LC_HASH_SHA512_DIGEST_LEN: usize = 64;
+
+/// Length in bytes of a SHA3-256 digest.
+pub const LC_HASH_SHA3_256_DIGEST_LEN: usize = 32;
+
+/// Length in bytes of a BLAKE3 digest (the default 32-byte output).
+pub const LC_HASH_BLAKE3_DIGEST_LEN: usize = 32;
+
+/// Length in bytes of the default hash's digest (SHA-256).
+pub const LC_HASH_DIGEST_LEN: usize = LC_HASH_SHA256_DIGEST_LEN;
+
+/// A SHA-256 digest (32 bytes). Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_hash_sha256_digest_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_HASH_SHA256_DIGEST_LEN],
+}
+public_impls!(lc_hash_sha256_digest_t);
+
+/// A SHA-512 digest (64 bytes). Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_hash_sha512_digest_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_HASH_SHA512_DIGEST_LEN],
+}
+public_impls!(lc_hash_sha512_digest_t);
+
+/// A SHA3-256 digest (32 bytes). Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_hash_sha3_256_digest_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_HASH_SHA3_256_DIGEST_LEN],
+}
+public_impls!(lc_hash_sha3_256_digest_t);
+
+/// A BLAKE3 digest (32 bytes). Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_hash_blake3_digest_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_HASH_BLAKE3_DIGEST_LEN],
+}
+public_impls!(lc_hash_blake3_digest_t);
+
+/// The default hash's digest, written by `lc_hash_digest`: SHA-256.
+pub type lc_hash_digest_t = lc_hash_sha256_digest_t;
+
+// ---- mac ----
+
+/// Length in bytes of an HMAC-SHA-256 key made by `lc_mac_hmac_sha256_generate_key`.
+/// Keys you bring may have any length of at least one byte.
+pub const LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN: usize = 32;
+
+/// Length in bytes of a key made by `lc_mac_generate_key` (HMAC-SHA-256).
+pub const LC_MAC_GENERATED_KEY_LEN: usize = LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN;
+
+/// Length in bytes of an HMAC-SHA-256 tag.
+pub const LC_MAC_HMAC_SHA256_TAG_LEN: usize = 32;
+
+/// Length in bytes of the default MAC's tag (HMAC-SHA-256).
+pub const LC_MAC_TAG_LEN: usize = LC_MAC_HMAC_SHA256_TAG_LEN;
+
+/// An HMAC-SHA-256 tag (32 bytes). Compare tags only with `lc_mac_verify`, never with
+/// `memcmp`. Public.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct lc_mac_hmac_sha256_tag_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_MAC_HMAC_SHA256_TAG_LEN],
+}
+public_impls!(lc_mac_hmac_sha256_tag_t);
+
+/// The default MAC's tag, written by `lc_mac_compute`: HMAC-SHA-256.
+pub type lc_mac_tag_t = lc_mac_hmac_sha256_tag_t;
+
+// ---- kdf ----
+
+/// Length in bytes of an HKDF-SHA-256 pseudorandom key.
+pub const LC_KDF_HKDF_SHA256_PRK_LEN: usize = 32;
+
+/// The most bytes one HKDF-SHA-256 call can derive (255 times the hash length): the
+/// largest `len` of `lc_kdf_derive`, `lc_kdf_hkdf_sha256_derive` and
+/// `lc_kdf_hkdf_sha256_expand`.
+pub const LC_KDF_MAX_OUTPUT_LEN: usize = 8160;
+
+/// An HKDF-SHA-256 pseudorandom key (32 bytes), made by `lc_kdf_hkdf_sha256_extract`.
+/// Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kdf_hkdf_sha256_prk_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KDF_HKDF_SHA256_PRK_LEN],
+}
+secret_impls!(lc_kdf_hkdf_sha256_prk_t);
+
+// ---- sign ----
+
+/// Length in bytes of an Ed25519 signing (secret) key, its 32-byte seed.
+pub const LC_SIGN_ED25519_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an Ed25519 verifying (public) key.
+pub const LC_SIGN_ED25519_VERIFYING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an Ed25519 signature.
+pub const LC_SIGN_ED25519_SIGNATURE_LEN: usize = 64;
+
+/// Length in bytes of an ML-DSA-65 signing (secret) key, its 32-byte seed.
+pub const LC_SIGN_MLDSA65_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an ML-DSA-65 verifying (public) key.
+pub const LC_SIGN_MLDSA65_VERIFYING_KEY_LEN: usize = 1952;
+
+/// Length in bytes of an ML-DSA-65 signature.
+pub const LC_SIGN_MLDSA65_SIGNATURE_LEN: usize = 3309;
+
+/// Length in bytes of an ML-DSA-87 signing (secret) key, its 32-byte seed.
+pub const LC_SIGN_MLDSA87_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an ML-DSA-87 verifying (public) key.
+pub const LC_SIGN_MLDSA87_VERIFYING_KEY_LEN: usize = 2592;
+
+/// Length in bytes of an ML-DSA-87 signature.
+pub const LC_SIGN_MLDSA87_SIGNATURE_LEN: usize = 4627;
+
+/// Length in bytes of a default (ML-DSA-65) signing key.
+pub const LC_SIGN_SIGNING_KEY_LEN: usize = LC_SIGN_MLDSA65_SIGNING_KEY_LEN;
+
+/// Length in bytes of a default (ML-DSA-65) verifying key.
+pub const LC_SIGN_VERIFYING_KEY_LEN: usize = LC_SIGN_MLDSA65_VERIFYING_KEY_LEN;
+
+/// Length in bytes of a default (ML-DSA-65) signature.
+pub const LC_SIGN_SIGNATURE_LEN: usize = LC_SIGN_MLDSA65_SIGNATURE_LEN;
+
+/// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_sign_ed25519_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_ED25519_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_ed25519_signing_key_t);
+
+/// An Ed25519 verifying key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_ed25519_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_ED25519_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_ed25519_verifying_key_t);
+
+/// An ML-DSA-65 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_sign_mldsa65_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA65_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_mldsa65_signing_key_t);
+
+/// An ML-DSA-65 verifying key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_mldsa65_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA65_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_mldsa65_verifying_key_t);
+
+/// An ML-DSA-87 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_sign_mldsa87_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA87_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_mldsa87_signing_key_t);
+
+/// An ML-DSA-87 verifying key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_mldsa87_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA87_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_mldsa87_verifying_key_t);
+
+/// The default signing key, used by `lc_sign_*`: an ML-DSA-65 key.
+pub type lc_sign_signing_key_t = lc_sign_mldsa65_signing_key_t; // gitleaks:allow (a type name, not a key)
+
+/// The default verifying key, used by `lc_sign_*`: an ML-DSA-65 key.
+pub type lc_sign_verifying_key_t = lc_sign_mldsa65_verifying_key_t; // gitleaks:allow (a type name, not a key)
+
+// ---- kem ----
+
+/// Length in bytes of an ML-KEM-768 decapsulation (secret) key, its 64-byte seed.
+pub const LC_KEM_MLKEM768_DECAPSULATION_KEY_LEN: usize = 64;
+
+/// Length in bytes of an ML-KEM-768 encapsulation (public) key.
+pub const LC_KEM_MLKEM768_ENCAPSULATION_KEY_LEN: usize = 1184;
+
+/// Length in bytes of an ML-KEM-768 shared secret.
+pub const LC_KEM_MLKEM768_SHARED_SECRET_LEN: usize = 32;
+
+/// Length in bytes of an ML-KEM-768 ciphertext.
+pub const LC_KEM_MLKEM768_CIPHERTEXT_LEN: usize = 1088;
+
+/// Length in bytes of an ML-KEM-1024 decapsulation (secret) key, its 64-byte seed.
+pub const LC_KEM_MLKEM1024_DECAPSULATION_KEY_LEN: usize = 64;
+
+/// Length in bytes of an ML-KEM-1024 encapsulation (public) key.
+pub const LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN: usize = 1568;
+
+/// Length in bytes of an ML-KEM-1024 shared secret.
+pub const LC_KEM_MLKEM1024_SHARED_SECRET_LEN: usize = 32;
+
+/// Length in bytes of an ML-KEM-1024 ciphertext.
+pub const LC_KEM_MLKEM1024_CIPHERTEXT_LEN: usize = 1568;
+
+/// An ML-KEM-768 decapsulation (secret) key, the 64-byte seed. Secret: wipe C copies
+/// with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kem_mlkem768_decapsulation_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEM_MLKEM768_DECAPSULATION_KEY_LEN],
+}
+secret_impls!(lc_kem_mlkem768_decapsulation_key_t);
+
+/// An ML-KEM-768 encapsulation (public) key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_kem_mlkem768_encapsulation_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEM_MLKEM768_ENCAPSULATION_KEY_LEN],
+}
+public_impls!(lc_kem_mlkem768_encapsulation_key_t);
+
+/// An ML-KEM-768 shared secret (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kem_mlkem768_shared_secret_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEM_MLKEM768_SHARED_SECRET_LEN],
+}
+secret_impls!(lc_kem_mlkem768_shared_secret_t);
+
+/// An ML-KEM-1024 decapsulation (secret) key, the 64-byte seed. Secret: wipe C copies
+/// with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kem_mlkem1024_decapsulation_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEM_MLKEM1024_DECAPSULATION_KEY_LEN],
+}
+secret_impls!(lc_kem_mlkem1024_decapsulation_key_t);
+
+/// An ML-KEM-1024 encapsulation (public) key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_kem_mlkem1024_encapsulation_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN],
+}
+public_impls!(lc_kem_mlkem1024_encapsulation_key_t);
+
+/// An ML-KEM-1024 shared secret (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kem_mlkem1024_shared_secret_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEM_MLKEM1024_SHARED_SECRET_LEN],
+}
+secret_impls!(lc_kem_mlkem1024_shared_secret_t);
+
+// ---- kex ----
+
+/// Length in bytes of a key-exchange secret key (an X-Wing decapsulation key).
+pub const LC_KEX_SECRET_KEY_LEN: usize = LC_KEM_XWING_DECAPSULATION_KEY_LEN;
+
+/// Length in bytes of a key-exchange public key (an X-Wing encapsulation key).
+pub const LC_KEX_PUBLIC_KEY_LEN: usize = LC_KEM_XWING_ENCAPSULATION_KEY_LEN;
+
+/// Length in bytes of the key a key exchange derives.
+pub const LC_KEX_SHARED_KEY_LEN: usize = 32;
+
+/// Length in bytes of the message `lc_kex_initiate` writes (the bare X-Wing ciphertext).
+pub const LC_KEX_MESSAGE_LEN: usize = 1120;
+
+/// Length in bytes of an X25519 secret key.
+pub const LC_KEX_X25519_SECRET_KEY_LEN: usize = 32;
+
+/// Length in bytes of an X25519 public key.
+pub const LC_KEX_X25519_PUBLIC_KEY_LEN: usize = 32;
+
+/// Length in bytes of an X25519 shared secret.
+pub const LC_KEX_X25519_SHARED_SECRET_LEN: usize = 32;
+
+/// The key-exchange secret key, used by `lc_kex_*`: an X-Wing decapsulation key.
+pub type lc_kex_secret_key_t = lc_kem_xwing_decapsulation_key_t; // gitleaks:allow (a type name, not a key)
+
+/// The key-exchange public key, used by `lc_kex_*`: an X-Wing encapsulation key.
+pub type lc_kex_public_key_t = lc_kem_xwing_encapsulation_key_t; // gitleaks:allow (a type name, not a key)
+
+/// The key a key exchange derives (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kex_shared_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEX_SHARED_KEY_LEN],
+}
+secret_impls!(lc_kex_shared_key_t);
+
+/// An X25519 secret key (32 bytes). Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kex_x25519_secret_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEX_X25519_SECRET_KEY_LEN],
+}
+secret_impls!(lc_kex_x25519_secret_key_t);
+
+/// An X25519 public key (32 bytes). Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_kex_x25519_public_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEX_X25519_PUBLIC_KEY_LEN],
+}
+public_impls!(lc_kex_x25519_public_key_t);
+
+/// An X25519 shared secret (32 bytes). Run it through a KDF before use as a key.
+/// Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_kex_x25519_shared_secret_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_KEX_X25519_SHARED_SECRET_LEN],
+}
+secret_impls!(lc_kex_x25519_shared_secret_t);

@@ -1,5 +1,6 @@
 [toolchain]
 channel = "1.92.0"
 components = ["rustfmt", "clippy"]
-targets = ["wasm32-unknown-unknown"]
+# wasm32: the no_std claim (gate); the two mobile targets: `cargo check` of the C ABI crate (D66).
+targets = ["wasm32-unknown-unknown", "aarch64-apple-ios", "aarch64-linux-android"]
 profile = "minimal"

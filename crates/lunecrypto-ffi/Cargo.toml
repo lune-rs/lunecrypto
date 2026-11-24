@@ -1,0 +1,41 @@
+[package]
+name = "lunecrypto-ffi"
+version = "0.0.0"
+description = "C ABI of lunecrypto: hand-written extern \"C\" functions over the facade (M4, D60)."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+lunecrypto.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+# D15: the one crate that may contain `unsafe`. The workspace table, with `unsafe_code`
+# lowered from forbid to deny so that exactly one module tree (`abi`) can allow it, plus
+# the lints that make every unsafe block and function justify itself. Checked by xtask
+# (step 1): this table equals the workspace one apart from these entries.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+doc_markdown = "allow"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+indexing_slicing = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

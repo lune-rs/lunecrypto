@@ -78,7 +78,8 @@ Properties, stated once:
 The format is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/sealed_box_v1.json`,
 which an independent Go program (`reference/oneshot_v1/`, standard-library `crypto/hpke` only)
 opens, and which also produces boxes the library opens ("opened and cross-produced by"). The
-vendor's RFC 9180 and hpke-pq draft test vectors cover the suite itself. A change to the format
+RFC 9180 and hpke-pq draft test vectors (vendored from the `hpke` crate's repository, which copies
+the IETF files) cover the suite itself. A change to the format
 needs a new version byte or suite id, never a regenerated file.
 
 ## kex v1

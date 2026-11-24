@@ -1,0 +1,48 @@
+//! The WASM/JS binding of lunecrypto (M4, D62): wasm-bindgen glue over the `lunecrypto`
+//! facade. Functions are camelCase of the Rust path (`aeadSeal`, `kexX25519DiffieHellman`),
+//! key types are classes named by the core type (`XChaCha20Poly1305Key`,
+//! `XWingDecapsulationKey`), and every failure is a JS `Error` named `LunecryptoError` with a
+//! numeric `code` (1 rejected, 2 randomness source failed, 3 invalid parameter).
+//!
+//! Bytes in are copied into zeroizing buffers (`Uint8Array` parameters only, never `&[u8]`,
+//! which would leave an unwiped copy in wasm memory); secret bytes out are copied into a fresh
+//! `Uint8Array`. Key classes keep their key in wasm memory and zeroize it on `free()`. The
+//! JavaScript heap is not wiped by anything here: overwrite every secret `Uint8Array` you
+//! receive (`fill(0)`) once you are done with it. Randomness is always the platform's
+//! generator (`crypto.getRandomValues`). This crate stays under `unsafe_code = "forbid"`.
+//!
+//! The 32 `_with_rng` twins and `rng::*` of the Rust API are not exported (D59).
+
+// The wasm_bindgen expansion of the C-style `ErrorCode` enum compares an f64; the lint fires
+// on that generated code (an item-level allow does not reach it) and this crate has no
+// float comparison of its own.
+#![allow(
+    clippy::float_cmp,
+    reason = "fires only inside the wasm_bindgen expansion of ErrorCode"
+)]
+
+#[macro_use]
+mod keys;
+
+mod aead;
+mod bytes;
+mod error;
+mod hash;
+mod kdf;
+mod kem;
+mod kex;
+mod mac;
+mod password;
+mod sealed;
+mod sign;
+
+pub use aead::*;
+pub use error::*;
+pub use hash::*;
+pub use kdf::*;
+pub use kem::*;
+pub use kex::*;
+pub use mac::*;
+pub use password::*;
+pub use sealed::*;
+pub use sign::*;

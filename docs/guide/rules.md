@@ -72,6 +72,22 @@ cover the rest.
   `diffie_hellman` returns `Rejected` when the peer key is of small order (an all-zero secret);
   do not retry with another key to get past it.
 
+- **Use each binding's own form of every rule, and read [bindings](bindings.md) first.** C, Go and
+  TypeScript expose the same functions as Rust under their own names (`lc_aead_seal`, `aead.Seal`,
+  `aeadSeal`); the do and never lists here hold in all of them. Import the header
+  `lunecrypto.h`, the module `lunecrypto/go` or the package `lunecrypto`, and nothing else.
+- **In C, check every status and leave through one cleanup block.** Every `lc_*` call returns
+  `LC_OK` or an error code. Pass a library-sized output `(out, &out_len)` with `out_len` set to the
+  capacity before each call, check the status before you read the output, and `lc_wipe` every key
+  struct, shared secret and plaintext buffer on every path.
+- **In Go, wipe and match errors with `errors.Is`.** Call `Wipe()` on keys and shared secrets and
+  `lunecrypto.Wipe` on plaintexts, derived keys and `Bytes()` copies; compare errors with
+  `errors.Is(err, lunecrypto.ErrRejected)`. Wiping is best effort in Go: the runtime may have
+  copied the memory.
+- **In TypeScript, `await init()` once, `free()` every key object and `fill(0)` every secret
+  copy.** Do it in a `finally`, so a thrown `LunecryptoError` does not skip it. A key class keeps its
+  key in wasm memory until `free()`; a `Uint8Array` you receive is a copy in the JavaScript heap.
+
 ## Never
 
 - **Never choose, store or reuse a nonce.** No function in the facade takes one. Random nonces are
@@ -114,3 +130,15 @@ cover the rest.
   (`Aead::encrypt` takes a caller-chosen nonce) are for backend authors.
 - **Never add a dependency on a cryptography crate to application code to "fill a gap".** If a
   primitive is missing, it is a library gap: say so, do not hand-roll it.
+- **Never reuse a C output length without resetting it.** `out_len` is the capacity on entry and the bytes written on return, and it is `0` after a
+  refusal. Never let two outputs of one call, or `out_len`, overlap each
+  other or an input (undefined behaviour); an output may overlap a byte input.
+- **Never branch on, print or retry on the cause of a `Rejected`, in any language.** A C status, a
+  Go `*lunecrypto.Error` and a JavaScript `LunecryptoError` with `code` 1 carry no cause; do not
+  look for one in the message or in timing, and do not retry with other inputs.
+- **Never compare secrets with `memcmp`, `bytes.Equal`, `==` or `===` over bytes.** Use the
+  `verify` functions, `crypto/subtle.ConstantTimeCompare` in Go, or show that two secrets agree by
+  using them (derive a key from each, seal on one side, open on the other). Comparing public values
+  (a digest, a signature, a public key) is fine.
+- **Never rely on the garbage collector to wipe a secret.** In Go and JavaScript a secret is wiped
+  by you (`Wipe`, `fill(0)`, `free()`), and only the copy you hold; keep secrets short-lived.

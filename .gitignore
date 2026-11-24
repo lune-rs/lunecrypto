@@ -12,3 +12,7 @@ CLAUDE.local.md
 # secrets - keep the example, ignore the rest
 .env*
 !.env.example
+
+# bindings (M4)
+bindings/js/dist/
+node_modules/

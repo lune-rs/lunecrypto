@@ -1,0 +1,19 @@
+[package]
+name = "lunecrypto-wasm"
+version = "0.0.0"
+description = "WASM/JS binding of lunecrypto: wasm-bindgen glue over the facade (M4, D62)."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lunecrypto.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+
+[lints]
+workspace = true
