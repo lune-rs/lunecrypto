@@ -78,13 +78,6 @@ pub(crate) struct BorrowedRng<'a>(Mutex<&'a mut (dyn Rng + Send)>);
 
 impl<'a> BorrowedRng<'a> {
     /// Wraps the caller's Rng for the length of one call.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the Client and Group API (M6 step 5) builds it per call"
-        )
-    )]
     pub(crate) fn new(rng: &'a mut (dyn Rng + Send)) -> Self {
         Self(Mutex::new(rng))
     }

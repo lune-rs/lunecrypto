@@ -1422,7 +1422,7 @@ mod harness {
         );
         assert_eq!(
             shown,
-            "HarnessProvider { .. } HarnessStore { .. } Crypto { .. }"
+            "HarnessProvider { .. } MlsStore { .. } Crypto { .. }"
         );
         let hex: String = private
             .iter()

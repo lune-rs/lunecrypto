@@ -43,7 +43,14 @@ const _: () = assert!(
 
 /// The store's error. Every variant maps to one opaque lunecrypto error at the API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StoreError {
+#[cfg_attr(
+    not(feature = "upstream-harness"),
+    expect(
+        unreachable_pub,
+        reason = "public only for the harness provider's associated types"
+    )
+)]
+pub enum StoreError {
     /// A value failed to serialize, a stored value failed to deserialize, or the store is
     /// inconsistent (a queued reference without its proposal).
     Serialization,
@@ -204,7 +211,14 @@ impl Entries {
 /// The D86 store. `Clone` is a deep copy (writes through one copy are not seen by the
 /// other); `Debug` prints nothing stored (hard rule 5).
 #[derive(Default)]
-pub(crate) struct MlsStore {
+#[cfg_attr(
+    not(feature = "upstream-harness"),
+    expect(
+        unreachable_pub,
+        reason = "public only for the harness provider's associated types"
+    )
+)]
+pub struct MlsStore {
     entries: Mutex<Entries>,
 }
 
