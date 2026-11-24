@@ -417,30 +417,45 @@ pub(crate) struct InitialFields<'a> {
     pub(crate) boxed: &'a [u8],
 }
 
-/// Parses an initial message.
-pub(crate) fn parse_initial(bytes: &[u8]) -> Result<InitialFields<'_>, Error> {
-    let mut r = Reader::new(bytes);
+/// Reads an initial message's header (everything before the box).
+fn read_initial_header<'a>(r: &mut Reader<'a>) -> Result<InitialHeader<'a>, Error> {
     r.header(KIND_INITIAL)?;
-    let sender = read_signed_identity(&mut r)?;
+    let sender = read_signed_identity(r)?;
     let ephemeral = r.ec()?;
     let ciphertext = r.array()?;
     let spk_id = r.u32()?;
     let pq_id = r.u32()?;
     let opk_id = if r.opk_flag()? { Some(r.u32()?) } else { None };
+    Ok(InitialHeader {
+        sender,
+        ephemeral,
+        ciphertext,
+        spk_id,
+        pq_id,
+        opk_id,
+    })
+}
+
+/// Parses an initial message's header alone: `bytes` must be exactly the header, with
+/// nothing after it.
+pub(crate) fn parse_initial_header(bytes: &[u8]) -> Result<InitialHeader<'_>, Error> {
+    let mut r = Reader::new(bytes);
+    let header = read_initial_header(&mut r)?;
+    r.finish()?;
+    Ok(header)
+}
+
+/// Parses an initial message.
+pub(crate) fn parse_initial(bytes: &[u8]) -> Result<InitialFields<'_>, Error> {
+    let mut r = Reader::new(bytes);
+    let header = read_initial_header(&mut r)?;
     let before_box = r.consumed_since(bytes)?;
     let boxed = r.rest();
     if boxed.len() < INITIAL_BOX_MIN_LEN || !boxed.starts_with(&INITIAL_BOX_HEADER) {
         return Err(Error::Rejected);
     }
     Ok(InitialFields {
-        header: InitialHeader {
-            sender,
-            ephemeral,
-            ciphertext,
-            spk_id,
-            pq_id,
-            opk_id,
-        },
+        header,
         before_box,
         boxed,
     })

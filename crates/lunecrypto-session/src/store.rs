@@ -489,20 +489,10 @@ impl<P: Primitives> Session<P> {
             return Err(Error::Rejected);
         }
         let header = r.take(header_len)?;
-        // The header must parse as an initial message's header, and its sender must be the
+        // The header must be exactly an initial message's header, and its sender must be the
         // initiator named in the aad.
-        let probe = pqxdh::concat(&[header, &[0u8; wire::INITIAL_BOX_MIN_LEN]]);
-        let probe = {
-            let mut p = probe;
-            if let Some(dst) = p.get_mut(header_len..header_len + wire::INITIAL_BOX_HEADER.len()) {
-                dst.copy_from_slice(&wire::INITIAL_BOX_HEADER);
-            }
-            p
-        };
-        let fields = wire::parse_initial(&probe)?;
-        if fields.before_box != header
-            || IdentityKey::from_signed(&fields.header.sender) != initiator
-        {
+        let parsed = wire::parse_initial_header(header)?;
+        if IdentityKey::from_signed(&parsed.sender) != initiator {
             return Err(Error::Rejected);
         }
         let pickle_len = usize::try_from(r.u32()?).map_err(|_| Error::Rejected)?;

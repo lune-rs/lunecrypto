@@ -511,6 +511,30 @@ fn an_empty_or_short_initial_box_is_rejected() {
 }
 
 #[test]
+fn the_header_parser_takes_exactly_a_header() {
+    let m = Material::new(12);
+    for with_opk in [false, true] {
+        let header = m.initial_header(with_opk);
+        let bytes = header.encode();
+        assert_eq!(wire::parse_initial_header(&bytes), Ok(header));
+        let full = wire::encode_initial(&header, &m.boxed);
+        assert_eq!(wire::parse_initial(&full).map(|f| f.header), Ok(header));
+        for cut in [0, 1, bytes.len() - 1] {
+            assert_eq!(
+                wire::parse_initial_header(bytes.get(..cut).unwrap_or_default()),
+                Err(Error::Rejected),
+                "cut at {cut}"
+            );
+        }
+        assert_eq!(
+            wire::parse_initial_header(&full),
+            Err(Error::Rejected),
+            "trailing box"
+        );
+    }
+}
+
+#[test]
 fn a_normal_message_with_an_empty_body_is_rejected() {
     assert_eq!(
         wire::parse_normal(&wire::header(wire::KIND_NORMAL)).map(|_| ()),
