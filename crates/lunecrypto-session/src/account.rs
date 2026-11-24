@@ -629,12 +629,19 @@ mod tests {
             self.initiate(&bundle, b"hello")
         }
 
-        /// `accept` must be `Rejected` and leave the account byte-equal.
+        /// `accept` must be `Rejected` and leave the account byte-equal, by snapshot and by
+        /// export under the same `Rng` and key (D73's export-equality form, step 4).
         fn assert_rejected_unchanged(&mut self, message: &[u8], what: &str) {
-            let before = self.bob.snapshot();
+            let store_key = lunecrypto_core::aead::XChaCha20Poly1305Key::from_bytes([0x3C; 32]);
+            let export = |bob: &A| bob.export(&mut rng(0xEE), &store_key).ok();
+            let before = (self.bob.snapshot(), export(&self.bob));
             let got = self.bob.accept(message).map(|_| ());
             assert_eq!(got, Err(Error::Rejected), "{what}");
-            assert!(before == self.bob.snapshot(), "account changed: {what}");
+            assert!(before.0 == self.bob.snapshot(), "account changed: {what}");
+            assert!(
+                before.1.is_some() && before.1 == export(&self.bob),
+                "export changed: {what}"
+            );
         }
     }
 

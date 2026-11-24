@@ -62,6 +62,7 @@ mod account;
 mod olm;
 mod pqxdh;
 mod session;
+mod store;
 // The envelopes (step 4) use the remaining encoders and kind bytes.
 #[allow(dead_code)]
 mod wire;

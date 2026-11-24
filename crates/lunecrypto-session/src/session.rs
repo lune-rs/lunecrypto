@@ -46,17 +46,17 @@ impl Rng for PreDrawn {
 /// full PQXDH header and a box), so a lost or late first message does not break the
 /// session. After that, both sides send normal-kind messages.
 pub struct Session<P> {
-    role: Role,
-    ratchet: Ratchet,
-    id: [u8; 32],
-    peer: IdentityKey,
+    pub(crate) role: Role,
+    pub(crate) ratchet: Ratchet,
+    pub(crate) id: [u8; 32],
+    pub(crate) peer: IdentityKey,
     /// `k0`, kept for the session's life (D71): it opens or seals the initial box.
-    initial_key: XChaCha20Poly1305Key,
+    pub(crate) initial_key: XChaCha20Poly1305Key,
     /// The initial header (every byte before the box).
-    header: Vec<u8>,
+    pub(crate) header: Vec<u8>,
     /// `IK_A ‖ IK_B ‖ EncodeKEM(PQPK_B)`, the fixed part of the box's aad.
-    ad_prefix: Vec<u8>,
-    _primitives: PhantomData<fn() -> P>,
+    pub(crate) ad_prefix: Vec<u8>,
+    pub(crate) _primitives: PhantomData<fn() -> P>,
 }
 
 impl<P> fmt::Debug for Session<P> {

@@ -10,7 +10,7 @@ use lunecrypto_core::{Error, Rng};
 #[derive(Debug)]
 pub struct Rustcrypto;
 
-impl super::Primitives for Rustcrypto {
+impl lunecrypto_session::Primitives for Rustcrypto {
     type X25519 = backend::X25519;
     type MlKem1024 = backend::MlKem1024;
     type Ed25519 = backend::Ed25519;

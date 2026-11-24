@@ -37,6 +37,20 @@ impl LocalKeys {
     }
 }
 
+/// A writer that only counts the bytes written (sizes the pickle buffer).
+struct Counter(usize);
+
+impl std::io::Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// An outgoing Olm message: the inner `Message` bytes, and whether vodozemac would have
 /// wrapped them as a PreKey message (the session has not yet received anything).
 pub(crate) enum Outgoing {
@@ -122,18 +136,24 @@ impl Ratchet {
             .map_err(|_| Error::Rejected)
     }
 
-    /// The session as vodozemac's `SessionPickle` serialized to JSON (the persistence
-    /// layer, step 4, encrypts it). The buffer is zeroized on drop.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The session as vodozemac's `SessionPickle` serialized to JSON, for the session
+    /// envelope (D74). The buffer is zeroized on drop and sized exactly before the JSON is
+    /// written (a first pass counts the bytes), so it never reallocates and leaves no
+    /// unwiped copy behind. serde_json's own internal buffers are outside this guarantee.
     pub(crate) fn pickle_json(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
-        let mut out = Zeroizing::new(Vec::new());
-        serde_json::to_writer(&mut *out, &self.0.pickle()).map_err(|_| Error::Rejected)?;
+        let pickle = self.0.pickle();
+        let mut counter = Counter(0);
+        serde_json::to_writer(&mut counter, &pickle).map_err(|_| Error::Rejected)?;
+        let mut out = Zeroizing::new(Vec::with_capacity(counter.0));
+        serde_json::to_writer(&mut *out, &pickle).map_err(|_| Error::Rejected)?;
+        if out.len() != counter.0 {
+            return Err(Error::Rejected);
+        }
         Ok(out)
     }
 
     /// The inverse of [`Ratchet::pickle_json`]; anything vodozemac does not accept is
     /// `Rejected`.
-    #[allow(dead_code)] // step 4 (envelopes) imports sessions through it
     pub(crate) fn from_pickle_json(json: &[u8]) -> Result<Self, Error> {
         let pickle: SessionPickle = serde_json::from_slice(json).map_err(|_| Error::Rejected)?;
         Ok(Self(Session::from_pickle(pickle)))
