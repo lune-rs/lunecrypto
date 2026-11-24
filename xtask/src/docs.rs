@@ -14,7 +14,8 @@
 //!   `cargo metadata --locked`: every vendor or support crate of the boundary table that is
 //!   present needs a row marked `in use` with its exact resolved version (one row per version
 //!   when it resolves to several, D23), and every `in use` row must be present;
-//! - (g): the session hazmat guard (M5): the session crate does not declare `pub mod olm`, and
+//! - (g): the session hazmat guard (M5): the session crate does not declare `pub mod olm` nor
+//!   any plain `pub` item inside `olm` (it could be re-exported from the private module), and
 //!   no public signature of the session crate or the facade names a `vodozemac` path;
 //! - (f): the binding surfaces (D64): every name a task lists for C, Go or TypeScript exists in
 //!   the committed header, the Go sources or the committed `.d.ts`; every name those surfaces
@@ -746,6 +747,46 @@ fn vodozemac_in_public_surface(
     found
 }
 
+/// The items of `items` declared with plain `pub` visibility, impl members included.
+fn plain_pub_items(items: &[Item]) -> Vec<String> {
+    let mut found = Vec::new();
+    for item in items {
+        let named = |vis: &syn::Visibility, name: String| is_pub(vis).then_some(name);
+        let name = match item {
+            Item::Fn(i) => named(&i.vis, i.sig.ident.to_string()),
+            Item::Struct(i) => named(&i.vis, i.ident.to_string()),
+            Item::Enum(i) => named(&i.vis, i.ident.to_string()),
+            Item::Union(i) => named(&i.vis, i.ident.to_string()),
+            Item::Type(i) => named(&i.vis, i.ident.to_string()),
+            Item::Const(i) => named(&i.vis, i.ident.to_string()),
+            Item::Static(i) => named(&i.vis, i.ident.to_string()),
+            Item::Trait(i) => named(&i.vis, i.ident.to_string()),
+            Item::TraitAlias(i) => named(&i.vis, i.ident.to_string()),
+            Item::Mod(i) => named(&i.vis, format!("mod {}", i.ident)),
+            Item::Use(i) => named(&i.vis, "pub use".to_string()),
+            Item::ExternCrate(i) => named(&i.vis, format!("extern crate {}", i.ident)),
+            Item::Impl(i) => {
+                let ty = self_type_name(&i.self_ty).unwrap_or_default();
+                for member in &i.items {
+                    let member_name = match member {
+                        syn::ImplItem::Fn(f) => named(&f.vis, f.sig.ident.to_string()),
+                        syn::ImplItem::Const(c) => named(&c.vis, c.ident.to_string()),
+                        syn::ImplItem::Type(t) => named(&t.vis, t.ident.to_string()),
+                        _ => None,
+                    };
+                    if let Some(m) = member_name {
+                        found.push(format!("{ty}::{m}"));
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        found.extend(name);
+    }
+    found
+}
+
 /// Every name some `pub use` of the crate re-exports.
 fn crate_reexports(modules: &[doc_contract::ModuleData]) -> Result<BTreeSet<String>, String> {
     let mut names = BTreeSet::new();
@@ -777,6 +818,18 @@ fn check_session_hazmat(root: &Path, problems: &mut Vec<String>) -> Result<(), S
                 if module.path.len() == 1 && module.public {
                     problems.push(format!(
                         "{lib}: `pub mod olm`: the ratchet adapter must stay private (it names vodozemac)"
+                    ));
+                }
+                // A plain `pub` item here could be re-exported from a private module
+                // (`pub use olm::X;`) without naming vodozemac where the check below looks.
+                for name in plain_pub_items(&module.items) {
+                    problems.push(format!(
+                        "{}: `pub` item `{name}` in the olm module: use `pub(crate)` (it could be re-exported)",
+                        module
+                            .file
+                            .strip_prefix(root)
+                            .unwrap_or(&module.file)
+                            .display()
                     ));
                 }
                 continue;

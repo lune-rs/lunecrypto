@@ -783,6 +783,52 @@ fn the_session_hazmat_guard_refuses_a_public_olm_module() -> TestResult {
 }
 
 #[test]
+fn the_session_hazmat_guard_refuses_a_plain_pub_item_in_olm() -> TestResult {
+    const OLM: &str = "crates/lunecrypto-session/src/olm.rs";
+    // The re-export chain: `olm` re-exports a vodozemac type, `lib.rs` re-exports it from the
+    // private module. Neither line names vodozemac where the signature check looks.
+    let repo = Repo::new("hazmat-olm-reexport")?;
+    repo.write(
+        OLM,
+        &format!("{}\npub use vodozemac::olm::Message;\n", repo.read(OLM)?),
+    )?;
+    repo.write(
+        SESSION_LIB,
+        &format!("{}\npub use olm::Message;\n", repo.read(SESSION_LIB)?),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{OLM}: `pub` item `pub use` in the olm module: use `pub(crate)` (it could be re-exported)"
+        )]
+    );
+    // A plain `pub` wrapper item, and a plain `pub` impl member, are refused too.
+    for (name, code, item) in [
+        (
+            "struct",
+            "pub struct Wrapped(pub(crate) vodozemac::olm::Session);",
+            "Wrapped",
+        ),
+        (
+            "member",
+            "impl Ratchet { pub fn leak(&self) -> u8 { 0 } }",
+            "Ratchet::leak",
+        ),
+    ] {
+        let repo = Repo::new(&format!("hazmat-olm-pub-{name}"))?;
+        repo.write(OLM, &format!("{}\n{code}\n", repo.read(OLM)?))?;
+        assert_eq!(
+            repo.generate_then_check()?,
+            [format!(
+                "{OLM}: `pub` item `{item}` in the olm module: use `pub(crate)` (it could be re-exported)"
+            )],
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn the_session_hazmat_guard_refuses_a_vodozemac_path_in_a_public_signature() -> TestResult {
     let leaks = [
         ("fn", "pub fn leak(_: vodozemac::olm::Session) {}"),
