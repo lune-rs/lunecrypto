@@ -129,24 +129,31 @@ section_ffi() {
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Ibindings/c/include bindings/c/tests/cpp_smoke.cpp "$lib" "${libs[@]}" -o "$tmp/cpp_smoke"
     "$tmp/abi"
     "$tmp/cpp_smoke"
-    local vectors=crates/lunecrypto-testkit/goldens/cross_language_v1.txt
-    local lines ran
-    lines="$(grep -vc '^#' "$vectors")"
-    ran="$("$tmp/vectors" "$vectors" | sed -n 's/^cases: //p')"
-    [ "$ran" = "$lines" ] || die "the C runner ran $ran cases, the file has $lines"
-    echo "vectors (C): $ran cases"
-    # Instrument checks: the runner must refuse an unknown op, a wrong expectation and a
-    # malformed line, and accept an unchanged line (so a green run means something).
-    grep -v '^#' "$vectors" | awk '$1 == "hash_sha256_digest" && !done { print; done = 1 }' > "$tmp/good.txt"
-    "$tmp/vectors" "$tmp/good.txt" >/dev/null || die "the C runner refused a good line"
-    sed 's/^hash_sha256_digest/hash_sha257_digest/' "$tmp/good.txt" > "$tmp/unknown.txt"
-    awk '{ $NF = "00"; print }' "$tmp/good.txt" > "$tmp/wrong.txt"
-    printf 'hash_sha256_digest\n' > "$tmp/short.txt"
-    local bad
-    for bad in unknown wrong short; do
-        if "$tmp/vectors" "$tmp/$bad.txt" >/dev/null 2>&1; then
-            die "the C runner accepted a $bad line"
-        fi
+    # The primitives file (D63) and the session file (D78), each with the op its instrument
+    # checks start from.
+    local vectors op lines ran
+    for vectors in crates/lunecrypto-testkit/goldens/cross_language_v1.txt:hash_sha256_digest \
+        crates/lunecrypto-testkit/goldens/session_cross_language_v1.txt:session_message_session_id; do
+        op="${vectors##*:}"
+        vectors="${vectors%:*}"
+        lines="$(grep -vc '^#' "$vectors")"
+        ran="$("$tmp/vectors" "$vectors" | sed -n 's/^cases: //p')"
+        [ "$ran" = "$lines" ] || die "the C runner ran $ran cases of $vectors, the file has $lines"
+        echo "vectors (C): $ran cases ($(basename "$vectors"))"
+        # Instrument checks: the runner must refuse an unknown op, a wrong expectation and a
+        # malformed line, and accept an unchanged line (so a green run means something).
+        grep -v '^#' "$vectors" | awk -v op="$op" '$1 == op && $NF != "ERR:1" && !done { print; done = 1 }' > "$tmp/good.txt"
+        [ -s "$tmp/good.txt" ] || die "no positive $op line in $vectors"
+        "$tmp/vectors" "$tmp/good.txt" >/dev/null || die "the C runner refused a good $op line"
+        sed "s/^$op/${op}x/" "$tmp/good.txt" > "$tmp/unknown.txt"
+        awk '{ $NF = "00"; print }' "$tmp/good.txt" > "$tmp/wrong.txt"
+        printf '%s\n' "$op" > "$tmp/short.txt"
+        local bad
+        for bad in unknown wrong short; do
+            if "$tmp/vectors" "$tmp/$bad.txt" >/dev/null 2>&1; then
+                die "the C runner accepted a $bad $op line"
+            fi
+        done
     done
 }
 

@@ -1,6 +1,7 @@
-/* Runs every case of the cross-language vector file (D63) through the C ABI.
+/* Runs every case of a cross-language vector file through the C ABI: the primitives file
+ * (D63) and the session file (D78), with one op table for both.
  *
- *   vectors <path to cross_language_v1.txt>
+ *   vectors <path to cross_language_v1.txt or session_cross_language_v1.txt>
  *
  * Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`. The runner fails
  * on an unknown op, a wrong token count, a mismatch, and when the number of cases it ran
@@ -586,6 +587,117 @@ static int op_error_message(Case *c) {
     return rc;
 }
 
+/* ---- sessions (D78) ---------------------------------------------------------------- */
+
+static int op_session_bundle_identity(Case *c) {
+    lc_session_identity_key_t key;
+    uint8_t *bundle;
+    size_t bundle_len;
+    if (want_args(c, 1) || arg_bytes(c, 0, &bundle, &bundle_len)) {
+        return 1;
+    }
+    memset(&key, CANARY, sizeof key);
+    return check_bytes(c, lc_session_bundle_identity_key(bundle, bundle_len, &key), key.bytes,
+                       sizeof key.bytes);
+}
+
+/* The identity key is a 65-byte C struct: an argument of another length cannot be passed at
+ * all, so the line must expect ERR:1 (the type itself refuses it, as IdentityKey::from_bytes
+ * does in Rust). Every 65-byte argument goes through the ABI. */
+static int op_session_identity_fingerprint(Case *c) {
+    lc_session_identity_key_t key;
+    lc_session_fingerprint_t fp;
+    uint8_t *raw;
+    size_t raw_len;
+    int code;
+    if (want_args(c, 1) || arg_bytes(c, 0, &raw, &raw_len)) {
+        return 1;
+    }
+    if (raw_len != sizeof key.bytes) {
+        if (expects_error(c->expect, &code) && code == LC_ERROR_REJECTED) {
+            return 0;
+        }
+        return fail(c, "a %zu-byte identity key cannot be a C struct; expected ERR:1, not %s",
+                    raw_len, c->expect);
+    }
+    memcpy(key.bytes, raw, sizeof key.bytes);
+    memset(&fp, CANARY, sizeof fp);
+    return check_bytes(c, lc_session_identity_fingerprint(&key, &fp), fp.bytes, sizeof fp.bytes);
+}
+
+static int op_session_message_session_id(Case *c) {
+    lc_session_id_t id;
+    uint8_t *msg;
+    size_t msg_len;
+    if (want_args(c, 1) || arg_bytes(c, 0, &msg, &msg_len)) {
+        return 1;
+    }
+    memset(&id, CANARY, sizeof id);
+    return check_bytes(c, lc_session_message_session_id(msg, msg_len, &id), id.bytes,
+                       sizeof id.bytes);
+}
+
+/* Account::import, then accept; the plaintext buffer has the bound R = message length. */
+static int op_session_account_accept(Case *c) {
+    lc_aead_key_t key;
+    lc_session_account_t *account = NULL;
+    lc_session_t *session = NULL;
+    lc_session_identity_key_t peer;
+    uint8_t *env, *msg, *out;
+    size_t env_len, msg_len, out_len;
+    int status, rc;
+    if (want_args(c, 3) || arg_bytes(c, 0, &env, &env_len) ||
+        arg_struct(c, 1, &key, sizeof key) || arg_bytes(c, 2, &msg, &msg_len)) {
+        return 1;
+    }
+    out = track(c, msg_len);
+    if (out == NULL) {
+        return fail(c, "out of memory");
+    }
+    memset(out, CANARY, msg_len);
+    out_len = msg_len;
+    status = lc_session_account_import(&key, env, env_len, &account);
+    if (status == LC_OK) {
+        status = lc_session_account_accept(account, msg, msg_len, &session, &peer, out, &out_len);
+        rc = check_out(c, status, out, out_len, msg_len);
+    } else {
+        rc = check_status(c, status);
+    }
+    lc_session_free(session);
+    lc_session_account_free(account);
+    lc_wipe(&key, sizeof key);
+    return rc;
+}
+
+/* Session::import, then decrypt; the plaintext buffer has the bound R = message length. */
+static int op_session_decrypt(Case *c) {
+    lc_aead_key_t key;
+    lc_session_t *session = NULL;
+    uint8_t *env, *msg, *out;
+    size_t env_len, msg_len, out_len;
+    int status, rc;
+    if (want_args(c, 3) || arg_bytes(c, 0, &env, &env_len) ||
+        arg_struct(c, 1, &key, sizeof key) || arg_bytes(c, 2, &msg, &msg_len)) {
+        return 1;
+    }
+    out = track(c, msg_len);
+    if (out == NULL) {
+        return fail(c, "out of memory");
+    }
+    memset(out, CANARY, msg_len);
+    out_len = msg_len;
+    status = lc_session_import(&key, env, env_len, &session);
+    if (status == LC_OK) {
+        status = lc_session_decrypt(session, msg, msg_len, out, &out_len);
+        rc = check_out(c, status, out, out_len, msg_len);
+    } else {
+        rc = check_status(c, status);
+    }
+    lc_session_free(session);
+    lc_wipe(&key, sizeof key);
+    return rc;
+}
+
 /* ---------------------------------------------------------------------------------------
  * Round trips: keys and randomness come from the library through the ABI
  * ------------------------------------------------------------------------------------- */
@@ -996,6 +1108,181 @@ done:
     return rc;
 }
 
+/* The session round trip of the file's header comment, over the library's own generator. */
+#define RT_BUF(name, n)                                                                     \
+    name = track(c, (n));                                                                   \
+    if (name == NULL) {                                                                     \
+        fail(c, "out of memory");                                                           \
+        goto done;                                                                          \
+    }
+
+static int rt_encrypt(Case *c, lc_session_t *s, const void *pt, size_t pt_len, uint8_t **msg,
+                      size_t *msg_len) {
+    size_t cap = pt_len + LC_SESSION_MESSAGE_MAX_OVERHEAD;
+    *msg = track(c, cap);
+    if (*msg == NULL) {
+        return fail(c, "out of memory");
+    }
+    *msg_len = cap;
+    if (need_ok(c, lc_session_encrypt(s, pt, pt_len, *msg, msg_len), "encrypt")) {
+        return 1;
+    }
+    if (*msg_len > cap) {
+        return fail(c, "a message of %zu bytes over its bound %zu", *msg_len, cap);
+    }
+    return 0;
+}
+
+/* Decrypts `msg` and requires the plaintext `want`. */
+static int rt_expect(Case *c, lc_session_t *s, const uint8_t *msg, size_t msg_len,
+                     const void *want, size_t want_len) {
+    uint8_t *out = track(c, msg_len);
+    size_t out_len = msg_len;
+    if (out == NULL) {
+        return fail(c, "out of memory");
+    }
+    if (need_ok(c, lc_session_decrypt(s, msg, msg_len, out, &out_len), "decrypt")) {
+        return 1;
+    }
+    if (out_len != want_len || !bytes_equal(out, want, want_len)) {
+        return fail(c, "a decrypted plaintext differs");
+    }
+    return 0;
+}
+
+/* Exports with a size query, then imports into `*restored`. */
+#define RT_RESTORE(EXPORT, IMPORT, handle, restored)                                        \
+    do {                                                                                    \
+        size_t env_len_ = 0, want_ = 0;                                                     \
+        uint8_t *env_;                                                                      \
+        if (need_status(c, EXPORT(handle, &key, NULL, &env_len_), LC_ERROR_INVALID_PARAMETER, \
+                        "export size query")) {                                             \
+            goto done;                                                                      \
+        }                                                                                   \
+        want_ = env_len_;                                                                   \
+        RT_BUF(env_, want_)                                                                 \
+        if (need_ok(c, EXPORT(handle, &key, env_, &env_len_), "export")) {                  \
+            goto done;                                                                      \
+        }                                                                                   \
+        if (env_len_ != want_) {                                                            \
+            fail(c, "export wrote %zu bytes, the size query said %zu", env_len_, want_);    \
+            goto done;                                                                      \
+        }                                                                                   \
+        if (need_ok(c, IMPORT(&key, env_, env_len_, restored), "import")) {                 \
+            goto done;                                                                      \
+        }                                                                                   \
+    } while (0)
+
+static int op_rt_session(Case *c) {
+    lc_session_account_t *alice = NULL, *bob = NULL, *bob2 = NULL;
+    lc_session_t *as = NULL, *bs = NULL, *as2 = NULL, *bs2 = NULL, *extra = NULL;
+    lc_session_identity_key_t alice_id, bundle_id, peer;
+    lc_session_id_t sid_a, sid_b;
+    lc_aead_key_t key;
+    uint8_t *pt, *bundles, *first, *second, *third, *reply, *ping, *pong, *out;
+    size_t pt_len, len, first_len, second_len, third_len, reply_len, ping_len, pong_len;
+    int rc = 1;
+    if (want_args(c, 1) || arg_bytes(c, 0, &pt, &pt_len)) {
+        return 1;
+    }
+    if (strcmp(c->expect, "OK") != 0) {
+        return fail(c, "a round trip expects OK, not %s", c->expect);
+    }
+    if (need_ok(c, lc_session_account_generate(&alice), "generate alice") ||
+        need_ok(c, lc_session_account_generate(&bob), "generate bob")) {
+        goto done;
+    }
+    RT_BUF(bundles, 2 * LC_SESSION_BUNDLE_LEN)
+    len = 2 * LC_SESSION_BUNDLE_LEN;
+    if (need_ok(c, lc_session_account_bundles(bob, 2, bundles, &len), "bundles") ||
+        need_ok(c, lc_session_bundle_identity_key(bundles, LC_SESSION_BUNDLE_LEN, &bundle_id),
+                "bundle identity")) {
+        goto done;
+    }
+    /* Alice trusts the bundle's identity (the runner plays the out-of-band check). */
+    first_len = pt_len + LC_SESSION_MESSAGE_MAX_OVERHEAD;
+    RT_BUF(first, first_len)
+    if (need_ok(c, lc_session_initiate(alice, bundles, LC_SESSION_BUNDLE_LEN, &bundle_id, pt,
+                                       pt_len, &as, first, &first_len),
+                "initiate") ||
+        rt_encrypt(c, as, "second", 6, &second, &second_len) ||
+        rt_encrypt(c, as, "third", 5, &third, &third_len)) {
+        goto done;
+    }
+    /* Bob accepts the last, then decrypts the other two in reverse order. */
+    RT_BUF(out, third_len)
+    len = third_len;
+    if (need_ok(c, lc_session_account_accept(bob, third, third_len, &bs, &peer, out, &len),
+                "accept")) {
+        goto done;
+    }
+    if (len != 5 || memcmp(out, "third", 5) != 0 ||
+        need_ok(c, lc_session_account_identity_key(alice, &alice_id), "identity") ||
+        memcmp(&peer, &alice_id, sizeof peer) != 0) {
+        fail(c, "accept gave the wrong plaintext or peer");
+        goto done;
+    }
+    if (rt_expect(c, bs, second, second_len, "second", 6) ||
+        rt_expect(c, bs, first, first_len, pt, pt_len)) {
+        goto done;
+    }
+    if (need_ok(c, lc_session_session_id(as, &sid_a), "session id") ||
+        need_ok(c, lc_session_session_id(bs, &sid_b), "session id")) {
+        goto done;
+    }
+    if (memcmp(&sid_a, &sid_b, sizeof sid_a) != 0) {
+        fail(c, "the session ids differ");
+        goto done;
+    }
+    len = third_len;
+    if (need_status(c, lc_session_account_accept(bob, third, third_len, &extra, &peer, out, &len),
+                    LC_ERROR_REJECTED, "a second accept")) {
+        goto done;
+    }
+    /* Bob replies; a one-bit change of the reply is refused. */
+    if (rt_encrypt(c, bs, "reply", 5, &reply, &reply_len) ||
+        rt_expect(c, as, reply, reply_len, "reply", 5)) {
+        goto done;
+    }
+    reply[reply_len - 1] ^= 1;
+    len = reply_len;
+    if (need_status(c, lc_session_decrypt(as, reply, reply_len, out, &len), LC_ERROR_REJECTED,
+                    "decrypt of a flipped reply")) {
+        goto done;
+    }
+    /* Export and import everything under a fresh key; the restored copies continue. */
+    if (need_ok(c, lc_aead_generate_key(&key), "store key")) {
+        goto done;
+    }
+    RT_RESTORE(lc_session_export, lc_session_import, as, &as2);
+    RT_RESTORE(lc_session_export, lc_session_import, bs, &bs2);
+    RT_RESTORE(lc_session_account_export, lc_session_account_import, bob, &bob2);
+    if (rt_encrypt(c, as2, "ping", 4, &ping, &ping_len) ||
+        rt_expect(c, bs2, ping, ping_len, "ping", 4) ||
+        rt_encrypt(c, bs2, "pong", 4, &pong, &pong_len) ||
+        rt_expect(c, as2, pong, pong_len, "pong", 4)) {
+        goto done;
+    }
+    RT_BUF(out, first_len)
+    len = first_len;
+    if (need_status(c, lc_session_account_accept(bob2, first, first_len, &extra, &peer, out, &len),
+                    LC_ERROR_REJECTED, "the restored account accepting the first message")) {
+        goto done;
+    }
+    rc = 0;
+done:
+    lc_session_free(extra);
+    lc_session_free(as);
+    lc_session_free(bs);
+    lc_session_free(as2);
+    lc_session_free(bs2);
+    lc_session_account_free(alice);
+    lc_session_account_free(bob);
+    lc_session_account_free(bob2);
+    lc_wipe(&key, sizeof key);
+    return rc;
+}
+
 /* ---------------------------------------------------------------------------------------
  * The table and the driver
  * ------------------------------------------------------------------------------------- */
@@ -1034,6 +1321,9 @@ static const OpEntry OPS[] = {
     OP(rt_sign), OP(rt_sign_mldsa65), OP(rt_sign_mldsa87), OP(rt_sign_ed25519),
     OP(rt_kem), OP(rt_kem_xwing), OP(rt_kem_mlkem768), OP(rt_kem_mlkem1024),
     OP(rt_kex), OP(rt_kex_x25519),
+    OP(session_bundle_identity), OP(session_identity_fingerprint),
+    OP(session_message_session_id), OP(session_account_accept), OP(session_decrypt),
+    OP(rt_session),
 };
 
 /* Splits a line in place into the case's tokens. Returns 1 (and reports) when it has fewer
@@ -1075,7 +1365,7 @@ int main(int argc, char **argv) {
     size_t cap = 0, ran = 0, lines = 0, failed = 0;
     ssize_t got;
     if (argc != 2) {
-        fprintf(stderr, "usage: %s <cross_language_v1.txt>\n", argv[0]);
+        fprintf(stderr, "usage: %s <vector file>\n", argv[0]);
         return 2;
     }
     f = fopen(argv[1], "r");

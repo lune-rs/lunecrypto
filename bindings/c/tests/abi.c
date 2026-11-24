@@ -1,7 +1,9 @@
 /* The buffer-protocol edge cases of the C ABI (D60 B1-B6), called from C: NULL with a
  * length, short buffers and the reported length, in-place and partial overlap, canaries on
  * every output that must stay untouched, the two-output shape, the caller-sized shape and
- * the PHC shape. The Rust-side tests cover every function; this file covers a
+ * the PHC shape. For sessions: the handle rules (D76 H1-H4: the out-pointer untouched on
+ * failure, NULL frees), the bounded outputs (B3'), and accept leaving the account unchanged
+ * on failure (equal account exports, opened with lc_aead_open). The Rust-side tests cover every function; this file covers a
  * representative set from the language the ABI is for.
  */
 #include <stddef.h>
@@ -482,6 +484,253 @@ static void test_password(void) {
     CHECK(st(lc_password_verify(pw, pw_len, NULL, 5)) == LC_ERROR_INVALID_PARAMETER);
 }
 
+/* ---- sessions (D76) ------------------------------------------------------------------ */
+
+static const uint8_t store_key_bytes[32] = {
+    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+};
+
+/* A pointer value that is never dereferenced: what a failed constructor must leave. */
+static int sentinel_target;
+#define SENTINEL_ACCOUNT ((lc_session_account_t *)(void *)&sentinel_target)
+#define SENTINEL_SESSION ((lc_session_t *)(void *)&sentinel_target)
+
+/* The inner layout of an account export (header(4) || AEAD box with aad = header), opened
+ * with the store key: equal layouts mean an unchanged account, whatever nonce each export
+ * drew. Returns a malloc'd buffer (caller frees) or NULL. */
+static uint8_t *account_state(const lc_session_account_t *a, size_t *state_len) {
+    lc_aead_key_t key;
+    uint8_t *env, *state;
+    size_t env_len = 0, cap;
+    memcpy(key.bytes, store_key_bytes, sizeof key.bytes);
+    /* The size query: NULL out, capacity 0, answers R. */
+    if (st(lc_session_account_export(a, &key, NULL, &env_len)) != LC_ERROR_INVALID_PARAMETER ||
+        env_len < 4 + LC_AEAD_OVERHEAD) {
+        CHECK(0);
+        return NULL;
+    }
+    cap = env_len;
+    env = malloc(cap);
+    state = malloc(cap);
+    if (env == NULL || state == NULL) {
+        free(env);
+        free(state);
+        CHECK(0);
+        return NULL;
+    }
+    CHECK(st(lc_session_account_export(a, &key, env, &env_len)) == LC_OK && env_len == cap);
+    *state_len = cap;
+    CHECK(st(lc_aead_open(&key, env + 4, env_len - 4, env, 4, state, state_len)) == LC_OK);
+    free(env);
+    return state;
+}
+
+static int same_state(const lc_session_account_t *a, const uint8_t *state, size_t state_len) {
+    size_t now_len = 0;
+    uint8_t *now = account_state(a, &now_len);
+    int same = now != NULL && now_len == state_len && memcmp(now, state, state_len) == 0;
+    free(now);
+    return same;
+}
+
+static void test_session(void) {
+    lc_session_account_t *alice = NULL, *bob = NULL, *restored = SENTINEL_ACCOUNT;
+    lc_session_t *a = SENTINEL_SESSION, *b = SENTINEL_SESSION, *slot = SENTINEL_SESSION;
+    lc_session_identity_key_t bob_id, alice_id, peer, bundle_id;
+    lc_session_trusted_identity_t trusted;
+    lc_session_fingerprint_t fp;
+    lc_session_id_t sid_a, sid_b, mid;
+    lc_aead_key_t key;
+    bool rotate = true;
+    const uint8_t pt[] = "hello bob";
+    const size_t pt_len = sizeof pt - 1;
+    const size_t r_msg = pt_len + LC_SESSION_MESSAGE_MAX_OVERHEAD;
+    uint8_t bundles[2 * LC_SESSION_BUNDLE_LEN];
+    uint8_t first[sizeof "hello bob" - 1 + LC_SESSION_MESSAGE_MAX_OVERHEAD];
+    uint8_t out[sizeof "hello bob" - 1 + LC_SESSION_MESSAGE_MAX_OVERHEAD];
+    uint8_t reply[64 + LC_SESSION_MESSAGE_MAX_OVERHEAD];
+    uint8_t *state;
+    size_t len, first_len, reply_len, state_len = 0;
+
+    memcpy(key.bytes, store_key_bytes, sizeof key.bytes);
+    /* H2: NULL frees are no-ops. H1: a NULL handle output is refused. */
+    lc_session_account_free(NULL);
+    lc_session_free(NULL);
+    CHECK(st(lc_session_account_generate(NULL)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(st(lc_session_account_generate(&alice)) == LC_OK && alice != NULL);
+    CHECK(st(lc_session_account_generate(&bob)) == LC_OK && bob != NULL && bob != alice);
+    if (alice == NULL || bob == NULL) {
+        return;
+    }
+    CHECK(st(lc_session_account_identity_key(bob, &bob_id)) == LC_OK);
+    CHECK(st(lc_session_account_identity_key(alice, &alice_id)) == LC_OK);
+    CHECK(bob_id.bytes[0] == 0x03 && memcmp(&bob_id, &alice_id, sizeof bob_id) != 0);
+    CHECK(st(lc_session_account_identity_key(NULL, &bob_id)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(st(lc_session_account_needs_rotation(bob, &rotate)) == LC_OK && !rotate);
+    CHECK(st(lc_session_identity_fingerprint(&bob_id, &fp)) == LC_OK);
+
+    /* Bundles: exact R = n * LC_SESSION_BUNDLE_LEN; a short capacity reports it and changes
+     * nothing; n out of range is 3 with *out_len = 0. */
+    state = account_state(bob, &state_len);
+    memset(bundles, CANARY, sizeof bundles);
+    len = sizeof bundles - 1;
+    CHECK(st(lc_session_account_bundles(bob, 2, bundles, &len)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(len == sizeof bundles && all_canary(bundles, sizeof bundles));
+    len = sizeof bundles;
+    CHECK(st(lc_session_account_bundles(bob, 0, bundles, &len)) == LC_ERROR_INVALID_PARAMETER &&
+          len == 0);
+    len = sizeof bundles;
+    CHECK(st(lc_session_account_bundles(bob, LC_SESSION_MAX_BUNDLES + 1, bundles, &len)) ==
+              LC_ERROR_INVALID_PARAMETER &&
+          len == 0);
+    CHECK(state != NULL && same_state(bob, state, state_len));
+    free(state);
+    len = sizeof bundles;
+    CHECK(st(lc_session_account_bundles(bob, 2, bundles, &len)) == LC_OK && len == sizeof bundles);
+    CHECK(st(lc_session_bundle_identity_key(bundles + LC_SESSION_BUNDLE_LEN, LC_SESSION_BUNDLE_LEN,
+                                            &bundle_id)) == LC_OK);
+    CHECK(memcmp(&bundle_id, &bob_id, sizeof bob_id) == 0);
+    bundles[50] ^= 1;
+    CHECK(st(lc_session_bundle_identity_key(bundles, LC_SESSION_BUNDLE_LEN, &bundle_id)) ==
+          LC_ERROR_REJECTED);
+    bundles[50] ^= 1;
+
+    /* Initiate: B3' bound R = plaintext_len + LC_SESSION_MESSAGE_MAX_OVERHEAD; a short
+     * capacity or a wrong trusted identity leaves the session slot untouched. */
+    memcpy(&trusted, &bundle_id, sizeof trusted);
+    memset(first, CANARY, sizeof first);
+    len = r_msg - 1;
+    CHECK(st(lc_session_initiate(alice, bundles, LC_SESSION_BUNDLE_LEN, &trusted, pt, pt_len, &a,
+                                 first, &len)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(len == r_msg && a == SENTINEL_SESSION && all_canary(first, sizeof first));
+    len = r_msg;
+    CHECK(st(lc_session_initiate(alice, bundles, LC_SESSION_BUNDLE_LEN, &alice_id, pt, pt_len, &a,
+                                 first, &len)) == LC_ERROR_REJECTED);
+    CHECK(len == 0 && a == SENTINEL_SESSION && all_canary(first, sizeof first));
+    len = r_msg;
+    CHECK(st(lc_session_initiate(alice, bundles, LC_SESSION_BUNDLE_LEN, &trusted, pt, pt_len, &a,
+                                 first, &len)) == LC_OK);
+    CHECK(a != SENTINEL_SESSION && a != NULL && len <= r_msg);
+    first_len = len;
+    CHECK(st(lc_session_message_session_id(first, first_len, &mid)) == LC_OK);
+    CHECK(st(lc_session_session_id(a, &sid_a)) == LC_OK && memcmp(&mid, &sid_a, sizeof mid) == 0);
+
+    /* Accept: every failure leaves the account unchanged (equal exports), the handle slot
+     * and the outputs untouched; R = message_len. */
+    state = account_state(bob, &state_len);
+    memset(out, CANARY, sizeof out);
+    memset(&peer, CANARY, sizeof peer);
+    len = first_len - 1;
+    CHECK(st(lc_session_account_accept(bob, first, first_len, &b, &peer, out, &len)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(len == first_len && b == SENTINEL_SESSION);
+    first[first_len - 1] ^= 1;
+    len = first_len;
+    CHECK(st(lc_session_account_accept(bob, first, first_len, &b, &peer, out, &len)) ==
+          LC_ERROR_REJECTED);
+    CHECK(len == 0 && b == SENTINEL_SESSION);
+    first[first_len - 1] ^= 1;
+    len = first_len;
+    CHECK(st(lc_session_account_accept(bob, first, first_len - 1, &b, &peer, out, &len)) ==
+          LC_ERROR_REJECTED);
+    CHECK(len == 0 && b == SENTINEL_SESSION);
+    len = first_len;
+    CHECK(st(lc_session_account_accept(bob, NULL, 3, &b, &peer, out, &len)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(st(lc_session_account_accept(bob, first, first_len, NULL, &peer, out, &len)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(b == SENTINEL_SESSION && all_canary(out, sizeof out) &&
+          all_canary(peer.bytes, sizeof peer.bytes));
+    CHECK(state != NULL && same_state(bob, state, state_len));
+    /* Success, in place: the plaintext overwrites the message buffer (B5). */
+    memcpy(out, first, first_len);
+    len = first_len;
+    CHECK(st(lc_session_account_accept(bob, out, first_len, &b, &peer, out, &len)) == LC_OK);
+    CHECK(b != SENTINEL_SESSION && b != NULL && len == pt_len && memcmp(out, pt, pt_len) == 0);
+    CHECK(memcmp(&peer, &alice_id, sizeof peer) == 0);
+    CHECK(state != NULL && !same_state(bob, state, state_len));
+    free(state);
+    /* A replay is refused. */
+    slot = SENTINEL_SESSION;
+    len = first_len;
+    CHECK(st(lc_session_account_accept(bob, first, first_len, &slot, &peer, out, &len)) ==
+          LC_ERROR_REJECTED);
+    CHECK(slot == SENTINEL_SESSION);
+    CHECK(st(lc_session_session_id(b, &sid_b)) == LC_OK && memcmp(&sid_a, &sid_b, sizeof sid_a) == 0);
+    CHECK(st(lc_session_peer_identity(b, &peer)) == LC_OK &&
+          memcmp(&peer, &alice_id, sizeof peer) == 0);
+
+    /* Encrypt and decrypt: a short capacity reports R and changes nothing; success writes
+     * n <= R and leaves the rest of the buffer untouched. */
+    memset(reply, CANARY, sizeof reply);
+    len = 5 + LC_SESSION_MESSAGE_MAX_OVERHEAD - 1;
+    CHECK(st(lc_session_encrypt(b, (const uint8_t *)"reply", 5, reply, &len)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(len == 5 + LC_SESSION_MESSAGE_MAX_OVERHEAD && all_canary(reply, sizeof reply));
+    len = sizeof reply;
+    CHECK(st(lc_session_encrypt(b, (const uint8_t *)"reply", 5, reply, &len)) == LC_OK);
+    reply_len = len;
+    CHECK(reply_len < 5 + 85 && all_canary(reply + reply_len, sizeof reply - reply_len));
+    memset(out, CANARY, sizeof out);
+    len = reply_len - 1;
+    CHECK(st(lc_session_decrypt(a, reply, reply_len, out, &len)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(len == reply_len && all_canary(out, sizeof out));
+    len = reply_len;
+    CHECK(st(lc_session_decrypt(a, reply, reply_len, out, &len)) == LC_OK);
+    CHECK(len == 5 && memcmp(out, "reply", 5) == 0 && all_canary(out + 5, reply_len - 5));
+    len = reply_len;
+    CHECK(st(lc_session_decrypt(a, reply, reply_len, out, &len)) == LC_ERROR_REJECTED && len == 0);
+    /* Decrypt in place. */
+    len = sizeof reply;
+    CHECK(st(lc_session_encrypt(a, (const uint8_t *)"again", 5, reply, &len)) == LC_OK);
+    reply_len = len;
+    CHECK(st(lc_session_decrypt(b, reply, reply_len, reply, &len)) == LC_OK);
+    CHECK(len == 5 && memcmp(reply, "again", 5) == 0);
+
+    /* Export and import a session; the restored copy continues. Import failures leave the
+     * slot untouched. */
+    {
+        uint8_t env[16384];
+        size_t env_len = 0;
+        CHECK(st(lc_session_export(a, &key, NULL, &env_len)) == LC_ERROR_INVALID_PARAMETER);
+        CHECK(env_len > 0 && env_len <= sizeof env);
+        if (env_len <= sizeof env) {
+            size_t want = env_len;
+            env_len = sizeof env;
+            CHECK(st(lc_session_export(a, &key, env, &env_len)) == LC_OK && env_len == want);
+            slot = SENTINEL_SESSION;
+            env[env_len - 1] ^= 1;
+            CHECK(st(lc_session_import(&key, env, env_len, &slot)) == LC_ERROR_REJECTED);
+            CHECK(slot == SENTINEL_SESSION);
+            CHECK(st(lc_session_account_import(&key, env, env_len, &restored)) ==
+                  LC_ERROR_REJECTED);
+            CHECK(restored == SENTINEL_ACCOUNT);
+            env[env_len - 1] ^= 1;
+            CHECK(st(lc_session_import(&key, env, env_len, &slot)) == LC_OK);
+            CHECK(slot != SENTINEL_SESSION && slot != NULL);
+            len = sizeof reply;
+            CHECK(st(lc_session_encrypt(slot, (const uint8_t *)"later", 5, reply, &len)) == LC_OK);
+            reply_len = len;
+            CHECK(st(lc_session_decrypt(b, reply, reply_len, reply, &len)) == LC_OK);
+            CHECK(len == 5 && memcmp(reply, "later", 5) == 0);
+            lc_session_free(slot);
+        }
+    }
+    /* Rotation calls. */
+    CHECK(st(lc_session_account_rotate_signed_prekeys(bob)) == LC_OK);
+    CHECK(st(lc_session_account_forget_previous_signed_prekeys(bob)) == LC_OK);
+    CHECK(st(lc_session_account_rotate_signed_prekeys(NULL)) == LC_ERROR_INVALID_PARAMETER);
+    len = LC_SESSION_LAST_RESORT_BUNDLE_LEN;
+    CHECK(st(lc_session_account_last_resort_bundle(bob, bundles, &len)) == LC_OK &&
+          len == LC_SESSION_LAST_RESORT_BUNDLE_LEN);
+
+    lc_session_free(a);
+    lc_session_free(b);
+    lc_session_account_free(alice);
+    lc_session_account_free(bob);
+}
+
 int main(void) {
     test_basics();
     test_aead();
@@ -491,6 +740,7 @@ int main(void) {
     test_kex();
     test_kdf();
     test_password();
+    test_session();
     if (failures != 0) {
         fprintf(stderr, "abi: %d check(s) failed\n", failures);
         return 1;
