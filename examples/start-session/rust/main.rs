@@ -1,17 +1,24 @@
 //! Task `start-session`: PQXDH from a prekey bundle, then a Double Ratchet conversation.
 
 use lunecrypto::Error;
-use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity, message_session_id};
+use lunecrypto::session::{
+    Account, Bundle, Session, TrustedIdentity, identity_fingerprint, message_session_id,
+};
 
 fn main() -> Result<(), Error> {
     let alice = Account::generate()?;
     let mut bob = Account::generate()?;
     let published = bob.bundles(3)?;
+    // Bob's fingerprint, as Alice got it out of band (see task `publish-prekeys`).
+    let expected = identity_fingerprint(bob.identity_key());
 
-    // Alice parses a bundle and trusts Bob's identity, once she compared its fingerprint out
-    // of band (see task `publish-prekeys`).
+    // Alice parses a bundle from the server and trusts its identity only once its
+    // fingerprint matches the one she verified; otherwise she stops.
     let first_bundle = published.first().ok_or(Error::Rejected)?;
     let bundle = Bundle::parse(first_bundle)?;
+    if identity_fingerprint(bundle.identity_key()) != expected {
+        return Err(Error::Rejected);
+    }
     let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
     let (mut alice_session, first) = Session::initiate(&alice, &bundle, &trusted, b"hello bob")?;
 

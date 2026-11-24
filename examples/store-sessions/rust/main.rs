@@ -1,6 +1,6 @@
 //! Task `store-sessions`: persist an account and a session as encrypted envelopes.
 
-use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity};
+use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity, identity_fingerprint};
 use lunecrypto::{Error, aead};
 
 fn main() -> Result<(), Error> {
@@ -10,7 +10,13 @@ fn main() -> Result<(), Error> {
     let alice = Account::generate()?;
     let mut bob = Account::generate()?;
     let published = bob.bundles(1)?;
+    // Bob's fingerprint, as Alice got it out of band (see task `publish-prekeys`).
+    let expected = identity_fingerprint(bob.identity_key());
     let bundle = Bundle::parse(published.first().ok_or(Error::Rejected)?)?;
+    // Trust the bundle's identity only once its fingerprint matches the verified one.
+    if identity_fingerprint(bundle.identity_key()) != expected {
+        return Err(Error::Rejected);
+    }
     let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
     let (alice_session, first) = Session::initiate(&alice, &bundle, &trusted, b"hello")?;
 
