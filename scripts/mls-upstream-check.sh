@@ -204,11 +204,17 @@ grep -qF "($harness/traits)" "$logs/traits-harness.txt" || fail "openmls_traits 
 echo "mls-upstream: one openmls_traits: $(cat "$logs/traits-harness.txt")"
 
 # Runs. Test results are parsed from stdout only (log lines go to stderr).
+# Every test target (`--tests`: the library, binaries and integration tests) and the
+# doctests; the examples are not built, because examples/large-groups.rs reads
+# `openmls_memory_storage::MemoryStorage`'s public `values` map, which no other store has.
+# They hold no test. The baseline runs the same targets.
 suite() { # suite <dir> <name>: the openmls test suite, all ciphersuites
-  local rc=0
+  local rc=0 rc_doc=0
   (cd "$1" && "${cargo[@]}" test --manifest-path openmls/Cargo.toml --features all-ciphersuites \
-    --no-fail-fast > "$logs/$2.out" 2> "$logs/$2.err") || rc=$?
-  echo "mls-upstream: $2 run exited $rc"
+    --no-fail-fast --tests > "$logs/$2.out" 2> "$logs/$2.err") || rc=$?
+  (cd "$1" && "${cargo[@]}" test --manifest-path openmls/Cargo.toml --features all-ciphersuites \
+    --no-fail-fast --doc >> "$logs/$2.out" 2>> "$logs/$2.err") || rc_doc=$?
+  echo "mls-upstream: $2 run exited $rc (tests), $rc_doc (doctests)"
 }
 suite "$clone" baseline
 suite "$harness" shim
@@ -308,8 +314,12 @@ if kat_rc != 0 or not ran or any(n != expected_kat for n in ran):
     problems.append("kat_encryption: exit %d, ran %s, expected %d" % (kat_rc, ran, expected_kat))
 
 interop = open("%s/interop.out" % logs, errors="replace").read()
-pairs = re.findall(r'^interop (.*)$', interop, flags=re.M)
-interop_ok = re.findall(r'test (\S+) \.\.\. ok', interop)
+# --nocapture interleaves the printed pair lines with libtest's, so names and the verdict
+# are read separately: every expected test started, and libtest counts 4 passed, 0 failed.
+pairs = re.findall(r'interop (MLS_\S+ alice=\S+ bob=\S+: .*)$', interop, flags=re.M)
+interop_ok = re.findall(r'test (\S+) \.\.\. ', interop)
+if not re.search(r'test result: ok\. 4 passed; 0 failed;', interop):
+    interop_ok = []
 want_interop = {"stock_alice_lunecrypto_bob", "lunecrypto_alice_stock_bob", "control_stock_stock",
                 "control_lunecrypto_lunecrypto"}
 if interop_rc != 0 or set(interop_ok) != want_interop or len(pairs) != 8:

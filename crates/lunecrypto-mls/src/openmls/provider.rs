@@ -372,6 +372,11 @@ impl<P: MlsPrimitives, R: RngCell> OpenMlsCrypto for Crypto<P, R> {
         message: &[u8],
     ) -> Result<SecretVLBytes, CryptoError> {
         sha256_only(hash_type)?;
+        // RFC 2104 pads a key shorter than the block with zeros, so the empty key and the
+        // one-byte key 0x00 are the same HMAC key. Core refuses an empty key (a caller bug
+        // in its own API); openmls's SPI passes one (`Secret::default()` in its tests), so
+        // it maps to the identical key instead of failing.
+        let key = if key.is_empty() { &[0u8][..] } else { key };
         let key = HmacSha256Key::try_from_slice(key).map_err(|_| CryptoError::InvalidLength)?;
         let tag = Zeroizing::new(
             P::HmacSha256::compute(&key, message).map_err(|_| CryptoError::CryptoLibraryError)?,

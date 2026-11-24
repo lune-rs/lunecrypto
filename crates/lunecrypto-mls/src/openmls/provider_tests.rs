@@ -315,6 +315,25 @@ fn wycheproof_hkdf_sha256() -> TestResult {
     Ok(())
 }
 
+/// HMAC with the empty key is RFC 2104's zero-padded key: the known answer
+/// HMAC-SHA-256(key = "", msg = "") and the one-byte key 0x00 give the same tag.
+#[test]
+fn hmac_with_the_empty_key() -> TestResult {
+    let p = no_draw();
+    let empty = p
+        .hmac(HashType::Sha2_256, b"", b"")
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        empty.as_slice(),
+        hex("b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad")?
+    );
+    let zero = p
+        .hmac(HashType::Sha2_256, &[0u8], b"")
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(empty.as_slice(), zero.as_slice());
+    Ok(())
+}
+
 #[test]
 fn acvp_sha2_256() -> TestResult {
     let json = vectors::read("acvp/SHA2-256-1.0/internalProjection.json")?;
@@ -927,7 +946,6 @@ fn bad_lengths_are_errors_never_panics() -> TestResult {
         p.hkdf_expand(HashType::Sha2_256, &[0u8; 32], b"", 255 * 32)
             .is_ok()
     );
-    assert!(p.hmac(HashType::Sha2_256, b"", b"m").is_err());
     for key in [vec![0u8; 31], vec![0u8; 33], vec![0u8; 64], Vec::new()] {
         assert!(p.sign(SignatureScheme::ED25519, b"m", &key).is_err());
         assert!(
