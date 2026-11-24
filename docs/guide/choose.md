@@ -321,6 +321,43 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/agree-x25519/go/main.go`](../../examples/agree-x25519/go/main.go)
 - **Example (TypeScript):** [`examples/agree-x25519/ts/main.ts`](../../examples/agree-x25519/ts/main.ts)
 
+<a id="publish-prekeys"></a>
+
+## Publish prekey bundles for end-to-end sessions
+
+- **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum; the composition is unaudited.
+- **Items:**
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Bundle`
+  - `lunecrypto::session::IdentityKey`
+  - `lunecrypto::session::TrustedIdentity`
+  - `lunecrypto::session::identity_fingerprint`
+- **Example:** [`examples/publish-prekeys/rust/main.rs`](../../examples/publish-prekeys/rust/main.rs)
+
+<a id="start-session"></a>
+
+## Start and run an end-to-end session
+
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`.
+- **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
+- **Items:**
+  - `lunecrypto::session::Session`
+  - `lunecrypto::session::Accepted`
+  - `lunecrypto::session::message_session_id`
+- **Example:** [`examples/start-session/rust/main.rs`](../../examples/start-session/rust/main.rs)
+
+<a id="store-sessions"></a>
+
+## Store accounts and sessions between runs
+
+- **Use when:** A process restarts and must continue its conversations: export the account and each session as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically, after every accept (before acting on the plaintext), encrypt and decrypt. Feature `session`.
+- **Do not use when:** You want the envelope readable by anyone but the key holder, or you would keep several copies of one session: restoring an older copy repeats message keys. The storage key is not managed here.
+- **Items:**
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Session`
+- **Example:** [`examples/store-sessions/rust/main.rs`](../../examples/store-sessions/rust/main.rs)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -360,6 +397,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
   - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Session`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>

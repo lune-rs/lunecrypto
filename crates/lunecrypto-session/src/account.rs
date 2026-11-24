@@ -41,6 +41,19 @@ pub(crate) struct Generation {
 
 /// A party's long-term state: its identity, signed prekeys, one-time prekeys and the
 /// replay sets. Bob accepts sessions with it; Alice initiates with its identity.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_session::Account;
+///
+/// lunecrypto_session::doctest_suite!();
+/// let mut rng = lunecrypto_backend_rustcrypto::OsRng;
+/// let mut bob = Account::<Suite>::generate(&mut rng)?;
+/// let bundles = bob.bundles(&mut rng, 2)?;
+/// assert_eq!(bundles.len(), 2);
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct Account<P> {
     pub(crate) identity_signing: Ed25519SigningKey,
     pub(crate) identity_dh: X25519SecretKey,
@@ -56,6 +69,17 @@ pub struct Account<P> {
 
 /// The result of a successful [`Account::accept`]: the responder session, the peer's
 /// identity (verify it before trusting the plaintext) and the first plaintext.
+///
+/// # Examples
+///
+/// ```
+/// lunecrypto_session::doctest_suite!();
+/// let (alice, _session, mut bob, first) = started();
+/// let accepted = bob.accept(&first)?;
+/// assert_eq!(&accepted.peer, alice.identity_key());
+/// assert_eq!(accepted.plaintext.expose_secret(), b"hello");
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct Accepted<P> {
     /// The new session.
     pub session: Session<P>,
@@ -142,6 +166,17 @@ impl<P: Primitives> Account<P> {
     /// # Errors
     ///
     /// [`Error::Rng`] if `rng` fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_session::Account;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let account = Account::<Suite>::generate(&mut lunecrypto_backend_rustcrypto::OsRng)?;
+    /// assert_eq!(account.identity_key().as_bytes()[0], 0x03);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
         let mut offset = [0u8; 4];
         rng.try_fill_bytes(&mut offset).map_err(|_| Error::Rng)?;
@@ -173,6 +208,18 @@ impl<P: Primitives> Account<P> {
     }
 
     /// This account's identity key.
+    ///
+    /// # Security
+    ///
+    /// Public data. Give it to the peer, who must verify its fingerprint out of band.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (alice, _session, _bob, _first) = started();
+    /// assert_eq!(alice.identity_key().as_bytes().len(), 65);
+    /// ```
     #[must_use]
     pub const fn identity_key(&self) -> &IdentityKey {
         &self.identity
@@ -232,6 +279,19 @@ impl<P: Primitives> Account<P> {
     /// [`Error::InvalidParameter`] if `n` is 0 or above 100, or if the account would hold
     /// more than 2048 one-time keys of a kind; [`Error::Rng`] if `rng` fails. On an error
     /// the account is unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, mut bob, _first) = started();
+    /// let mut rng = lunecrypto_backend_rustcrypto::OsRng;
+    /// assert_eq!(bob.bundles(&mut rng, 3)?.len(), 3);
+    /// assert_eq!(bob.bundles(&mut rng, 0).map(|_| ()), Err(Error::InvalidParameter));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn bundles(&mut self, rng: &mut dyn Rng, n: usize) -> Result<Vec<Vec<u8>>, Error> {
         if n == 0 || n > MAX_BUNDLES_PER_CALL {
             return Err(Error::InvalidParameter);
@@ -274,6 +334,14 @@ impl<P: Primitives> Account<P> {
 
     /// The last-resort bundle: the current signed prekey and the last-resort PQ prekey, no
     /// one-time prekey. Messages to it are replay-checked by `EK_A` (D73).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, bob, _first) = started();
+    /// assert_eq!(bob.last_resort_bundle().len(), 1872);
+    /// ```
     #[must_use]
     pub fn last_resort_bundle(&self) -> Vec<u8> {
         let Some(generation) = self.generations.last() else {
@@ -298,6 +366,17 @@ impl<P: Primitives> Account<P> {
     /// # Errors
     ///
     /// [`Error::Rng`] if `rng` fails; the account is then unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, mut bob, _first) = started();
+    /// let before = bob.last_resort_bundle();
+    /// bob.rotate_signed_prekeys(&mut lunecrypto_backend_rustcrypto::OsRng)?;
+    /// assert_ne!(bob.last_resort_bundle(), before);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     pub fn rotate_signed_prekeys(&mut self, rng: &mut dyn Rng) -> Result<(), Error> {
         let mut next_id = self.next_id;
         let generation = Generation::generate::<P>(rng, &self.identity_signing, &mut next_id)?;
@@ -311,6 +390,17 @@ impl<P: Primitives> Account<P> {
 
     /// Deletes every signed-prekey generation but the current one (messages to the older
     /// prekeys are `Rejected` from then on).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, mut bob, _first) = started();
+    /// bob.rotate_signed_prekeys(&mut lunecrypto_backend_rustcrypto::OsRng)?;
+    /// bob.forget_previous_signed_prekeys();
+    /// assert!(!bob.needs_rotation());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     pub fn forget_previous_signed_prekeys(&mut self) {
         let keep = self.generations.len().saturating_sub(1);
         self.generations.drain(..keep);
@@ -318,6 +408,14 @@ impl<P: Primitives> Account<P> {
 
     /// True when the current generation's replay set is full: last-resort-only messages are
     /// then `Rejected` until [`Account::rotate_signed_prekeys`] runs (D73).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, bob, _first) = started();
+    /// assert!(!bob.needs_rotation());
+    /// ```
     #[must_use]
     pub fn needs_rotation(&self) -> bool {
         self.generations
@@ -342,6 +440,21 @@ impl<P: Primitives> Account<P> {
     /// The peer is authenticated only as far as its identity key is: compare `peer` with a
     /// verified identity before acting on the plaintext, and persist the account before
     /// acting on it (a crash after acting would let the message be accepted again).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (alice, _session, mut bob, first) = started();
+    /// let accepted = bob.accept(&first)?;
+    /// assert_eq!(&accepted.peer, alice.identity_key());
+    /// assert_eq!(accepted.plaintext.expose_secret(), b"hello");
+    /// // The one-time keys are spent: the same message is refused.
+    /// assert_eq!(bob.accept(&first).map(|_| ()), Err(Error::Rejected));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn accept(&mut self, message: &[u8]) -> Result<Accepted<P>, Error> {
         let verified = self.verify_initial(message).map_err(|_| Error::Rejected)?;
         // ---- commit point: nothing above mutated the account ----

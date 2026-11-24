@@ -14,6 +14,8 @@
 //!   `cargo metadata --locked`: every vendor or support crate of the boundary table that is
 //!   present needs a row marked `in use` with its exact resolved version (one row per version
 //!   when it resolves to several, D23), and every `in use` row must be present;
+//! - (g): the session hazmat guard (M5): the session crate does not declare `pub mod olm`, and
+//!   no public signature of the session crate or the facade names a `vodozemac` path;
 //! - (f): the binding surfaces (D64): every name a task lists for C, Go or TypeScript exists in
 //!   the committed header, the Go sources or the committed `.d.ts`; every name those surfaces
 //!   export is in some task or under `[advanced]`; every `lc_*` function of the header has
@@ -29,6 +31,7 @@ use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+use syn::visit::Visit;
 use syn::{Expr, Item, Lit};
 
 use crate::boundaries::{Metadata, Table};
@@ -38,6 +41,7 @@ use crate::surfaces;
 /// Where each file lives, relative to the repository root.
 const INDEX: &str = "docs/api-index.toml";
 const FACADE_LIB: &str = "crates/lunecrypto/src/lib.rs";
+const SESSION_LIB: &str = "crates/lunecrypto-session/src/lib.rs";
 const FACADE_MANIFEST: &str = "crates/lunecrypto/Cargo.toml";
 const ERROR_RS: &str = "crates/lunecrypto-core/src/error.rs";
 const SECURITY: &str = "docs/guide/security.md";
@@ -627,6 +631,171 @@ fn check_index(index: &Index, items: &BTreeSet<String>, problems: &mut Vec<Strin
     }
 }
 
+/// Whether a syntax node names the `vodozemac` crate: a path segment or a `use` tree.
+struct NamesVodozemac(bool);
+
+impl<'ast> Visit<'ast> for NamesVodozemac {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        if path.segments.iter().any(|s| s.ident == "vodozemac") {
+            self.0 = true;
+        }
+        syn::visit::visit_path(self, path);
+    }
+    fn visit_use_path(&mut self, path: &'ast syn::UsePath) {
+        if path.ident == "vodozemac" {
+            self.0 = true;
+        }
+        syn::visit::visit_use_path(self, path);
+    }
+    fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+        if name.ident == "vodozemac" {
+            self.0 = true;
+        }
+    }
+    fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+        if rename.ident == "vodozemac" {
+            self.0 = true;
+        }
+    }
+}
+
+/// The last identifier of an `impl` block's self type, if it is a plain path.
+fn self_type_name(ty: &syn::Type) -> Option<String> {
+    match ty {
+        syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
+}
+
+/// The public items of `items` whose signature names `vodozemac`: only signatures, public
+/// fields and trait or impl headers are read, never a function body. `reachable` says whether
+/// the item is reachable (a public module, or a name some `pub use` re-exports).
+fn vodozemac_in_public_surface(
+    items: &[Item],
+    module_public: bool,
+    reexported: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let reachable = |name: &str| module_public || reexported.contains(name);
+    for item in items {
+        let mut v = NamesVodozemac(false);
+        let name = match item {
+            Item::Fn(i) if is_pub(&i.vis) && reachable(&i.sig.ident.to_string()) => {
+                v.visit_signature(&i.sig);
+                i.sig.ident.to_string()
+            }
+            Item::Struct(i) if is_pub(&i.vis) && reachable(&i.ident.to_string()) => {
+                v.visit_generics(&i.generics);
+                for field in i.fields.iter().filter(|f| is_pub(&f.vis)) {
+                    v.visit_type(&field.ty);
+                }
+                i.ident.to_string()
+            }
+            Item::Enum(i) if is_pub(&i.vis) && reachable(&i.ident.to_string()) => {
+                v.visit_item_enum(i);
+                i.ident.to_string()
+            }
+            Item::Type(i) if is_pub(&i.vis) && reachable(&i.ident.to_string()) => {
+                v.visit_item_type(i);
+                i.ident.to_string()
+            }
+            Item::Const(i) if is_pub(&i.vis) && reachable(&i.ident.to_string()) => {
+                v.visit_type(&i.ty);
+                i.ident.to_string()
+            }
+            Item::Static(i) if is_pub(&i.vis) && reachable(&i.ident.to_string()) => {
+                v.visit_type(&i.ty);
+                i.ident.to_string()
+            }
+            Item::Trait(i) if is_pub(&i.vis) && reachable(&i.ident.to_string()) => {
+                v.visit_item_trait(i);
+                i.ident.to_string()
+            }
+            Item::Use(i) if is_pub(&i.vis) => {
+                v.visit_item_use(i);
+                "pub use".to_string()
+            }
+            Item::Impl(i)
+                if module_public
+                    || self_type_name(&i.self_ty).is_some_and(|n| reexported.contains(&n)) =>
+            {
+                v.visit_generics(&i.generics);
+                v.visit_type(&i.self_ty);
+                if let Some((path, _)) = &i.trait_ {
+                    v.visit_path(path);
+                }
+                for member in &i.items {
+                    let public = i.trait_.is_some();
+                    match member {
+                        syn::ImplItem::Fn(f) if public || is_pub(&f.vis) => {
+                            v.visit_signature(&f.sig);
+                        }
+                        syn::ImplItem::Const(c) if public || is_pub(&c.vis) => v.visit_type(&c.ty),
+                        syn::ImplItem::Type(t) if public || is_pub(&t.vis) => v.visit_type(&t.ty),
+                        _ => {}
+                    }
+                }
+                format!("impl {}", self_type_name(&i.self_ty).unwrap_or_default())
+            }
+            _ => continue,
+        };
+        if v.0 {
+            found.push(name);
+        }
+    }
+    found
+}
+
+/// Every name some `pub use` of the crate re-exports.
+fn crate_reexports(modules: &[doc_contract::ModuleData]) -> Result<BTreeSet<String>, String> {
+    let mut names = BTreeSet::new();
+    for module in modules {
+        for item in &module.items {
+            if let Item::Use(u) = item
+                && is_pub(&u.vis)
+            {
+                reexported_names(&u.tree, &mut names)?;
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// (g): the session hazmat guard. `lunecrypto-session` keeps vodozemac behind its private
+/// `olm` module, and neither it nor the facade lets a vodozemac path into a public signature.
+/// The ratchet's own types, and with them a message key, a chain key or a root-key
+/// constructor, are not reachable then.
+fn check_session_hazmat(root: &Path, problems: &mut Vec<String>) -> Result<(), String> {
+    for (label, lib) in [
+        ("lunecrypto-session", SESSION_LIB),
+        ("lunecrypto", FACADE_LIB),
+    ] {
+        let modules = doc_contract::load_crate(&root.join(lib))?;
+        let reexported = crate_reexports(&modules)?;
+        for module in &modules {
+            if label == "lunecrypto-session" && module.path.first().is_some_and(|m| m == "olm") {
+                if module.path.len() == 1 && module.public {
+                    problems.push(format!(
+                        "{lib}: `pub mod olm`: the ratchet adapter must stay private (it names vodozemac)"
+                    ));
+                }
+                continue;
+            }
+            for name in vodozemac_in_public_surface(&module.items, module.public, &reexported) {
+                problems.push(format!(
+                    "{}: public item `{name}` of {label} names a `vodozemac` path",
+                    module
+                        .file
+                        .strip_prefix(root)
+                        .unwrap_or(&module.file)
+                        .display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn normalize(path: &Path) -> String {
     let mut parts: Vec<String> = Vec::new();
     for component in path.components() {
@@ -1072,6 +1241,7 @@ pub fn run_with(
         &mut problems,
     );
     check_examples(root, &index, &mut problems)?;
+    check_session_hazmat(root, &mut problems)?;
     check_bindings(root, &index, require_examples, &mut problems)?;
     let metadata = Metadata::parse(metadata_json)?;
     check_security(root, &metadata, &Table::parse(table_text)?, &mut problems)?;

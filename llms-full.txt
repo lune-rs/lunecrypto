@@ -478,6 +478,43 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/agree-x25519/go/main.go`](../../examples/agree-x25519/go/main.go)
 - **Example (TypeScript):** [`examples/agree-x25519/ts/main.ts`](../../examples/agree-x25519/ts/main.ts)
 
+<a id="publish-prekeys"></a>
+
+## Publish prekey bundles for end-to-end sessions
+
+- **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum; the composition is unaudited.
+- **Items:**
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Bundle`
+  - `lunecrypto::session::IdentityKey`
+  - `lunecrypto::session::TrustedIdentity`
+  - `lunecrypto::session::identity_fingerprint`
+- **Example:** [`examples/publish-prekeys/rust/main.rs`](../../examples/publish-prekeys/rust/main.rs)
+
+<a id="start-session"></a>
+
+## Start and run an end-to-end session
+
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`.
+- **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
+- **Items:**
+  - `lunecrypto::session::Session`
+  - `lunecrypto::session::Accepted`
+  - `lunecrypto::session::message_session_id`
+- **Example:** [`examples/start-session/rust/main.rs`](../../examples/start-session/rust/main.rs)
+
+<a id="store-sessions"></a>
+
+## Store accounts and sessions between runs
+
+- **Use when:** A process restarts and must continue its conversations: export the account and each session as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically, after every accept (before acting on the plaintext), encrypt and decrypt. Feature `session`.
+- **Do not use when:** You want the envelope readable by anyone but the key holder, or you would keep several copies of one session: restoring an older copy repeats message keys. The storage key is not managed here.
+- **Items:**
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Session`
+- **Example:** [`examples/store-sessions/rust/main.rs`](../../examples/store-sessions/rust/main.rs)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -517,6 +554,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
   - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
+  - `lunecrypto::session::Account`
+  - `lunecrypto::session::Session`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>
@@ -5913,6 +5952,167 @@ try {
   for (const object of objects) {
     object.free();
   }
+}
+```
+
+## Publish prekey bundles for end-to-end sessions (`publish-prekeys`)
+
+Source: `examples/publish-prekeys/rust/main.rs`
+
+```rust
+//! Task `publish-prekeys`: a responder creates an account and publishes prekey bundles, and
+//! an initiator checks one before trusting it.
+
+use lunecrypto::Error;
+use lunecrypto::session::{Account, Bundle, TrustedIdentity, identity_fingerprint};
+
+fn main() -> Result<(), Error> {
+    // Bob creates his account once and keeps it (see task `store-sessions`).
+    let mut bob = Account::generate()?;
+
+    // He publishes a batch of one-time bundles. A server stores them as opaque bytes and hands
+    // out each one once; every bundle uses a fresh one-time key, spent when its message arrives.
+    let one_time = bob.bundles(10)?;
+    assert_eq!(one_time.len(), 10);
+    let [first, second, ..] = one_time.as_slice() else {
+        return Err(Error::Rejected);
+    };
+    // And one last-resort bundle for when the one-time ones run out. It has no one-time key, so
+    // messages to it are replay-checked by the account instead.
+    let last_resort = bob.last_resort_bundle();
+    assert!(last_resort.len() < first.len());
+
+    // Bob's fingerprint travels out of band: read aloud, scanned from a screen, ...
+    let fingerprint = identity_fingerprint(bob.identity_key());
+
+    // Alice fetched a bundle from the server. Parsing checks its three signatures, not whose
+    // they are.
+    let bundle = Bundle::parse(first)?;
+    assert_eq!(identity_fingerprint(bundle.identity_key()), fingerprint);
+    // Only after that comparison does she mark the identity as verified.
+    let _trusted = TrustedIdentity::from_verified(*bundle.identity_key());
+
+    // A modified bundle is refused, with no detail.
+    let mut modified = second.clone();
+    if let Some(byte) = modified.get_mut(10) {
+        *byte ^= 1;
+    }
+    assert_eq!(Bundle::parse(&modified).map(|_| ()), Err(Error::Rejected));
+
+    // Rotate the signed prekey now and then, and when `needs_rotation` says so.
+    assert!(!bob.needs_rotation());
+    bob.rotate_signed_prekeys()?;
+    println!("publish-prekeys: ok");
+    Ok(())
+}
+```
+
+## Start and run an end-to-end session (`start-session`)
+
+Source: `examples/start-session/rust/main.rs`
+
+```rust
+//! Task `start-session`: PQXDH from a prekey bundle, then a Double Ratchet conversation.
+
+use lunecrypto::Error;
+use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity, message_session_id};
+
+fn main() -> Result<(), Error> {
+    let alice = Account::generate()?;
+    let mut bob = Account::generate()?;
+    let published = bob.bundles(3)?;
+
+    // Alice parses a bundle and trusts Bob's identity, once she compared its fingerprint out
+    // of band (see task `publish-prekeys`).
+    let first_bundle = published.first().ok_or(Error::Rejected)?;
+    let bundle = Bundle::parse(first_bundle)?;
+    let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
+    let (mut alice_session, first) = Session::initiate(&alice, &bundle, &trusted, b"hello bob")?;
+
+    // Until Alice has heard back, each message she sends is an initial message: it carries the
+    // key-agreement header, so any of them can start the session at Bob's end, in any order.
+    let second = alice_session.encrypt(b"are you there?")?;
+    assert_eq!(message_session_id(&first)?, alice_session.session_id());
+
+    // Bob accepts the second message first. Accepting spends the one-time keys.
+    let accepted = bob.accept(&second)?;
+    assert_eq!(accepted.plaintext.expose_secret(), b"are you there?");
+    // He checks who wrote it before acting on it.
+    assert_eq!(&accepted.peer, alice.identity_key());
+    let mut bob_session = accepted.session;
+    // The late first message still decrypts, on the session he just got.
+    assert_eq!(bob_session.decrypt(&first)?.expose_secret(), b"hello bob");
+
+    // Bob replies; from Alice's first decrypt on, both sides send normal messages.
+    let reply = bob_session.encrypt(b"yes")?;
+    assert_eq!(alice_session.decrypt(&reply)?.expose_secret(), b"yes");
+    let next = alice_session.encrypt(b"great")?;
+    assert_eq!(bob_session.decrypt(&next)?.expose_secret(), b"great");
+
+    // A modified message, or a replay of one, gives `Rejected` and nothing more.
+    assert_eq!(bob_session.decrypt(&next).map(|_| ()), Err(Error::Rejected));
+    println!("start-session: ok");
+    Ok(())
+}
+```
+
+## Store accounts and sessions between runs (`store-sessions`)
+
+Source: `examples/store-sessions/rust/main.rs`
+
+```rust
+//! Task `store-sessions`: persist an account and a session as encrypted envelopes.
+
+use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity};
+use lunecrypto::{Error, aead};
+
+fn main() -> Result<(), Error> {
+    // The storage key is the application's. Keep it apart from the envelopes.
+    let storage_key = aead::generate_key()?;
+
+    let alice = Account::generate()?;
+    let mut bob = Account::generate()?;
+    let published = bob.bundles(1)?;
+    let bundle = Bundle::parse(published.first().ok_or(Error::Rejected)?)?;
+    let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
+    let (alice_session, first) = Session::initiate(&alice, &bundle, &trusted, b"hello")?;
+
+    // Bob's accept spends one-time keys in his account. Store the account (replacing the old
+    // copy atomically) before acting on the plaintext: a crash in between would let the same
+    // message be accepted again.
+    let accepted = bob.accept(&first)?;
+    let account_envelope = bob.export(&storage_key)?;
+    let mut bob_session = accepted.session;
+    // A session is stored after every encrypt and decrypt, so a restored copy never repeats
+    // message keys.
+    let reply = bob_session.encrypt(b"hi")?;
+    let bob_envelope = bob_session.export(&storage_key)?;
+
+    // After a restart both come back from their envelopes and the conversation goes on.
+    let restored_bob = Account::import(&storage_key, &account_envelope)?;
+    assert_eq!(restored_bob.identity_key(), bob.identity_key());
+    let mut restored_alice = Session::import(&storage_key, &alice_session.export(&storage_key)?)?;
+    assert_eq!(restored_alice.decrypt(&reply)?.expose_secret(), b"hi");
+    let mut restored_bob_session = Session::import(&storage_key, &bob_envelope)?;
+    let next = restored_alice.encrypt(b"welcome back")?;
+    assert_eq!(
+        restored_bob_session.decrypt(&next)?.expose_secret(),
+        b"welcome back"
+    );
+
+    // A wrong key, a modified envelope, or an account envelope given to `Session::import`
+    // (and the reverse) gives `Rejected` and nothing more.
+    let other_key = aead::generate_key()?;
+    assert_eq!(
+        Account::import(&other_key, &account_envelope).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        Session::import(&storage_key, &account_envelope).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("store-sessions: ok");
+    Ok(())
 }
 ```
 

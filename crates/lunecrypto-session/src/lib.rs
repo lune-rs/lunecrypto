@@ -10,6 +10,11 @@
 //! The PQXDH composition is lunecrypto's own (the D12 exception) and is unaudited. It is
 //! not post-quantum authenticated: identities are Ed25519 and X25519 (PQXDH §4.8).
 //!
+//! Message bytes are not canonical: vodozemac 0.11.2 checks the Olm MAC over the fields it
+//! re-encodes, not over the received bytes, so an inserted unknown field still decrypts (no
+//! plaintext, forgery or replay effect). Callers must never use a message's bytes as an
+//! identifier or a deduplication key.
+//!
 //! # When to use
 //!
 //! Applications never name this crate: they import `lunecrypto`. A crate that composes
@@ -66,6 +71,42 @@ mod store;
 // The envelopes (step 4) use the remaining encoders and kind bytes.
 #[allow(dead_code)]
 mod wire;
+
+/// Doctest support: defines `Suite` (the session primitives over
+/// `lunecrypto-backend-rustcrypto`) and `started()` (Alice's account and session, Bob's
+/// account and Alice's first message) in the doctest that invokes it. Not part of the API.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! doctest_suite {
+    () => {
+        struct Suite;
+        impl $crate::Primitives for Suite {
+            type X25519 = ::lunecrypto_backend_rustcrypto::X25519;
+            type MlKem1024 = ::lunecrypto_backend_rustcrypto::MlKem1024;
+            type Ed25519 = ::lunecrypto_backend_rustcrypto::Ed25519;
+            type HkdfSha256 = ::lunecrypto_backend_rustcrypto::HkdfSha256;
+            type XChaCha20Poly1305 = ::lunecrypto_backend_rustcrypto::XChaCha20Poly1305;
+            type Sha256 = ::lunecrypto_backend_rustcrypto::Sha256;
+        }
+        #[allow(clippy::type_complexity)]
+        fn started() -> (
+            $crate::Account<Suite>,
+            $crate::Session<Suite>,
+            $crate::Account<Suite>,
+            Vec<u8>,
+        ) {
+            let mut rng = ::lunecrypto_backend_rustcrypto::OsRng;
+            let alice = $crate::Account::<Suite>::generate(&mut rng).unwrap();
+            let mut bob = $crate::Account::<Suite>::generate(&mut rng).unwrap();
+            let bundle = bob.bundles(&mut rng, 1).unwrap().remove(0);
+            let bundle = $crate::Bundle::<Suite>::parse(&bundle).unwrap();
+            let trusted = $crate::TrustedIdentity::from_verified(*bundle.identity_key());
+            let (session, first) =
+                $crate::Session::initiate(&mut rng, &alice, &bundle, &trusted, b"hello").unwrap();
+            (alice, session, bob, first)
+        }
+    };
+}
 
 pub use account::{Accepted, Account};
 pub use pqxdh::{Bundle, IdentityKey, Primitives, TrustedIdentity, identity_fingerprint};

@@ -18,6 +18,7 @@
 //! | Send a raw shared secret to a public key (X-Wing, hybrid post-quantum; for protocol builders) | [`kem`] | [`kem::encapsulate`] / [`kem::decapsulate`] |
 //! | Sign data with a key pair (ML-DSA-65; Ed25519 in [`sign::ed25519`]) | [`sign`] | [`sign::sign`] / [`sign::verify`] |
 //! | Agree a shared secret with raw X25519 (only where a protocol names it) | [`kex`] | [`kex::x25519`] |
+//! | Keep an end-to-end encrypted conversation going with someone who may be offline (PQXDH, X25519 and ML-KEM-1024, then the Olm Double Ratchet; feature `session`) | `session` | `session::Account` / `session::Session` |
 //! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
 //!
 //! # The default signature
@@ -64,6 +65,8 @@ pub mod mac;
 pub mod password;
 pub mod rng;
 pub mod sealed;
+#[cfg(feature = "session")]
+pub mod session;
 pub mod sign;
 
 pub use lunecrypto_core::{Error, Secret, SecretVec};

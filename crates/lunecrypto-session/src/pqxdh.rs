@@ -24,6 +24,29 @@ use crate::wire::{self, SignedIdentity};
 ///
 /// Each associated type must be a correct, audited implementation of the named algorithm:
 /// the session composition trusts every one of them.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_backend_rustcrypto as backend;
+/// use lunecrypto_session::{Account, Primitives};
+///
+/// struct Suite;
+/// impl Primitives for Suite {
+///     type X25519 = backend::X25519;
+///     type MlKem1024 = backend::MlKem1024;
+///     type Ed25519 = backend::Ed25519;
+///     type HkdfSha256 = backend::HkdfSha256;
+///     type XChaCha20Poly1305 = backend::XChaCha20Poly1305;
+///     type Sha256 = backend::Sha256;
+/// }
+///
+/// # fn main() -> Result<(), lunecrypto_core::Error> {
+/// let account = Account::<Suite>::generate(&mut backend::OsRng)?;
+/// assert_eq!(account.identity_key().as_bytes().len(), 65);
+/// # Ok(())
+/// # }
+/// ```
 pub trait Primitives {
     /// X25519 (RFC 7748); `agree` rejects an all-zero output.
     type X25519: KeyAgreement<SecretKey = X25519SecretKey, PublicKey = X25519PublicKey>;
@@ -65,6 +88,21 @@ pub(crate) const OLM_RATCHET_INFO: &[u8] = b"OLM_RATCHET";
 ///
 /// Compare a peer's identity with the one you verified out of band (by
 /// [`identity_fingerprint`]) before trusting it; see [`TrustedIdentity`].
+///
+/// # Security
+///
+/// Public data, safe to share and log. The key proves nothing about who holds it until you
+/// have compared its fingerprint through a channel you trust (PQXDH §4.1).
+///
+/// # Examples
+///
+/// ```
+/// lunecrypto_session::doctest_suite!();
+/// let (alice, _session, _bob, _first) = started();
+/// let key = alice.identity_key();
+/// assert_eq!(key.as_bytes()[0], 0x03);
+/// assert_eq!(lunecrypto_session::IdentityKey::from_bytes(key.as_bytes()).as_ref(), Ok(key));
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IdentityKey([u8; wire::IDENTITY_KEY_LEN]);
 
@@ -74,6 +112,25 @@ impl IdentityKey {
     /// # Errors
     ///
     /// [`Error::Rejected`] if `bytes` is not 65 bytes starting with the type byte `0x03`.
+    ///
+    /// # Security
+    ///
+    /// Reads public data from outside. Only the shape is checked: the result is not a
+    /// [`TrustedIdentity`] until you have verified its fingerprint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    /// use lunecrypto_session::IdentityKey;
+    ///
+    /// let mut bytes = [7u8; 65];
+    /// bytes[0] = 0x03;
+    /// assert!(IdentityKey::from_bytes(&bytes).is_ok());
+    /// assert_eq!(IdentityKey::from_bytes(&bytes[..64]), Err(Error::Rejected));
+    /// bytes[0] = 0x04;
+    /// assert_eq!(IdentityKey::from_bytes(&bytes), Err(Error::Rejected));
+    /// ```
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let array: [u8; wire::IDENTITY_KEY_LEN] = bytes.try_into().map_err(|_| Error::Rejected)?;
         if array.first() != Some(&wire::IDENTITY_TYPE) {
@@ -83,6 +140,14 @@ impl IdentityKey {
     }
 
     /// The 65-byte encoding.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (alice, _session, _bob, _first) = started();
+    /// assert_eq!(alice.identity_key().as_bytes().len(), 65);
+    /// ```
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; wire::IDENTITY_KEY_LEN] {
         &self.0
@@ -121,6 +186,22 @@ impl fmt::Debug for IdentityKey {
 
 /// The identity fingerprint: `SHA-256("lunecrypto-pqxdh-v1 fingerprint" ‖ IdentityKey)`.
 /// It covers the keys only, so re-signing never changes it. Compare it out of band.
+///
+/// # Security
+///
+/// Public data. The fingerprint is only as good as the channel you compare it over: read it
+/// aloud, scan it, or fetch it from a source the peer's server does not control (§4.1).
+///
+/// # Examples
+///
+/// ```
+/// lunecrypto_session::doctest_suite!();
+/// let (alice, _session, _bob, _first) = started();
+/// let one = lunecrypto_session::identity_fingerprint::<Suite>(alice.identity_key());
+/// let two = lunecrypto_session::identity_fingerprint::<Suite>(alice.identity_key());
+/// assert_eq!(one, two);
+/// assert_eq!(one.len(), 32);
+/// ```
 #[must_use]
 pub fn identity_fingerprint<P: Primitives>(key: &IdentityKey) -> [u8; 32] {
     P::Sha256::digest(&concat(&[LABEL_FINGERPRINT, key.as_bytes()]))
@@ -128,11 +209,35 @@ pub fn identity_fingerprint<P: Primitives>(key: &IdentityKey) -> [u8; 32] {
 
 /// An identity key the application has verified out of band (§4.1): the only input
 /// [`Session::initiate`](crate::Session::initiate) accepts as the peer to trust.
+///
+/// It has no `Default` and only [`TrustedIdentity::from_verified`] builds one.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_session::TrustedIdentity;
+///
+/// lunecrypto_session::doctest_suite!();
+/// let (_alice, _session, bob, _first) = started();
+/// let trusted = TrustedIdentity::from_verified(*bob.identity_key());
+/// assert_eq!(trusted.identity_key(), bob.identity_key());
+/// ```
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TrustedIdentity(IdentityKey);
 
 impl TrustedIdentity {
     /// Marks `key` as verified.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_session::TrustedIdentity;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (alice, _session, _bob, _first) = started();
+    /// let trusted = TrustedIdentity::from_verified(*alice.identity_key());
+    /// assert_eq!(trusted.identity_key(), alice.identity_key());
+    /// ```
     ///
     /// # Security
     ///
@@ -144,6 +249,22 @@ impl TrustedIdentity {
     }
 
     /// The verified identity key.
+    ///
+    /// # Security
+    ///
+    /// Public data; it is verified only because the caller said so at
+    /// [`TrustedIdentity::from_verified`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_session::TrustedIdentity;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (alice, _session, _bob, _first) = started();
+    /// let trusted = TrustedIdentity::from_verified(*alice.identity_key());
+    /// assert_eq!(trusted.identity_key().as_bytes().len(), 65);
+    /// ```
     #[must_use]
     pub const fn identity_key(&self) -> &IdentityKey {
         &self.0
@@ -151,6 +272,18 @@ impl TrustedIdentity {
 }
 
 /// A prekey bundle whose three signatures (identity, signed prekey, PQ prekey) verified.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_session::Bundle;
+///
+/// lunecrypto_session::doctest_suite!();
+/// let (_alice, _session, bob, _first) = started();
+/// let bundle = Bundle::<Suite>::parse(&bob.last_resort_bundle())?;
+/// assert_eq!(bundle.identity_key(), bob.identity_key());
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct Bundle<P> {
     pub(crate) identity: IdentityKey,
     pub(crate) spk_id: u32,
@@ -168,6 +301,20 @@ impl<P: Primitives> Bundle<P> {
     /// # Errors
     ///
     /// [`Error::Rejected`] for any malformed bundle or failed signature.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    /// use lunecrypto_session::Bundle;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, bob, _first) = started();
+    /// let mut bytes = bob.last_resort_bundle();
+    /// assert!(Bundle::<Suite>::parse(&bytes).is_ok());
+    /// bytes[10] ^= 1;
+    /// assert_eq!(Bundle::<Suite>::parse(&bytes).map(|_| ()), Err(Error::Rejected));
+    /// ```
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let fields = wire::parse_bundle(bytes)?;
         let identity = verify_signed_identity::<P>(&fields.identity)?;
@@ -196,6 +343,23 @@ impl<P: Primitives> Bundle<P> {
     }
 
     /// The identity key the bundle is signed by. Compare it with the trusted one.
+    ///
+    /// # Security
+    ///
+    /// Public data. The bundle's own signatures only bind it to this key: whether the key is
+    /// the peer's is the caller's check (see [`TrustedIdentity`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_session::Bundle;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, bob, _first) = started();
+    /// let bundle = Bundle::<Suite>::parse(&bob.last_resort_bundle())?;
+    /// assert_eq!(bundle.identity_key(), bob.identity_key());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn identity_key(&self) -> &IdentityKey {
         &self.identity

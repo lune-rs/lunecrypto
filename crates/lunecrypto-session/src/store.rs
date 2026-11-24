@@ -191,6 +191,21 @@ impl<P: Primitives> Account<P> {
     ///
     /// [`Error::Rng`] if `rng` fails (the box nonce).
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::aead::XChaCha20Poly1305Key;
+    /// use lunecrypto_session::Account;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, bob, _first) = started();
+    /// let key = XChaCha20Poly1305Key::from_bytes([7; 32]);
+    /// let envelope = bob.export(&mut lunecrypto_backend_rustcrypto::OsRng, &key)?;
+    /// let again = Account::<Suite>::import(&key, &envelope)?;
+    /// assert_eq!(again.identity_key(), bob.identity_key());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
+    ///
     /// # Security
     ///
     /// The envelope holds every private key of the account. Store it under a key only this
@@ -237,6 +252,23 @@ impl<P: Primitives> Account<P> {
     ///
     /// [`Error::Rejected`] for a wrong key, any change to the envelope, a session envelope,
     /// or an inner layout that is not exactly v1 within its bounds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    /// use lunecrypto_core::aead::XChaCha20Poly1305Key;
+    /// use lunecrypto_session::Account;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, bob, _first) = started();
+    /// let key = XChaCha20Poly1305Key::from_bytes([7; 32]);
+    /// let envelope = bob.export(&mut lunecrypto_backend_rustcrypto::OsRng, &key)?;
+    /// let wrong = XChaCha20Poly1305Key::from_bytes([8; 32]);
+    /// assert_eq!(Account::<Suite>::import(&wrong, &envelope).map(|_| ()), Err(Error::Rejected));
+    /// assert!(Account::<Suite>::import(&key, &envelope).is_ok());
+    /// # Ok::<(), Error>(())
+    /// ```
     ///
     /// # Security
     ///
@@ -352,6 +384,21 @@ impl<P: Primitives> Session<P> {
     ///
     /// [`Error::Rng`] if `rng` fails (the box nonce).
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::aead::XChaCha20Poly1305Key;
+    /// use lunecrypto_session::Session;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, session, _bob, _first) = started();
+    /// let key = XChaCha20Poly1305Key::from_bytes([7; 32]);
+    /// let envelope = session.export(&mut lunecrypto_backend_rustcrypto::OsRng, &key)?;
+    /// let again = Session::<Suite>::import(&key, &envelope)?;
+    /// assert_eq!(again.session_id(), session.session_id());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
+    ///
     /// # Security
     ///
     /// The envelope holds the ratchet's current keys. Replace the stored copy after every
@@ -385,6 +432,27 @@ impl<P: Primitives> Session<P> {
     ///
     /// [`Error::Rejected`] for a wrong key, any change to the envelope, an account envelope,
     /// an inner layout that is not exactly v1, or a pickle vodozemac does not accept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    /// use lunecrypto_core::aead::XChaCha20Poly1305Key;
+    /// use lunecrypto_session::Session;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, session, mut bob, first) = started();
+    /// let key = XChaCha20Poly1305Key::from_bytes([7; 32]);
+    /// let envelope = session.export(&mut lunecrypto_backend_rustcrypto::OsRng, &key)?;
+    /// let mut again = Session::<Suite>::import(&key, &envelope)?;
+    /// // The imported session continues the conversation: Bob accepts and replies.
+    /// let mut accepted = bob.accept(&first)?;
+    /// let reply = accepted.session.encrypt(&mut lunecrypto_backend_rustcrypto::OsRng, b"hi")?;
+    /// assert_eq!(again.decrypt(&reply)?.expose_secret(), b"hi");
+    /// let bad = XChaCha20Poly1305Key::from_bytes([8; 32]);
+    /// assert_eq!(Session::<Suite>::import(&bad, &envelope).map(|_| ()), Err(Error::Rejected));
+    /// # Ok::<(), Error>(())
+    /// ```
     ///
     /// # Security
     ///

@@ -29,6 +29,9 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [Sign data with ML-DSA-87](docs/guide/choose.md#sign-mldsa87): A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures).
 - [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation.
 - [Agree a shared secret with X25519](docs/guide/choose.md#agree-x25519): A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret.
+- [Publish prekey bundles for end-to-end sessions](docs/guide/choose.md#publish-prekeys): Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it.
+- [Start and run an end-to-end session](docs/guide/choose.md#start-session): You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt.
+- [Store accounts and sessions between runs](docs/guide/choose.md#store-sessions): A process restarts and must continue its conversations: export the account and each session as encrypted envelopes under a key you hold, and import them again.
 - [Inject randomness in tests](docs/guide/choose.md#inject-randomness): A test needs reproducible keys and nonces, or must exercise the randomness-failure path (`Error::Rng`).
 - [Handle secrets and errors](docs/guide/choose.md#secrets-and-errors): You hold key bytes or decrypted data (`Secret`, `SecretVec`: zeroized on drop, never printed) or must act on a failure (`Error`: `Rejected`, `Rng`, `InvalidParameter`, with fixed numeric codes).
 
@@ -90,6 +93,9 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [agree-x25519 (C)](examples/agree-x25519/c/main.c): runnable C example
 - [agree-x25519 (Go)](examples/agree-x25519/go/main.go): runnable Go example
 - [agree-x25519 (TypeScript)](examples/agree-x25519/ts/main.ts): runnable TypeScript example
+- [publish-prekeys](examples/publish-prekeys/rust/main.rs): runnable Rust example
+- [start-session](examples/start-session/rust/main.rs): runnable Rust example
+- [store-sessions](examples/store-sessions/rust/main.rs): runnable Rust example
 - [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
 - [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example
 - [secrets-and-errors (C)](examples/secrets-and-errors/c/main.c): runnable C example

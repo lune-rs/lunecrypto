@@ -761,3 +761,71 @@ fn an_unreadable_or_empty_surface_is_an_error_not_a_pass() -> TestResult {
     assert!(repo.run(Mode::Check).is_err());
     Ok(())
 }
+
+const SESSION_LIB: &str = "crates/lunecrypto-session/src/lib.rs";
+const FACADE_LIB: &str = "crates/lunecrypto/src/lib.rs";
+
+#[test]
+fn the_session_hazmat_guard_refuses_a_public_olm_module() -> TestResult {
+    // Positive control: the clean fixture names vodozemac in its private `olm` module and in
+    // `pub(crate)` fields and bodies, and passes.
+    let repo = Repo::new("hazmat-clean")?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let repo = Repo::new("hazmat-pub-olm")?;
+    repo.edit(SESSION_LIB, "mod olm;", "pub mod olm;")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{SESSION_LIB}: `pub mod olm`: the ratchet adapter must stay private (it names vodozemac)"
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_session_hazmat_guard_refuses_a_vodozemac_path_in_a_public_signature() -> TestResult {
+    let leaks = [
+        ("fn", "pub fn leak(_: vodozemac::olm::Session) {}"),
+        (
+            "return",
+            "pub fn leak() -> Option<vodozemac::Curve25519PublicKey> { None }",
+        ),
+        (
+            "field",
+            "pub struct Leak { pub inner: vodozemac::olm::Session }",
+        ),
+        ("use", "pub use vodozemac::olm::Session as Leak;"),
+        (
+            "trait impl",
+            "impl From<vodozemac::olm::Session> for Session { fn from(_: vodozemac::olm::Session) -> Self { loop {} } }",
+        ),
+    ];
+    for (name, code) in leaks {
+        for (file, label) in [
+            (SESSION_LIB, "lunecrypto-session"),
+            (FACADE_LIB, "lunecrypto"),
+        ] {
+            let repo = Repo::new(&format!("hazmat-{name}-{label}"))?;
+            repo.write(file, &format!("{}\n{code}\n", repo.read(file)?))?;
+            let problems = repo.generate_then_check()?;
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with(&format!("{file}: public item"))
+                        && p.ends_with(&format!("of {label} names a `vodozemac` path"))),
+                "{name} in {label}: {problems:?}"
+            );
+        }
+    }
+    // A `pub(crate)` signature and a body that name vodozemac are not public surface.
+    let repo = Repo::new("hazmat-private")?;
+    repo.write(
+        SESSION_LIB,
+        &format!(
+            "{}\npub(crate) fn inner(_: vodozemac::olm::Session) {{}}\n/// Body only.\npub fn body() {{ let _ = vodozemac::olm::Session::default; }}\n",
+            repo.read(SESSION_LIB)?
+        ),
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    Ok(())
+}

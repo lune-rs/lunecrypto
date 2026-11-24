@@ -88,5 +88,20 @@ path = "../../examples/inject-randomness/rust/main.rs"
 name = "secrets-and-errors"
 path = "../../examples/secrets-and-errors/rust/main.rs"
 
+[[example]]
+name = "publish-prekeys"
+path = "../../examples/publish-prekeys/rust/main.rs"
+required-features = ["session"]
+
+[[example]]
+name = "start-session"
+path = "../../examples/start-session/rust/main.rs"
+required-features = ["session"]
+
+[[example]]
+name = "store-sessions"
+path = "../../examples/store-sessions/rust/main.rs"
+required-features = ["session"]
+
 [lints]
 workspace = true

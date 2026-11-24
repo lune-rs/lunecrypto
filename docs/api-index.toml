@@ -14,7 +14,9 @@
 # not under [advanced]. A task in `rust_only` has none of these (D59, D64).
 
 # Tasks that exist only in Rust: no C, Go or TypeScript names or examples (D59).
-rust_only = ["inject-randomness"]
+# The three session tasks are Rust-only until the bindings arrive (M5 steps 8-10), which remove them
+# from this list.
+rust_only = ["inject-randomness", "publish-prekeys", "start-session", "store-sessions"]
 
 # PATTERN FOR M2: later algorithm families copy this row: a default task whose paths are the
 # facade's default functions, an explicit-algorithm task if a standard names one, and an example
@@ -744,6 +746,43 @@ example_go = "examples/agree-x25519/go/main.go"
 example_ts = "examples/agree-x25519/ts/main.ts"
 
 [[task]]
+id = "publish-prekeys"
+title = "Publish prekey bundles for end-to-end sessions"
+when = "Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`."
+not_when = "You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum; the composition is unaudited."
+rust = [
+  "session::Account",
+  "session::Bundle",
+  "session::IdentityKey",
+  "session::TrustedIdentity",
+  "session::identity_fingerprint",
+]
+example_rust = "examples/publish-prekeys/rust/main.rs"
+
+[[task]]
+id = "start-session"
+title = "Start and run an end-to-end session"
+when = "You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`."
+not_when = "The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical."
+rust = [
+  "session::Session",
+  "session::Accepted",
+  "session::message_session_id",
+]
+example_rust = "examples/start-session/rust/main.rs"
+
+[[task]]
+id = "store-sessions"
+title = "Store accounts and sessions between runs"
+when = "A process restarts and must continue its conversations: export the account and each session as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically, after every accept (before acting on the plaintext), encrypt and decrypt. Feature `session`."
+not_when = "You want the envelope readable by anyone but the key holder, or you would keep several copies of one session: restoring an older copy repeats message keys. The storage key is not managed here."
+rust = [
+  "session::Account",
+  "session::Session",
+]
+example_rust = "examples/store-sessions/rust/main.rs"
+
+[[task]]
 id = "inject-randomness"
 title = "Inject randomness in tests"
 when = "A test needs reproducible keys and nonces, or must exercise the randomness-failure path (`Error::Rng`). Every function that draws randomness has a `_with_rng` twin."
@@ -781,6 +820,8 @@ rust = [
   "kem::mlkem768::encapsulate_with_rng",
   "kem::mlkem1024::generate_key_with_rng",
   "kem::mlkem1024::encapsulate_with_rng",
+  "session::Account",
+  "session::Session",
 ]
 example_rust = "examples/inject-randomness/rust/main.rs"
 

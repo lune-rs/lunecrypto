@@ -45,6 +45,18 @@ impl Rng for PreDrawn {
 /// Until the initiator has decrypted a reply, every message it sends is initial-kind (the
 /// full PQXDH header and a box), so a lost or late first message does not break the
 /// session. After that, both sides send normal-kind messages.
+///
+/// # Examples
+///
+/// ```
+/// lunecrypto_session::doctest_suite!();
+/// let mut rng = lunecrypto_backend_rustcrypto::OsRng;
+/// let (_alice, mut session, mut bob, first) = started();
+/// let mut accepted = bob.accept(&first)?;
+/// let reply = accepted.session.encrypt(&mut rng, b"hi alice")?;
+/// assert_eq!(session.decrypt(&reply)?.expose_secret(), b"hi alice");
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct Session<P> {
     pub(crate) role: Role,
     pub(crate) ratchet: Ratchet,
@@ -72,6 +84,18 @@ impl<P> fmt::Debug for Session<P> {
 ///
 /// [`Error::Rejected`] if `message` is not a well-formed initial message (a normal message
 /// carries no session id).
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_session::message_session_id;
+///
+/// lunecrypto_session::doctest_suite!();
+/// let (_alice, session, _bob, first) = started();
+/// assert_eq!(message_session_id::<Suite>(&first)?, session.session_id());
+/// assert!(message_session_id::<Suite>(&first[..10]).is_err());
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub fn message_session_id<P: Primitives>(message: &[u8]) -> Result<[u8; 32], Error> {
     let fields = wire::parse_initial(message)?;
     Ok(pqxdh::session_id::<P>(fields.before_box))
@@ -85,6 +109,28 @@ impl<P: Primitives> Session<P> {
     /// [`Error::Rejected`] if the bundle's identity is not `trusted` or a bundle key is
     /// unusable (a low-order point, an invalid ML-KEM key); [`Error::Rng`] if `rng` fails.
     /// On an error nothing is returned.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    /// use lunecrypto_session::{Bundle, Session, TrustedIdentity};
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let mut rng = lunecrypto_backend_rustcrypto::OsRng;
+    /// let (alice, _session, mut bob, _first) = started();
+    /// let bundle = Bundle::<Suite>::parse(&bob.bundles(&mut rng, 1)?[0])?;
+    /// let trusted = TrustedIdentity::from_verified(*bundle.identity_key());
+    /// let (_session, message) = Session::initiate(&mut rng, &alice, &bundle, &trusted, b"hi")?;
+    /// assert_eq!(bob.accept(&message)?.plaintext.expose_secret(), b"hi");
+    /// // A bundle of an identity that was not verified is refused.
+    /// let other = TrustedIdentity::from_verified(*alice.identity_key());
+    /// assert_eq!(
+    ///     Session::initiate(&mut rng, &alice, &bundle, &other, b"hi").map(|_| ()),
+    ///     Err(Error::Rejected)
+    /// );
+    /// # Ok::<(), Error>(())
+    /// ```
     ///
     /// # Security
     ///
@@ -187,6 +233,22 @@ impl<P: Primitives> Session<P> {
     ///
     /// [`Error::Rng`] if `rng` fails (the session is then unchanged); [`Error::Rejected`] if
     /// the ratchet refuses.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let mut rng = lunecrypto_backend_rustcrypto::OsRng;
+    /// let (_alice, mut session, mut bob, first) = started();
+    /// // Until Alice has decrypted a reply every message is initial-kind, so a second one
+    /// // before the first arrives is still accepted.
+    /// let second = session.encrypt(&mut rng, b"again")?;
+    /// let accepted = bob.accept(&second)?;
+    /// assert_eq!(accepted.plaintext.expose_secret(), b"again");
+    /// let mut bob_session = accepted.session;
+    /// assert_eq!(bob_session.decrypt(&first)?.expose_secret(), b"hello");
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     pub fn encrypt(&mut self, rng: &mut dyn Rng, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
         // Draw the box nonce before the ratchet moves, so an `Rng` failure changes nothing.
         let mut nonce = PreDrawn { nonce: None };
@@ -218,8 +280,34 @@ impl<P: Primitives> Session<P> {
     ///
     /// # Errors
     ///
-    /// [`Error::Rejected`] for every failure, whatever the cause; the session is then
-    /// unchanged.
+    /// [`Error::Rejected`] for every failure, whatever the cause. A failed decrypt is not
+    /// meant to change the session, but one case is known where the stored state differs
+    /// afterwards: a forged normal-kind message with a fresh ratchet key, received by the
+    /// responder after its accept and before its first reply, makes vodozemac activate the
+    /// ratchet before it checks the MAC. Do not rely on an export taken after a failed
+    /// decrypt being equal to one taken before.
+    ///
+    /// # Security
+    ///
+    /// Takes untrusted input and returns plaintext as a secret.
+    ///
+    /// The message bytes are not canonical: vodozemac checks the Olm MAC over the fields it
+    /// re-encodes, not over the bytes it received, so an inserted unknown field still
+    /// decrypts (it adds no plaintext, no forgery and no replay). Never use a message's bytes
+    /// as an identifier or a deduplication key; use the application's own message ids.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::Error;
+    ///
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, _session, mut bob, first) = started();
+    /// let mut bob_session = bob.accept(&first)?.session;
+    /// // A second copy of the first message is the same ratchet message: refused.
+    /// assert_eq!(bob_session.decrypt(&first).map(|_| ()), Err(Error::Rejected));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn decrypt(&mut self, message: &[u8]) -> Result<SecretVec, Error> {
         self.decrypt_inner(message).map_err(|_| Error::Rejected)
     }
@@ -239,12 +327,36 @@ impl<P: Primitives> Session<P> {
     }
 
     /// The session id (see [`message_session_id`]); equal on both sides.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (_alice, session, mut bob, first) = started();
+    /// assert_eq!(bob.accept(&first)?.session.session_id(), session.session_id());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn session_id(&self) -> [u8; 32] {
         self.id
     }
 
     /// The peer's identity key.
+    ///
+    /// # Security
+    ///
+    /// Public data. On the responder side it is the key the initiator signed, not yet one
+    /// the application verified.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// lunecrypto_session::doctest_suite!();
+    /// let (alice, session, mut bob, first) = started();
+    /// assert_eq!(bob.accept(&first)?.session.peer_identity(), alice.identity_key());
+    /// assert_ne!(session.peer_identity(), alice.identity_key());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn peer_identity(&self) -> &IdentityKey {
         &self.peer
