@@ -373,7 +373,9 @@ impl Account {
 
     /// Starts a new signed-prekey generation (a new signed prekey and last-resort PQ
     /// prekey), drawn from the operating system's randomness. Earlier generations stay
-    /// usable for late messages; at most four are kept, the oldest dropped first.
+    /// usable for late messages; at most four are kept, the oldest dropped first. The unused
+    /// one-time keys of bundles made under a dropped generation are deleted with it (those
+    /// bundles can no longer start a session), which frees room for new [`Account::bundles`].
     ///
     /// # Errors
     ///
@@ -430,8 +432,9 @@ impl Account {
         self.0.rotate_signed_prekeys(rng)
     }
 
-    /// Deletes every signed-prekey generation but the current one. Messages to the older
-    /// bundles are then `Rejected`.
+    /// Deletes every signed-prekey generation but the current one, and the unused one-time
+    /// keys of bundles made under them. Messages to the older bundles are then `Rejected`;
+    /// one-time bundles made under the current generation stay usable.
     ///
     /// # Examples
     ///

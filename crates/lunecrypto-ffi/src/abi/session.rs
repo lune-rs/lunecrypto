@@ -201,7 +201,9 @@ pub unsafe extern "C" fn lc_session_account_last_resort_bundle(
 
 /// Makes a new signed prekey and a new last-resort PQ prekey from the operating system's
 /// randomness. The previous ones are kept (up to four generations) so messages to bundles
-/// already handed out still arrive; publish fresh bundles afterwards.
+/// already handed out still arrive; publish fresh bundles afterwards. When the oldest
+/// generation is dropped, the unused one-time keys of the bundles made under it go with it
+/// (those bundles can no longer start a session), which frees room for new bundles.
 ///
 /// # Safety
 ///
@@ -223,7 +225,9 @@ pub unsafe extern "C" fn lc_session_account_rotate_signed_prekeys(
 }
 
 /// Deletes every signed prekey generation but the current one (forward secrecy for the old
-/// ones). Messages to bundles of the old generations are refused from then on.
+/// ones), and the unused one-time keys of the bundles made under them. Messages to bundles
+/// of the old generations are refused from then on; one-time bundles made under the current
+/// generation stay usable.
 ///
 /// # Safety
 ///

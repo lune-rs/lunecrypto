@@ -361,7 +361,9 @@ impl<P: Primitives> Account<P> {
 
     /// Starts a new signed-prekey generation (a new `SPK` and last-resort PQ prekey). The
     /// previous generations stay usable for late messages; at most four are kept, the
-    /// oldest dropped first.
+    /// oldest dropped first. When a generation is dropped, the unused one-time keys of the
+    /// bundles made under it are deleted too (they can no longer complete a handshake), so
+    /// they stop counting toward the 2048-key bound of [`Account::bundles`] (D82).
     ///
     /// # Errors
     ///
@@ -383,13 +385,16 @@ impl<P: Primitives> Account<P> {
         self.generations.push(generation);
         if self.generations.len() > MAX_GENERATIONS {
             self.generations.remove(0);
+            self.drop_unreachable_one_time_keys();
         }
         self.next_id = next_id;
         Ok(())
     }
 
     /// Deletes every signed-prekey generation but the current one (messages to the older
-    /// prekeys are `Rejected` from then on).
+    /// prekeys are `Rejected` from then on), and the unused one-time keys of the bundles
+    /// made under them (D82). One-time bundles made under the current generation stay
+    /// usable.
     ///
     /// # Examples
     ///
@@ -404,6 +409,21 @@ impl<P: Primitives> Account<P> {
     pub fn forget_previous_signed_prekeys(&mut self) {
         let keep = self.generations.len().saturating_sub(1);
         self.generations.drain(..keep);
+        self.drop_unreachable_one_time_keys();
+    }
+
+    /// Deletes every one-time key whose id is below the oldest kept generation's `spk_id`.
+    ///
+    /// Ids come from one sequential counter (`take_id`), so a bundle made under generation G
+    /// carries one-time ids above G's `spk_id`; a key below every kept `spk_id` belongs to a
+    /// bundle naming a dropped generation, whose messages fail the `spk_id` lookup in
+    /// `verify_initial` before the one-time key is read.
+    fn drop_unreachable_one_time_keys(&mut self) {
+        let Some(oldest) = self.generations.iter().map(|g| g.spk_id).min() else {
+            return;
+        };
+        self.one_time_ec = self.one_time_ec.split_off(&oldest);
+        self.one_time_pq = self.one_time_pq.split_off(&oldest);
     }
 
     /// True when the current generation's replay set is full: last-resort-only messages are
@@ -988,6 +1008,57 @@ mod tests {
         p.assert_rejected_unchanged(&m, "forgotten generation");
         let (_s, m) = p.message(false)?;
         p.bob.accept(&m)?;
+        Ok(())
+    }
+
+    #[test]
+    fn dropping_a_generation_deletes_its_unused_one_time_keys() -> Result<(), Error> {
+        let mut p = pair(0x1A)?;
+        // All but one of the one-time budget under the first generation; none is used.
+        for _ in 0..MAX_ONE_TIME_KEYS / 100 {
+            p.bob.bundles(&mut p.brng, 100)?;
+        }
+        p.bob.bundles(&mut p.brng, MAX_ONE_TIME_KEYS % 100 - 1)?;
+        p.bob.rotate_signed_prekeys(&mut p.brng)?;
+        // The last one, made under the second generation, which the eviction below keeps.
+        let kept = p.bundle(true)?;
+        assert_eq!(p.bob.one_time_ec.len(), MAX_ONE_TIME_KEYS);
+        assert_eq!(
+            p.bob.bundles(&mut p.brng, 1).map(|_| ()),
+            Err(Error::InvalidParameter)
+        );
+        // Two more rotations keep the first generation, so its keys stay.
+        for _ in 0..2 {
+            p.bob.rotate_signed_prekeys(&mut p.brng)?;
+        }
+        assert_eq!(p.bob.one_time_ec.len(), MAX_ONE_TIME_KEYS);
+        assert_eq!(p.bob.one_time_pq.len(), MAX_ONE_TIME_KEYS);
+        // The fourth rotation evicts the first generation and its 2047 unused keys.
+        p.bob.rotate_signed_prekeys(&mut p.brng)?;
+        assert_eq!(p.bob.generations.len(), super::MAX_GENERATIONS);
+        assert_eq!(p.bob.one_time_ec.len(), 1);
+        assert_eq!(p.bob.one_time_pq.len(), 1);
+        assert_eq!(p.bob.bundles(&mut p.brng, 100)?.len(), 100);
+        let (_s, m) = p.initiate(&kept, b"kept")?;
+        assert_eq!(p.bob.accept(&m)?.plaintext.expose_secret(), b"kept");
+        assert_eq!(p.bob.one_time_ec.len(), 100);
+        Ok(())
+    }
+
+    #[test]
+    fn forget_deletes_older_one_time_keys_and_keeps_current_ones() -> Result<(), Error> {
+        let mut p = pair(0x1B)?;
+        let old = p.bundle(true)?;
+        p.bob.rotate_signed_prekeys(&mut p.brng)?;
+        let current = p.bundle(true)?;
+        p.bob.forget_previous_signed_prekeys();
+        assert_eq!(p.bob.one_time_ec.len(), 1);
+        assert_eq!(p.bob.one_time_pq.len(), 1);
+        let (_s, m) = p.initiate(&old, b"old")?;
+        p.assert_rejected_unchanged(&m, "forgotten generation");
+        let (_s, m) = p.initiate(&current, b"current")?;
+        assert_eq!(p.bob.accept(&m)?.plaintext.expose_secret(), b"current");
+        assert!(p.bob.one_time_ec.is_empty() && p.bob.one_time_pq.is_empty());
         Ok(())
     }
 
