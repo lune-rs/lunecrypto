@@ -17,8 +17,22 @@
 )]
 pub(crate) mod provider;
 
+// The D86 store; the Client and Group API (M6 step 5) and the envelopes use it.
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the Client and Group API (M6 step 5) uses the store"
+    )
+)]
+pub(crate) mod storage;
+
 #[cfg(feature = "upstream-harness")]
 pub(crate) mod upstream_harness;
 
 #[cfg(test)]
 mod provider_tests;
+
+// The envelope tests build real openmls state, so they live where openmls may be named.
+#[cfg(test)]
+mod envelope_tests;

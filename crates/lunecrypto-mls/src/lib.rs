@@ -29,6 +29,15 @@
 //! assert_eq!(SuiteId::MLS_ENVELOPE_V1.to_be_bytes(), [0x00, 0x05]);
 //! ```
 
+// Until the Client and Group API (M6 step 5) uses them, only the tests reach the envelopes.
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the Client and Group API (M6 step 5) uses the envelopes"
+    )
+)]
+mod envelope;
 mod openmls;
 
 /// The provider of `scripts/mls-upstream-check.sh` (D100), outside the gate. Not an API:
