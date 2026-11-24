@@ -30,3 +30,9 @@
 //! ```
 
 mod openmls;
+
+/// The provider of `scripts/mls-upstream-check.sh` (D100), outside the gate. Not an API:
+/// only the harness feature, which no workspace crate enables, makes it exist.
+#[cfg(feature = "upstream-harness")]
+#[doc(hidden)]
+pub use crate::openmls::upstream_harness::HarnessProvider;

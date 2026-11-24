@@ -393,3 +393,23 @@ url = "https://raw.githubusercontent.com/rozbb/rust-hpke/7992688f3fa03fc2d26cd6a
 commit = "7992688f3fa03fc2d26cd6a7e2363b51481d229a"
 sha256 = "a84d077b0e89c9322485227b8ab5b3c7b7733add58d53124212013865d30b025"
 license = "Apache-2.0 (licence text)"
+
+# MLS crypto-basics (M6 step 3, D99 rev 2, Q40): openmls v0.9.2's copy, the file the pinned
+# openmls passes, under openmls's MIT licence. The vectors originate from
+# mlswg/mls-implementations (which states no licence). Only this file is vendored: it is the
+# only MLS vector file the gate reads (through the provider, `lunecrypto-mls`).
+[[file]]
+path = "mlswg/crypto-basics.json"
+source = "openmls"
+url = "https://raw.githubusercontent.com/openmls/openmls/8a8f83b4b61fc45f28facec25e914992b3465de6/openmls/test_vectors/crypto-basics.json"
+commit = "8a8f83b4b61fc45f28facec25e914992b3465de6"
+sha256 = "e42d1ad35b6b863ae5f23093515e34abc24d8008c55336fd978c35fbcf7f9572"
+license = "MIT (openmls; vectors originate from mlswg/mls-implementations)"
+
+[[file]]
+path = "mlswg/LICENSE"
+source = "openmls"
+url = "https://raw.githubusercontent.com/openmls/openmls/8a8f83b4b61fc45f28facec25e914992b3465de6/LICENSE"
+commit = "8a8f83b4b61fc45f28facec25e914992b3465de6"
+sha256 = "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+license = "MIT (licence text)"

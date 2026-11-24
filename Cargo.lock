@@ -656,6 +656,7 @@ dependencies = [
 name = "lunecrypto-mls"
 version = "0.0.0"
 dependencies = [
+ "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
  "lunecrypto-testkit",
  "openmls",

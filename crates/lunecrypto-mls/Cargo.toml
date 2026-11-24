@@ -28,11 +28,14 @@ openmls = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
 lunecrypto-testkit.workspace = true
+# The provider tests run over the real backend (`RustCryptoMls`); dev-only, so the library
+# still depends on core alone (as lunecrypto-session).
+lunecrypto-backend-rustcrypto.workspace = true
 
 # `upstream-harness` (D100): a non-default feature that makes the provider reachable for
 # `scripts/mls-upstream-check.sh`, outside the gate. It adds no dependency. No workspace crate
-# may enable it: `cargo xtask boundaries` fails if any workspace graph does. Step 3 fills the
-# module it gates.
+# may enable it: `cargo xtask boundaries` fails if any workspace graph does. It gates the
+# module `openmls::upstream_harness` and its one root re-export, `HarnessProvider`.
 [features]
 upstream-harness = []
 

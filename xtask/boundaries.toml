@@ -72,7 +72,7 @@ dev_deps = ["lunecrypto-testkit", "lunecrypto-backend-rustcrypto"]
 [[member]]
 name = "lunecrypto-mls"
 deps = ["lunecrypto-core"]
-dev_deps = ["lunecrypto-testkit"]
+dev_deps = ["lunecrypto-testkit", "lunecrypto-backend-rustcrypto"]
 
 [[member]]
 name = "lunecrypto"
