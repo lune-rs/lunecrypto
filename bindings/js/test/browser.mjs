@@ -80,7 +80,7 @@ try {
   const result = await page.evaluate(() => globalThis.__result);
   const failed = result.checks.filter((c) => !c.ok).map((c) => c.name);
   if (result.error) failure = `page error: ${result.error}`;
-  else if (result.checks.length !== 6) failure = `expected 6 checks, ran ${result.checks.length}`;
+  else if (result.checks.length !== 7) failure = `expected 7 checks, ran ${result.checks.length}`;
   else if (failed.length) failure = `failed: ${failed.join(', ')}`;
   else if (!result.vectors || result.vectors.total !== expectedCases || result.vectors.ran !== expectedCases || expectedCases === 0) {
     failure = `vector cases: the page ran ${result.vectors?.ran} of ${result.vectors?.total}, the file has ${expectedCases} for ${browserOps.join(', ')}`;
