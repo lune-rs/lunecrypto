@@ -31,6 +31,12 @@
 //!
 //! The scan is lexical and includes comments on purpose: a vendor named in a comment outside
 //! its module is a boundary leak for a reader too.
+//!
+//! Feature rules (M5, D25 B): [`check_features`] reads `cargo tree --workspace --locked -e
+//! features --target all -i <crate>` for each `[[feature_rule]]` row and checks that only the
+//! row's `allowed` features of the crate are on (`feature_not_allowed`), that each of them is
+//! enabled only through the row's owner crate (`feature_owner`), and that every `required`
+//! feature is present (an absent one is an error, never a pass).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -72,6 +78,10 @@ pub enum Kind {
     ModuleShadowsVendor,
     /// A `#[path = ".."]` attribute in a crate that owns a vendor.
     PathAttribute,
+    /// A vendor feature that is on although its feature rule does not allow it.
+    FeatureNotAllowed,
+    /// An allowed vendor feature that a crate other than the rule's owner enables.
+    FeatureOwner,
 }
 
 impl Kind {
@@ -93,6 +103,8 @@ impl Kind {
             Self::VendorOutsideModule => "vendor_outside_module",
             Self::ModuleShadowsVendor => "module_shadows_vendor",
             Self::PathAttribute => "path_attribute",
+            Self::FeatureNotAllowed => "feature_not_allowed",
+            Self::FeatureOwner => "feature_owner",
         }
     }
 }
@@ -129,6 +141,22 @@ pub struct Table {
     lint_exceptions: Vec<String>,
     #[serde(default)]
     ffi: Option<FfiRow>,
+    #[serde(default)]
+    feature_rule: Vec<FeatureRow>,
+}
+
+/// A feature rule: which features of `crate` may be on, and through whom.
+#[derive(Debug, Deserialize)]
+struct FeatureRow {
+    #[serde(rename = "crate")]
+    krate: String,
+    /// The only workspace crate that may enable an allowed feature.
+    owner: String,
+    /// Every feature of `crate` that may be on; any other feature that is on is a violation.
+    allowed: Vec<String>,
+    /// Features that must appear in the tree (the owner enables them), or the check cannot
+    /// have read the right thing.
+    required: Vec<String>,
 }
 
 /// The D15 exception: which crate may contain `unsafe`, where, and how its lint table
@@ -183,6 +211,13 @@ impl Table {
         names
     }
 
+    /// The crates that have a `[[feature_rule]]` row, in table order: the ones whose
+    /// `cargo tree -e features` output [`check_features`] reads.
+    #[must_use]
+    pub fn feature_rule_crates(&self) -> Vec<String> {
+        self.feature_rule.iter().map(|r| r.krate.clone()).collect()
+    }
+
     /// Parses the table text. An empty table is an error.
     ///
     /// # Errors
@@ -200,6 +235,14 @@ impl Table {
             if ffi_crate != Some(excepted.as_str()) {
                 return Err(format!(
                     "boundary table: `{excepted}` is a lint exception but has no matching [ffi] section"
+                ));
+            }
+        }
+        for rule in &table.feature_rule {
+            if let Some(missing) = rule.required.iter().find(|f| !rule.allowed.contains(f)) {
+                return Err(format!(
+                    "boundary table: the feature rule for `{}` requires `{missing}`, which it does not allow",
+                    rule.krate
                 ));
             }
         }
@@ -871,6 +914,166 @@ fn check_sources(
         }
     }
     Ok(())
+}
+
+/// The lines of `cargo tree` output as `(depth, text)`: the depth is the number of 4-column
+/// indentation steps (`├── `, `│   `), the text is what follows the tree glyphs.
+fn tree_lines(tree: &str) -> Vec<(usize, &str)> {
+    tree.lines()
+        .filter_map(|line| {
+            let text = line.trim_start_matches(['│', '├', '└', '─', ' ']);
+            if text.is_empty() {
+                return None;
+            }
+            let prefix = line.chars().count() - text.chars().count();
+            Some((prefix / 4, text))
+        })
+        .collect()
+}
+
+/// Checks the feature rule of `krate` against the output of `cargo tree --workspace --locked
+/// -e features --target all -i <krate>` (see [`run_cargo_tree_features`]).
+///
+/// Depth 0 is the crate, depth 1 each feature that is on, depth 2 whoever enables it. A
+/// feature that the rule does not allow is a `feature_not_allowed`; an allowed feature
+/// enabled through a crate other than the rule's owner is a `feature_owner`. A feature of the
+/// crate itself that implies another one is not an owner (it is reported on its own line).
+///
+/// # Errors
+///
+/// A message if `krate` has no rule, the output is empty or not shaped like the tree of that
+/// crate, or a `required` feature is absent (the tree then is not the workspace's).
+pub fn check_features(table: &Table, krate: &str, tree: &str) -> Result<Vec<Violation>, String> {
+    let rule = table
+        .feature_rule
+        .iter()
+        .find(|r| r.krate == krate)
+        .ok_or_else(|| format!("no [[feature_rule]] row for `{krate}`"))?;
+    let lines = tree_lines(tree);
+    if lines.first().is_none_or(|(depth, _)| *depth != 0) {
+        return Err(format!(
+            "the feature tree of `{krate}` is empty or does not start at the crate"
+        ));
+    }
+    let root = format!("{krate} v");
+    let feature_node = format!("{krate} feature \"");
+    let mut present: BTreeSet<String> = BTreeSet::new();
+    let mut violations: BTreeSet<Violation> = BTreeSet::new();
+    let mut current: Option<String> = None;
+    for (depth, text) in lines {
+        match depth {
+            0 => {
+                if !text.starts_with(&root) {
+                    return Err(format!(
+                        "the feature tree of `{krate}` has an unexpected root line `{text}`"
+                    ));
+                }
+                current = None;
+            }
+            1 => {
+                let feature = text
+                    .strip_prefix(&feature_node)
+                    .and_then(|rest| rest.split('"').next())
+                    .ok_or_else(|| {
+                        format!("the feature tree of `{krate}` has an unexpected line `{text}`")
+                    })?;
+                present.insert(feature.to_string());
+                if !rule.allowed.iter().any(|a| a == feature) {
+                    violations.insert(Violation {
+                        kind: Kind::FeatureNotAllowed,
+                        krate: krate.to_string(),
+                        detail: format!(
+                            "feature `{feature}` is on (allowed: {})",
+                            rule.allowed.join(", ")
+                        ),
+                    });
+                }
+                current = Some(feature.to_string());
+            }
+            2 => {
+                // A feature of the crate itself that implies this one is reported as its own
+                // line (it is not allowed either), so only other crates are owners here.
+                let dependent = text.split_whitespace().next().unwrap_or_default();
+                if let Some(feature) = &current
+                    && rule.allowed.contains(feature)
+                    && dependent != rule.owner
+                    && dependent != krate
+                {
+                    violations.insert(Violation {
+                        kind: Kind::FeatureOwner,
+                        krate: dependent.to_string(),
+                        detail: format!(
+                            "{krate} feature `{feature}` is enabled through it; only {} may",
+                            rule.owner
+                        ),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    for required in &rule.required {
+        if !present.contains(required) {
+            return Err(format!(
+                "the feature tree of `{krate}` has no `{required}` feature: it is not the workspace's tree (the check read nothing)"
+            ));
+        }
+    }
+    Ok(violations.into_iter().collect())
+}
+
+/// Runs [`check_features`] for every `[[feature_rule]]` row against the real workspace in
+/// `dir`.
+///
+/// # Errors
+///
+/// A message if the table has no feature rule (the check would otherwise pass by checking
+/// nothing), or if `cargo tree` or [`check_features`] fails.
+pub fn check_workspace_features(table: &Table, dir: &Path) -> Result<Vec<Violation>, String> {
+    let crates = table.feature_rule_crates();
+    if crates.is_empty() {
+        return Err("boundary table: it has no [[feature_rule]] rows".to_string());
+    }
+    let mut violations = Vec::new();
+    for krate in crates {
+        let tree = run_cargo_tree_features(dir, &krate)?;
+        violations.extend(check_features(table, &krate, &tree)?);
+    }
+    Ok(violations)
+}
+
+/// Runs `cargo tree --workspace --locked -e features --target all -i <krate>` in `dir`.
+///
+/// # Errors
+///
+/// A message if the command cannot run or exits non-zero.
+pub fn run_cargo_tree_features(dir: &Path, krate: &str) -> Result<String, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = std::process::Command::new(cargo)
+        .args([
+            "tree",
+            "--workspace",
+            "--locked",
+            "--charset",
+            "utf8",
+            "-e",
+            "features",
+            "--target",
+            "all",
+            "-i",
+            krate,
+        ])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| format!("cannot run cargo tree: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo tree failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|e| format!("cargo tree output is not UTF-8: {e}"))
 }
 
 /// Runs `cargo metadata --format-version 1 --locked` in `dir` and returns its output.

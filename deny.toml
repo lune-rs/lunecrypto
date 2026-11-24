@@ -20,13 +20,15 @@ wildcards = "deny"
 # Workspace path dependencies carry no version and would count as wildcards otherwise.
 allow-wildcard-paths = true
 # POLICY: `skip` holds only exact-version entries, each with a reason. A skip for a
-# cryptographic crate needs a user-approved row in the repository DECISIONS. Planned
-# exception: D23's `hpke@0.14.1` skip in M5, one more line here, e.g.
-# `{ crate = "hpke@0.14.1", reason = "..." }`. D48 (user-approved, Q21): `syn@2.0.119` is
-# a build-time macro dependency, not a cryptographic crate. The exact version makes a
-# lockfile bump fail the gate visibly instead of widening the skip.
+# cryptographic crate needs a user-approved row in the repository DECISIONS. D23 (hpke@0.14.1,
+# active since M5 step 1): vodozemac 0.11.2 pins hpke 0.14.1 while lunecrypto's sealed box uses
+# hpke 0.15.1, the same generation as the rest of the tree; DECISIONS D23 and the security page
+# say so. D48 (user-approved, Q21): `syn@2.0.119` is a build-time macro dependency, not a
+# cryptographic crate. The exact version makes a lockfile bump fail the gate visibly instead
+# of widening the skip.
 skip = [
     { crate = "syn@2.0.119", reason = "D48: curve25519-dalek 5.0.0 pulls the proc-macro curve25519-dalek-derive 0.1.1 (its latest release), which depends on syn 2 on x86_64; serde_derive, wasm-bindgen and xtask use syn 3. Build-time macro dependency, not a cryptographic crate." },
+    { crate = "hpke@0.14.1", reason = "vodozemac 0.11.2 transitive (D23): its pinned hpke generation differs from the sealed box's hpke 0.15.1; neither can move without a vodozemac release." },
 ]
 
 [sources]

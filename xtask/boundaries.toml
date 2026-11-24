@@ -4,8 +4,8 @@
 #
 # Fail closed: every workspace member needs a `[[member]]` row, and every dependency of a
 # member must match a row below. A row for a crate that is absent from the workspace is
-# vacuous (session and mls do not exist yet). M5 and M6 add rows only; the
-# checker's logic does not change for them.
+# vacuous (mls does not exist yet). M6 adds rows only; the checker's logic does not change
+# for it. M5 step 1 added the one logic extension: `[[feature_rule]]` (below).
 #
 # Names are package names (`aes-gcm`, not `aes_gcm`). A trailing `*` matches any suffix.
 
@@ -174,7 +174,8 @@ crate = "hpke"
 owner = "lunecrypto-backend-rustcrypto"
 module = "sealed::hpke_xwing"
 
-# Rows for crates that do not exist yet (M5, M6): vacuous until the owner appears.
+# Rows for crates that do not exist yet (M6): vacuous until the owner appears. The vodozemac
+# row is live since M5 step 1 (`lunecrypto-session` exists; its `olm` module is the only place).
 
 [[vendor]]
 crate = "vodozemac"
@@ -192,6 +193,22 @@ module = "openmls"
 crate = "openmls_traits"
 owner = "lunecrypto-mls"
 module = "openmls"
+
+# ---- Feature rules (M5 step 1) -------------------------------------------------------
+# `cargo xtask boundaries` reads `cargo tree --workspace --locked -e features --target all
+# -i <crate>` for each row. Only the `allowed` features of the crate may be on, each only
+# through `owner`; every `required` feature must be present (an absent one is an error, so a
+# tree that read nothing is not a pass). For vodozemac: `low-level-api` is the hazmat
+# constructor the PQXDH composition needs (D25 B); `wasm_js` is getrandom's browser backend on
+# wasm32. Off by omission, and failing if enabled: `libolm-compat`, `precomputed-tables`,
+# `insecure-pk-encryption`, and `experimental-session-config` (D67 chose Olm `version_1`; a
+# change to `version_2` is a plan revision that adds it to `allowed`).
+
+[[feature_rule]]
+crate = "vodozemac"
+owner = "lunecrypto-session"
+allowed = ["low-level-api", "wasm_js"]
+required = ["low-level-api", "wasm_js"]
 
 # ---- Support crates (not cryptographic algorithms; used by the cores and the facade) -----
 
@@ -212,6 +229,14 @@ owners = ["lunecrypto-wasm"]
 crate = "js-sys"
 owners = ["lunecrypto-wasm"]
 
+# JSON for the session pickle (M5, D74): vodozemac's `SessionPickle` is serde, and the session
+# crate stores it as length-prefixed serde_json bytes. Not a cryptographic algorithm. xtask and
+# the testkit read JSON files too; a crate in this table is not also in `[[tooling]]` (the
+# checker looks a dependency up in `[[support]]` first), so their owners are listed here.
+[[support]]
+crate = "serde_json"
+owners = ["lunecrypto-session", "xtask", "lunecrypto-testkit"]
+
 # ---- Tooling crates (non-cryptographic; xtask and the testkit only) ---------------------
 
 [[tooling]]
@@ -228,10 +253,6 @@ owners = ["xtask"]
 
 [[tooling]]
 crate = "serde"
-owners = ["xtask", "lunecrypto-testkit"]
-
-[[tooling]]
-crate = "serde_json"
 owners = ["xtask", "lunecrypto-testkit"]
 
 [[tooling]]

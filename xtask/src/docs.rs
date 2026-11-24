@@ -12,8 +12,8 @@
 //! - (d) an example file is missing, or not registered as an `[[example]]` of the facade;
 //! - (e) the dependency table of `docs/guide/security.md` disagrees with
 //!   `cargo metadata --locked`: every vendor or support crate of the boundary table that is
-//!   present needs a row marked `in use` with its exact resolved version, and every `in use`
-//!   row must be present;
+//!   present needs a row marked `in use` with its exact resolved version (one row per version
+//!   when it resolves to several, D23), and every `in use` row must be present;
 //! - (f): the binding surfaces (D64): every name a task lists for C, Go or TypeScript exists in
 //!   the committed header, the Go sources or the committed `.d.ts`; every name those surfaces
 //!   export is in some task or under `[advanced]`; every `lc_*` function of the header has
@@ -746,10 +746,15 @@ fn check_security(
     for (name, version) in metadata.resolved_versions() {
         resolved.entry(name).or_default().insert(version);
     }
+    // One row per crate and version: a crate may be in the graph at two versions (D23's
+    // hpke), each with its own row.
     let mut seen = BTreeSet::new();
     for row in &rows {
-        if !seen.insert(row.name.as_str()) {
-            problems.push(format!("{SECURITY}: `{}` has two rows", row.name));
+        if !seen.insert((row.name.as_str(), row.version.as_str())) {
+            problems.push(format!(
+                "{SECURITY}: `{}` has two rows for {}",
+                row.name, row.version
+            ));
         }
         if row.status != "in use" && !row.status.starts_with("planned (") {
             problems.push(format!(
@@ -782,10 +787,26 @@ fn check_security(
             continue;
         };
         if versions.len() > 1 {
-            problems.push(format!(
-                "{SECURITY}: `{name}` resolves to several versions ({}); the page lists one",
-                versions.iter().cloned().collect::<Vec<_>>().join(", ")
-            ));
+            // Several versions are allowed only where every one has its own `in use` row.
+            let unlisted: Vec<&String> = versions
+                .iter()
+                .filter(|v| {
+                    !rows
+                        .iter()
+                        .any(|r| r.name == name && &r.version == *v && r.status == "in use")
+                })
+                .collect();
+            if !unlisted.is_empty() {
+                problems.push(format!(
+                    "{SECURITY}: `{name}` resolves to several versions ({}); the page needs one `in use` row per version, missing {}",
+                    versions.iter().cloned().collect::<Vec<_>>().join(", "),
+                    unlisted
+                        .iter()
+                        .map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
             continue;
         }
         match rows.iter().find(|r| r.name == name) {

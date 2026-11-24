@@ -210,6 +210,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0001` | XChaCha20-Poly1305 AEAD | AEAD box v1 |
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
+| `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
 
-M2 adds no id: its algorithms have no lunecrypto format. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5; their layouts are written down in this page with the session code and stay 0.x until the M7 freeze. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.

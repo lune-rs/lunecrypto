@@ -38,12 +38,15 @@ reported by crates.io for that version.
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
+| `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README was not read separately. Not verified elsewhere. | in use |
+| `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-24). The audit report was not read, so its date, version and scope are not verified; the `low-level-api` constructor lunecrypto uses is not shown to be covered by it. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | JavaScript interop for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.2.130, read 2026-11-24). Not verified elsewhere. | in use |
 | `js-sys` | 0.3.107 | MIT OR Apache-2.0 | JavaScript built-in types (`Uint8Array`, `Error`) for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.3.107, read 2026-11-24). Not verified elsewhere. | in use |
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-21). | in use |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`, also tooling in `xtask` and the testkit); not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.154, read 2026-11-24). Not verified elsewhere. | in use |
 <!-- deps-table:end -->
 
 The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This brings in `hpke`'s DHKEM(X25519) code, which lunecrypto does not expose, plus `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suite does not use).
@@ -183,13 +186,13 @@ version and scope are not verified. The `low-level-api` constructors that this c
 uses (`Session::from_root_key_material`; `from_root_key_material_inbound` is listed under
 "Unreleased" in https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-21) postdate the 2022 audit
 (roadmap assumption, the report's date was taken from its title only: not verified), so they
-are not shown to be covered by it. vodozemac is not a dependency yet (milestone M5); this
-section says what the exception will cover.
+are not shown to be covered by it. vodozemac 0.11.2 is a dependency of `lunecrypto-session`
+since milestone M5 step 1 (row above); no session API is public yet.
 
 ## Duplicate hpke (D23)
 
-vodozemac 0.11.2 depends on `hpke` 0.14.1 while lunecrypto pins `hpke` 0.15.1. When vodozemac
-is added (M5), `deny.toml` gets one `bans.skip` entry for `hpke@0.14.1`, as vodozemac's
-transitive dependency only; advisory and license checks still run on both versions. The skip is
-dropped when the vodozemac release that M5 pins depends on `hpke` 0.15. Until then `deny.toml`
-has no skip.
+vodozemac 0.11.2 depends on `hpke` 0.14.1 while lunecrypto pins `hpke` 0.15.1, so two versions
+of `hpke` are in the graph (one row each in the table above). `deny.toml` has one `bans.skip`
+entry for `hpke@0.14.1`, as vodozemac's transitive dependency only; advisory and license checks
+still run on both versions. The skip is dropped when the vodozemac release that lunecrypto pins
+depends on `hpke` 0.15. lunecrypto never calls vodozemac's HPKE module.

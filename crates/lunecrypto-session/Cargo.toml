@@ -1,0 +1,30 @@
+[package]
+name = "lunecrypto-session"
+version = "0.0.0"
+description = "lunecrypto sessions: PQXDH key agreement composed from lunecrypto's primitives, feeding the Olm Double Ratchet (M5, D12 exception)."
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+license.workspace = true
+
+# Depends on lunecrypto-core only (C1): a backend arrives as core-trait implementations from
+# the caller, and the facade alone picks one. The ratchet is vodozemac, named only in `olm`
+# (boundaries.toml). `low-level-api` is the hazmat constructor the PQXDH composition needs
+# (D25 B); no other vodozemac feature is on (`xtask boundaries` checks the feature tree).
+[dependencies]
+lunecrypto-core.workspace = true
+vodozemac = { workspace = true, features = ["low-level-api"] }
+zeroize = { workspace = true, features = ["alloc"] }
+subtle.workspace = true
+serde_json.workspace = true
+
+# vodozemac draws its ratchet keys from the operating system through getrandom 0.4, which on
+# wasm32-unknown-unknown needs the `wasm_js` feature (same target gate as the backend).
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+vodozemac = { workspace = true, features = ["wasm_js"] }
+
+[dev-dependencies]
+lunecrypto-testkit.workspace = true
+
+[lints]
+workspace = true

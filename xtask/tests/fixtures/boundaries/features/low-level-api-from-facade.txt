@@ -1,0 +1,36 @@
+vodozemac v0.11.2
+├── vodozemac feature "low-level-api"
+│   ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto)
+│   │   ├── lunecrypto feature "default" (command-line)
+│   │   │   ├── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi)
+│   │   │   │   └── lunecrypto-ffi feature "default" (command-line)
+│   │   │   ├── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit)
+│   │   │   │   └── lunecrypto-testkit feature "default" (command-line)
+│   │   │   │       [dev-dependencies]
+│   │   │   │       ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│   │   │   │       ├── lunecrypto-backend-rustcrypto v0.0.0 (/fixture/crates/lunecrypto-backend-rustcrypto)
+│   │   │   │       │   └── lunecrypto-backend-rustcrypto feature "default" (command-line)
+│   │   │   │       │       ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│   │   │   │       │       └── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│   │   │   │       └── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session)
+│   │   │   │           └── lunecrypto-session feature "default" (command-line)
+│   │   │   │               └── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│   │   │   ├── lunecrypto-wasm v0.0.0 (/fixture/crates/lunecrypto-wasm)
+│   │   │   │   └── lunecrypto-wasm feature "default" (command-line)
+│   │   │   └── xtask v0.0.0 (/fixture/xtask)
+│   │   │       └── xtask feature "default" (command-line)
+│   │   │   [dev-dependencies]
+│   │   │   ├── lunecrypto-backend-rustcrypto v0.0.0 (/fixture/crates/lunecrypto-backend-rustcrypto) (*)
+│   │   │   └── lunecrypto-core v0.0.0 (/fixture/crates/lunecrypto-core)
+│   │   │       └── lunecrypto-core feature "default" (command-line)
+│   │   │           ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│   │   │           ├── lunecrypto-backend-rustcrypto v0.0.0 (/fixture/crates/lunecrypto-backend-rustcrypto) (*)
+│   │   │           ├── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session) (*)
+│   │   │           └── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│   │   └── lunecrypto feature "session"
+│   │       ├── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi) (*)
+│   │       ├── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│   │       └── lunecrypto-wasm v0.0.0 (/fixture/crates/lunecrypto-wasm) (*)
+│   └── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session) (*)
+└── vodozemac feature "wasm_js"
+    └── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session) (*)

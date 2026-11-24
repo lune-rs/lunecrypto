@@ -353,6 +353,27 @@ fn the_security_table_must_cover_the_dependency_graph() -> TestResult {
             .any(|p| p.contains("`zeroize` resolves to several versions")),
         "{problems:?}"
     );
+    // The same two versions with one `in use` row each pass (D23: hpke is in the graph twice);
+    // a second row for the same version is still a duplicate.
+    repo.edit(
+        "docs/guide/security.md",
+        "| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | zeroing | none stated | in use |",
+        "| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | zeroing | none stated | in use |\n| `zeroize` | 1.0.0 | Apache-2.0 OR MIT | zeroing | none stated | in use |",
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    repo.edit(
+        "docs/guide/security.md",
+        "| `zeroize` | 1.0.0 |",
+        "| `zeroize` | 1.9.2 |",
+    )?;
+    let problems = repo.generate_then_check()?;
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("`zeroize` has two rows for 1.9.2"))
+            && problems.iter().any(|p| p.contains("missing 1.0.0")),
+        "{problems:?}"
+    );
     let repo = Repo::new("status")?;
     repo.edit(
         "docs/guide/security.md",

@@ -12,7 +12,7 @@ use xtask::boundaries::{self, FsSources, Metadata, Table};
 use xtask::docs::{self, Mode};
 use xtask::{doc_contract, examples};
 
-const USAGE: &str = "usage: cargo xtask <subcommand>\n\n  vectors fetch    download the vendored test vectors (network only, not in the gate)\n  vectors verify   check the vendored vectors against vectors/manifest.toml (offline)\n  boundaries       check vendor and dependency boundaries against xtask/boundaries.toml\n  doc-contract     check the rustdoc contract of core, backend and the facade\n  docs [--check]   generate llms.txt, llms-full.txt, choose.md and errors.md; --check writes nothing\n  examples         run the example of every task in docs/api-index.toml";
+const USAGE: &str = "usage: cargo xtask <subcommand>\n\n  vectors fetch    download the vendored test vectors (network only, not in the gate)\n  vectors verify   check the vendored vectors against vectors/manifest.toml (offline)\n  boundaries       check vendor and dependency boundaries against xtask/boundaries.toml\n  doc-contract     check the rustdoc contract of core, backend, the facade and session\n  docs [--check]   generate llms.txt, llms-full.txt, choose.md and errors.md; --check writes nothing\n  examples         run the example of every task in docs/api-index.toml";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -61,7 +61,10 @@ fn run_boundaries() -> ExitCode {
         .and_then(|text| Table::parse(&text))
         .and_then(|table| {
             let metadata = Metadata::parse(&boundaries::run_cargo_metadata(&root)?)?;
-            boundaries::check(&metadata, &table, &FsSources::real())
+            let mut violations = boundaries::check(&metadata, &table, &FsSources::real())?;
+            violations.extend(boundaries::check_workspace_features(&table, &root)?);
+            violations.sort();
+            Ok(violations)
         });
     match outcome {
         Ok(violations) if violations.is_empty() => {
@@ -88,7 +91,7 @@ fn workspace_root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// `cargo xtask doc-contract`: the rustdoc contract over core, backend and the facade.
+/// `cargo xtask doc-contract`: the rustdoc contract over core, backend, the facade and session.
 fn run_doc_contract() -> ExitCode {
     let root = workspace_root();
     let mut findings = Vec::new();
@@ -96,6 +99,7 @@ fn run_doc_contract() -> ExitCode {
         "lunecrypto-core",
         "lunecrypto-backend-rustcrypto",
         "lunecrypto",
+        "lunecrypto-session",
     ] {
         let lib_rs = root.join("crates").join(krate).join("src/lib.rs");
         match doc_contract::check_crate(&lib_rs, &root) {

@@ -88,6 +88,20 @@ impl SuiteId {
     /// assert_eq!(SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.to_be_bytes(), [0x00, 0x03]);
     /// ```
     pub const SEALED_XWING_HKDFSHA256_CHACHA20POLY1305: Self = Self(0x0003);
+    /// `0x0004`: the session suite (PQXDH, D68): PQXDH with X25519, SHA-256 and ML-KEM-1024,
+    /// two-key identities (Ed25519 signing key and X25519 key), an XChaCha20-Poly1305 box for
+    /// the initial message, and the Olm v1 Double Ratchet of vodozemac 0.11.2 for the
+    /// messages after it. Every session object (bundle, initial message, normal message,
+    /// session and account envelope) names it in its header.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::wire::SuiteId;
+    ///
+    /// assert_eq!(SuiteId::SESSION_PQXDH_V1.to_be_bytes(), [0x00, 0x04]);
+    /// ```
+    pub const SESSION_PQXDH_V1: Self = Self(0x0004);
 
     /// The numeric id.
     ///
@@ -136,5 +150,23 @@ mod tests {
             SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.to_be_bytes(),
             [0x00, 0x03]
         );
+        assert_eq!(SuiteId::SESSION_PQXDH_V1.get(), 0x0004);
+        assert_eq!(SuiteId::SESSION_PQXDH_V1.to_be_bytes(), [0x00, 0x04]);
+    }
+
+    #[test]
+    fn ids_are_distinct() {
+        let ids = [
+            SuiteId::AEAD_XCHACHA20POLY1305,
+            SuiteId::AEAD_AES256GCM,
+            SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305,
+            SuiteId::SESSION_PQXDH_V1,
+        ];
+        for (i, a) in ids.iter().enumerate() {
+            assert_ne!(a.get(), 0, "0x0000 is never assigned");
+            for b in ids.iter().skip(i + 1) {
+                assert_ne!(a, b);
+            }
+        }
     }
 }
