@@ -260,8 +260,10 @@ The deviations from the specifications, each a decision of the milestone:
 - **The session pickle is vodozemac's JSON.** A different vodozemac version may not read it; the
   exact pin is part of the format.
 
-The bindings add no cryptography to this: C, Go and JavaScript call the same facade module, copy
-every byte input into a zeroizing buffer and every secret output from zeroizing types. What they
+The bindings add no cryptography to this: C, Go and JavaScript call the same facade module and
+copy every secret output from zeroizing types. Byte inputs differ: the JavaScript binding copies
+each one into a zeroizing buffer in wasm memory, while C and Go read the caller's buffer in place
+(the caller owns that memory and wipes it; see [bindings](bindings.md)). What they
 add is handle management (see [bindings](bindings.md)): a double free or a use after free in C is
 undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes made.
 
