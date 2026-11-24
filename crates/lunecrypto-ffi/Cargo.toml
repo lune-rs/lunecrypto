@@ -11,7 +11,7 @@ license.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-lunecrypto = { workspace = true, features = ["session"] }
+lunecrypto = { workspace = true, features = ["session", "mls"] }
 zeroize = { workspace = true, features = ["alloc"] }
 
 # D15: the one crate that may contain `unsafe`. The workspace table, with `unsafe_code`

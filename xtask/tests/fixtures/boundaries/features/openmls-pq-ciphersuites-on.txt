@@ -1,0 +1,47 @@
+openmls v0.9.2
+├── openmls feature "draft-ietf-mls-pq-ciphersuites"
+│   └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)
+│       └── lunecrypto-mls feature "default" (command-line)
+│           └── lunecrypto v0.0.0 (/fixture/crates/lunecrypto)
+│               ├── lunecrypto feature "default" (command-line)
+│               │   ├── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi)
+│               │   │   └── lunecrypto-ffi feature "default" (command-line)
+│               │   ├── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit)
+│               │   │   └── lunecrypto-testkit feature "default" (command-line)
+│               │   │       [dev-dependencies]
+│               │   │       ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│               │   │       ├── lunecrypto-backend-rustcrypto v0.0.0 (/fixture/crates/lunecrypto-backend-rustcrypto)
+│               │   │       │   └── lunecrypto-backend-rustcrypto feature "default" (command-line)
+│               │   │       │       ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│               │   │       │       └── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│               │   │       │       [dev-dependencies]
+│               │   │       │       └── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session)
+│               │   │       │           └── lunecrypto-session feature "default" (command-line)
+│               │   │       │               └── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│               │   │       ├── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls) (*)
+│               │   │       └── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session) (*)
+│               │   ├── lunecrypto-wasm v0.0.0 (/fixture/crates/lunecrypto-wasm)
+│               │   │   └── lunecrypto-wasm feature "default" (command-line)
+│               │   └── xtask v0.0.0 (/fixture/xtask)
+│               │       └── xtask feature "default" (command-line)
+│               │   [dev-dependencies]
+│               │   ├── lunecrypto-backend-rustcrypto v0.0.0 (/fixture/crates/lunecrypto-backend-rustcrypto) (*)
+│               │   └── lunecrypto-core v0.0.0 (/fixture/crates/lunecrypto-core)
+│               │       └── lunecrypto-core feature "default" (command-line)
+│               │           ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto) (*)
+│               │           ├── lunecrypto-backend-rustcrypto v0.0.0 (/fixture/crates/lunecrypto-backend-rustcrypto) (*)
+│               │           ├── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls) (*)
+│               │           ├── lunecrypto-session v0.0.0 (/fixture/crates/lunecrypto-session) (*)
+│               │           └── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│               ├── lunecrypto feature "mls"
+│               │   ├── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi) (*)
+│               │   ├── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│               │   └── lunecrypto-wasm v0.0.0 (/fixture/crates/lunecrypto-wasm) (*)
+│               └── lunecrypto feature "session"
+│                   ├── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi) (*)
+│                   ├── lunecrypto-testkit v0.0.0 (/fixture/crates/lunecrypto-testkit) (*)
+│                   └── lunecrypto-wasm v0.0.0 (/fixture/crates/lunecrypto-wasm) (*)
+├── openmls feature "getrandom"
+│   └── openmls feature "js"
+│       └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls) (*)
+└── openmls feature "js" (*)

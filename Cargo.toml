@@ -5,6 +5,7 @@ members = [
     "crates/lunecrypto-core",
     "crates/lunecrypto-backend-rustcrypto",
     "crates/lunecrypto-session",
+    "crates/lunecrypto-mls",
     "crates/lunecrypto-testkit",
     "crates/lunecrypto-ffi",
     "crates/lunecrypto-wasm",
@@ -43,6 +44,13 @@ hpke = { version = "=0.15.1", default-features = false }
 # M5 (D12, D25 B): the Olm Double Ratchet under the PQXDH composition of lunecrypto-session. A bump
 # is its own commit and re-runs the step-0 probes (the copied KDF_RK is valid for this version only).
 vodozemac = { version = "=0.11.2", default-features = false }
+# M6 (D84): MLS (RFC 9420) group state machine under lunecrypto-mls, over a provider built on
+# lunecrypto's own primitives (D14, D85). 0.9.2 carries the fixes for the three openmls advisories
+# of Oct 2026; 0.10 needs Rust 1.94 (D8). No default features, every draft feature off; `js`
+# (getrandom's browser backend) is enabled on wasm32 only, from lunecrypto-mls. A bump is its own
+# commit and re-runs scripts/mls-upstream-check.sh and the fixture imports.
+openmls = { version = "=0.9.2", default-features = false }
+openmls_traits = { version = "=0.6.0", default-features = false }
 
 # Binding glue (M4, D62): the JS interop crates, exact like the crypto pins. Neither is a
 # cryptographic dependency; they are already in Cargo.lock through getrandom's wasm_js.
@@ -62,6 +70,7 @@ lunecrypto = { path = "crates/lunecrypto" }
 lunecrypto-core = { path = "crates/lunecrypto-core" }
 lunecrypto-backend-rustcrypto = { path = "crates/lunecrypto-backend-rustcrypto" }
 lunecrypto-session = { path = "crates/lunecrypto-session" }
+lunecrypto-mls = { path = "crates/lunecrypto-mls" }
 lunecrypto-testkit = { path = "crates/lunecrypto-testkit" }
 
 [workspace.lints.rust]

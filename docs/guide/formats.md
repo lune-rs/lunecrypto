@@ -530,6 +530,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
+| `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
 
-M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. Id `0x0005` is assigned to the MLS state envelopes of M6; the layout is written with the envelopes (a later M6 step) and stays 0.x until the M7 freeze. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.

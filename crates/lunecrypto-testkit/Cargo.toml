@@ -10,7 +10,7 @@ license.workspace = true
 [dependencies]
 lunecrypto-core.workspace = true
 lunecrypto-backend-rustcrypto.workspace = true
-lunecrypto = { workspace = true, features = ["session"] }
+lunecrypto = { workspace = true, features = ["session", "mls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 hex.workspace = true
