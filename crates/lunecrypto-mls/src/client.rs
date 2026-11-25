@@ -77,6 +77,19 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Client<P, E> {
     }
 
     /// The application identity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, Group};
+    ///
+    /// let mut rng = OsRng;
+    /// let alice = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"alice")?;
+    /// let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// assert_eq!(alice.identity(), b"alice");
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub fn identity(&self) -> &[u8] {
         self.core.credentials().identity()
@@ -221,7 +234,25 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Client<P, E> {
     ///
     /// # Examples
     ///
-    /// See [`PendingJoin::accept`].
+    /// ```
+    /// # use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// # use lunecrypto_core::Error;
+    /// # use lunecrypto_mls::{Client, Group, Processed, TrustedKeyPackage, parse_key_package};
+    /// # type C = Client<RustCryptoMls, XChaCha20Poly1305>;
+    /// # let mut rng = OsRng;
+    /// # let alice = C::generate_with_rng(&mut rng, b"alice")?;
+    /// # let mut bob = C::generate_with_rng(&mut rng, b"bob")?;
+    /// # let (alice_fp, bob_fp) = (alice.fingerprint()?, bob.fingerprint()?);
+    /// # let kp = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// # let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// # let trusted = TrustedKeyPackage::verify(parse_key_package::<RustCryptoMls>(&kp)?, &bob_fp)?;
+    /// # let out = group.add_with_rng(&mut rng, &[trusted])?;
+    /// # group.confirm_commit()?;
+    /// # let welcome = out.welcome().ok_or(Error::Rejected)?;
+    /// # let mut pending = bob.join_with_rng(&mut rng, welcome)?;
+    /// assert_eq!(pending.inviter().identity(), b"alice");
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     pub fn join_with_rng(
         &self,
         rng: &mut (dyn Rng + Send),
@@ -283,9 +314,30 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Client<P, E> {
     /// [`Error::Rejected`] for every failure: wrong key, not a client envelope, any
     /// malformation (D88), never saying which.
     ///
+    /// # Security
+    ///
+    /// Opens key material, so the result holds private keys: keep the `key` and the envelope
+    /// away from logs. An old envelope used again resurrects old state; store only the latest.
+    ///
     /// # Examples
     ///
-    /// See [`Self::export_with_rng`].
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_core::Error;
+    /// use lunecrypto_core::aead::XChaCha20Poly1305Key;
+    /// use lunecrypto_mls::Client;
+    ///
+    /// type C = Client<RustCryptoMls, XChaCha20Poly1305>;
+    /// let mut rng = OsRng;
+    /// let key = XChaCha20Poly1305Key::from_bytes([7; 32]);
+    /// let alice = C::generate_with_rng(&mut rng, b"alice")?;
+    /// let envelope = alice.export_with_rng(&mut rng, &key)?;
+    /// assert_eq!(C::import(&key, &envelope)?.identity(), b"alice");
+    /// // A wrong key, and any modified byte, give `Rejected` and nothing more.
+    /// let other = XChaCha20Poly1305Key::from_bytes([8; 32]);
+    /// assert_eq!(C::import(&other, &envelope).err(), Some(Error::Rejected));
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     pub fn import(key: &XChaCha20Poly1305Key, envelope: &[u8]) -> Result<Self, Error> {
         let (fields, store) = envelope::decode::<E>(Kind::Client, envelope, key)?;
         let signing_key = Ed25519SigningKey::from_bytes(*fields.signing_seed.expose_secret());
@@ -307,6 +359,28 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Client<P, E> {
 /// [`TrustedKeyPackage::verify`](crate::TrustedKeyPackage::verify) gate. An application that
 /// wants the whole roster checked compares [`Self::members`] with its directory before
 /// accepting.
+///
+/// # Examples
+///
+/// ```
+/// # use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+/// # use lunecrypto_core::Error;
+/// # use lunecrypto_mls::{Client, Group, Processed, TrustedKeyPackage, parse_key_package};
+/// # type C = Client<RustCryptoMls, XChaCha20Poly1305>;
+/// # let mut rng = OsRng;
+/// # let alice = C::generate_with_rng(&mut rng, b"alice")?;
+/// # let mut bob = C::generate_with_rng(&mut rng, b"bob")?;
+/// # let (alice_fp, bob_fp) = (alice.fingerprint()?, bob.fingerprint()?);
+/// # let kp = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+/// # let mut group = Group::create_with_rng(&mut rng, &alice)?;
+/// # let trusted = TrustedKeyPackage::verify(parse_key_package::<RustCryptoMls>(&kp)?, &bob_fp)?;
+/// # let out = group.add_with_rng(&mut rng, &[trusted])?;
+/// # group.confirm_commit()?;
+/// # let welcome = out.welcome().ok_or(Error::Rejected)?;
+/// # let mut pending = bob.join_with_rng(&mut rng, welcome)?;
+/// assert_eq!(pending.members().len(), 2);
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct PendingJoin<P, E> {
     core: JoinCore,
     types: PhantomData<fn() -> (P, E)>,
@@ -320,12 +394,59 @@ impl<P, E> fmt::Debug for PendingJoin<P, E> {
 
 impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> PendingJoin<P, E> {
     /// The member who sent the Welcome (signed the group information).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// # use lunecrypto_core::Error;
+    /// # use lunecrypto_mls::{Client, Group, Processed, TrustedKeyPackage, parse_key_package};
+    /// # type C = Client<RustCryptoMls, XChaCha20Poly1305>;
+    /// # let mut rng = OsRng;
+    /// # let alice = C::generate_with_rng(&mut rng, b"alice")?;
+    /// # let mut bob = C::generate_with_rng(&mut rng, b"bob")?;
+    /// # let (alice_fp, bob_fp) = (alice.fingerprint()?, bob.fingerprint()?);
+    /// # let kp = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// # let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// # let trusted = TrustedKeyPackage::verify(parse_key_package::<RustCryptoMls>(&kp)?, &bob_fp)?;
+    /// # let out = group.add_with_rng(&mut rng, &[trusted])?;
+    /// # group.confirm_commit()?;
+    /// # let welcome = out.welcome().ok_or(Error::Rejected)?;
+    /// # let mut pending = bob.join_with_rng(&mut rng, welcome)?;
+    /// assert_eq!(pending.inviter().identity(), b"alice");
+    /// assert_eq!(pending.inviter().fingerprint(), alice_fp);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn inviter(&self) -> &Member {
         self.core.inviter()
     }
 
     /// Every member of the group, this client included.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// # use lunecrypto_core::Error;
+    /// # use lunecrypto_mls::{Client, Group, Processed, TrustedKeyPackage, parse_key_package};
+    /// # type C = Client<RustCryptoMls, XChaCha20Poly1305>;
+    /// # let mut rng = OsRng;
+    /// # let alice = C::generate_with_rng(&mut rng, b"alice")?;
+    /// # let mut bob = C::generate_with_rng(&mut rng, b"bob")?;
+    /// # let (alice_fp, bob_fp) = (alice.fingerprint()?, bob.fingerprint()?);
+    /// # let kp = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// # let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// # let trusted = TrustedKeyPackage::verify(parse_key_package::<RustCryptoMls>(&kp)?, &bob_fp)?;
+    /// # let out = group.add_with_rng(&mut rng, &[trusted])?;
+    /// # group.confirm_commit()?;
+    /// # let welcome = out.welcome().ok_or(Error::Rejected)?;
+    /// # let mut pending = bob.join_with_rng(&mut rng, welcome)?;
+    /// let mut identities: Vec<&[u8]> = pending.members().iter().map(|m| m.identity()).collect();
+    /// identities.sort();
+    /// assert_eq!(identities, [&b"alice"[..], &b"bob"[..]]);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub fn members(&self) -> &[Member] {
         self.core.members()

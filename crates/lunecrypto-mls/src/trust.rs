@@ -97,24 +97,77 @@ impl Member {
 
     /// The member's leaf index in the group's tree (0 in a [`KeyPackageInfo`], which is in no
     /// tree yet).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, Group};
+    ///
+    /// let mut rng = OsRng;
+    /// let alice = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"alice")?;
+    /// let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// let members = group.members()?;
+    /// assert_eq!(members[0].leaf_index(), group.leaf_index());
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn leaf_index(&self) -> u32 {
         self.leaf_index
     }
 
     /// The application identity of the member's Basic credential.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, Group};
+    ///
+    /// let mut rng = OsRng;
+    /// let alice = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"alice")?;
+    /// let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// assert_eq!(group.members()?[0].identity(), b"alice");
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub fn identity(&self) -> &[u8] {
         &self.identity
     }
 
     /// The member's Ed25519 signature public key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, Group};
+    ///
+    /// let mut rng = OsRng;
+    /// let alice = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"alice")?;
+    /// let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// assert_eq!(group.members()?[0].signature_key().len(), 32);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn signature_key(&self) -> &[u8; 32] {
         &self.signature_key
     }
 
     /// The member fingerprint (D91), to compare with the one learned out of band.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, Group};
+    ///
+    /// let mut rng = OsRng;
+    /// let alice = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"alice")?;
+    /// let mut group = Group::create_with_rng(&mut rng, &alice)?;
+    /// assert_eq!(group.members()?[0].fingerprint(), alice.fingerprint()?);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn fingerprint(&self) -> [u8; 32] {
         self.fingerprint
@@ -163,6 +216,20 @@ pub fn member_fingerprint<P: MlsPrimitives>(
 /// A key package that passed MLS validation (self-signature, lifetime, protocol version,
 /// supported suite), with the member it would add. Not yet trusted: pass it to
 /// [`TrustedKeyPackage::verify`] with the fingerprint learned out of band.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+/// use lunecrypto_mls::{Client, parse_key_package};
+///
+/// let mut rng = OsRng;
+/// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+/// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+/// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+/// assert_eq!(info.suite().id(), 0x0003);
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct KeyPackageInfo {
     key_package: ValidKeyPackage,
     member: Member,
@@ -171,30 +238,100 @@ pub struct KeyPackageInfo {
 
 impl KeyPackageInfo {
     /// The member the key package would add (its leaf index is 0 until added).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, parse_key_package};
+    ///
+    /// let mut rng = OsRng;
+    /// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+    /// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+    /// assert_eq!(info.member().leaf_index(), 0);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn member(&self) -> &Member {
         &self.member
     }
 
     /// The key package's application identity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, parse_key_package};
+    ///
+    /// let mut rng = OsRng;
+    /// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+    /// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+    /// assert_eq!(info.identity(), b"bob");
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub fn identity(&self) -> &[u8] {
         self.member.identity()
     }
 
     /// The key package's Ed25519 signature public key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, parse_key_package};
+    ///
+    /// let mut rng = OsRng;
+    /// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+    /// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+    /// assert_eq!(info.signature_key().len(), 32);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn signature_key(&self) -> &[u8; 32] {
         self.member.signature_key()
     }
 
     /// The key package's member fingerprint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, parse_key_package};
+    ///
+    /// let mut rng = OsRng;
+    /// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+    /// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+    /// assert_eq!(info.fingerprint(), bob.fingerprint()?);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn fingerprint(&self) -> [u8; 32] {
         self.member.fingerprint()
     }
 
     /// The key package's suite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, parse_key_package};
+    ///
+    /// let mut rng = OsRng;
+    /// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+    /// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+    /// assert_eq!(info.suite().id(), 0x0003);
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn suite(&self) -> Suite {
         self.suite
@@ -251,6 +388,22 @@ pub fn parse_key_package<P: MlsPrimitives>(bytes: &[u8]) -> Result<KeyPackageInf
 /// A key package whose fingerprint matched the one the caller learned out of band: the only
 /// input [`Group::add_with_rng`](crate::Group::add_with_rng) takes. [`Self::verify`] is its
 /// only constructor.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+/// use lunecrypto_mls::{Client, TrustedKeyPackage, parse_key_package};
+///
+/// let mut rng = OsRng;
+/// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+/// let expected = bob.fingerprint()?; // learned out of band in a real application
+/// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+/// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+/// let trusted = TrustedKeyPackage::verify(info, &expected)?;
+/// assert_eq!(trusted.member().identity(), b"bob");
+/// # Ok::<(), lunecrypto_core::Error>(())
+/// ```
 pub struct TrustedKeyPackage {
     key_package: ValidKeyPackage,
     member: Member,
@@ -292,6 +445,22 @@ impl TrustedKeyPackage {
     }
 
     /// The member it adds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls, XChaCha20Poly1305};
+    /// use lunecrypto_mls::{Client, TrustedKeyPackage, parse_key_package};
+    ///
+    /// let mut rng = OsRng;
+    /// let mut bob = Client::<RustCryptoMls, XChaCha20Poly1305>::generate_with_rng(&mut rng, b"bob")?;
+    /// let expected = bob.fingerprint()?; // learned out of band in a real application
+    /// let key_package = bob.key_packages_with_rng(&mut rng, 1)?.remove(0);
+    /// let info = parse_key_package::<RustCryptoMls>(&key_package)?;
+    /// let trusted = TrustedKeyPackage::verify(info, &expected)?;
+    /// assert_eq!(trusted.member().identity(), b"bob");
+    /// # Ok::<(), lunecrypto_core::Error>(())
+    /// ```
     #[must_use]
     pub const fn member(&self) -> &Member {
         &self.member
