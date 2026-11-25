@@ -21,6 +21,7 @@ import (
 	"lunecrypto/go/kex/x25519"
 	"lunecrypto/go/mac"
 	"lunecrypto/go/mac/hmacsha256"
+	"lunecrypto/go/mls"
 	"lunecrypto/go/password"
 	"lunecrypto/go/password/argon2id"
 	"lunecrypto/go/sealed"
@@ -150,4 +151,16 @@ var surface = map[string]any{
 	"session::Accepted":                     (*session.Accepted)(nil),
 	"session::identity_fingerprint":         session.IdentityFingerprint,
 	"session::message_session_id":           session.MessageSessionID,
+	"mls::Client":                           (*mls.Client)(nil),
+	"mls::Group":                            (*mls.Group)(nil),
+	"mls::PendingJoin":                      (*mls.PendingJoin)(nil),
+	"mls::KeyPackageInfo":                   (*mls.KeyPackageInfo)(nil),
+	"mls::TrustedKeyPackage":                (*mls.TrustedKeyPackage)(nil),
+	"mls::Member":                           (*mls.Member)(nil),
+	"mls::Outgoing":                         (*mls.Outgoing)(nil),
+	"mls::Suite":                            (*mls.Suite)(nil),
+	"mls::Processed":                        (*mls.Processed)(nil),
+	"mls::CommitView":                       (*mls.CommitView)(nil),
+	"mls::member_fingerprint":               mls.MemberFingerprint,
+	"mls::parse_key_package":                mls.ParseKeyPackage,
 }
