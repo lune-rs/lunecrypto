@@ -51,13 +51,17 @@ CACHE_DIRS = {
     "tmp": "TMPDIR",
 }
 
-REGISTRY_DOMAINS = [
-    "index.crates.io",
-    "static.crates.io",
-    "registry.npmjs.org",
-    "proxy.golang.org",
-    "sum.golang.org",
-]
+# A cell has no network at all (review S5): a registry that accepts uploads, or a Go proxy that
+# fetches unknown module paths from their origin, would be a channel for whatever a build script
+# could read. The seed pre-fetches every dependency the lockfiles name; a cell that needs another
+# one fails visibly, which is a signal about the docs, not a fault of the harness.
+OFFLINE_ENV = {
+    "CARGO_NET_OFFLINE": "true",
+    "GOPROXY": "off",
+    "GOSUMDB": "off",
+    "GOFLAGS": "-modcacherw",
+    "npm_config_offline": "true",
+}
 
 # The commands a cell may run (D103). With the sandbox's own auto-approval switched off these
 # are the only Bash commands the permission layer lets through; everything else is denied.
@@ -71,11 +75,25 @@ BASH_ALLOW = [
 # Tools a cell never has (no web, no sub-agents, no skills).
 TOOLS_DENY = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "NotebookEdit"]
 
-ENV_DROP = [
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_OAUTH_TOKEN",
-    "OPENAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN",
-]
+# The environment of a cell is built from nothing (review S1): these names from the runner's
+# environment, the `LC_*` locale variables, and what the runner sets itself. Everything else the
+# runner was started with (tokens, passwords, agent sockets, the API key) never reaches a cell,
+# its tools or the build scripts it runs.
+ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM")
+ENV_ALLOW_PREFIXES = ("LC_",)
+
+
+def base_env(source=None):
+    """The allow-listed part of an environment."""
+    source = os.environ if source is None else source
+    return {k: v for k, v in source.items() if k in ENV_ALLOW or k.startswith(ENV_ALLOW_PREFIXES)}
+
+
+def allowed_names(extra=()):
+    """Every variable name a cell's environment may hold, for the probe that lists them."""
+    names = set(ENV_ALLOW) | set(CACHE_DIRS.values()) | set(OFFLINE_ENV) | set(extra)
+    names |= {"GOENV", "GOTOOLCHAIN", "BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"}
+    return names
 
 
 class Abort(Exception):
@@ -126,8 +144,10 @@ def seed_dir(run_root):
 
 
 def seed_env(seed):
-    """The environment of the seed builds: the caches live in the seed, never in the home."""
-    env = {k: v for k, v in os.environ.items() if k not in ENV_DROP}
+    """The environment of the seed builds: the caches live in the seed, never in the home. The
+    seed has the network (it pre-fetches) but, like a cell, none of the runner's secrets: it runs
+    build scripts and install scripts of third-party packages."""
+    env = base_env()
     for sub, var in CACHE_DIRS.items():
         path = os.path.join(seed, "cache", sub)
         os.makedirs(path, exist_ok=True)
@@ -201,12 +221,12 @@ def extract_docs_item(repo, sha, item, docs):
 
 
 def cell_env(cell):
-    env = {k: v for k, v in os.environ.items() if k not in ENV_DROP}
+    env = base_env()
     for sub, var in CACHE_DIRS.items():
         env[var] = os.path.join(cell, ".cache", sub)
     env["GOENV"] = "off"
-    env["GOFLAGS"] = "-modcacherw"
     env["GOTOOLCHAIN"] = "local"
+    env.update(OFFLINE_ENV)
     # Cold builds take minutes; the Bash tool's own cap must not be the thing that stops one.
     env["BASH_DEFAULT_TIMEOUT_MS"] = "600000"
     env["BASH_MAX_TIMEOUT_MS"] = "600000"
@@ -240,9 +260,18 @@ def build_settings(cell, run_root, deny_roots, hooks=None):
     settings = {
         "sandbox": {
             "enabled": True,
+            # No Bash call may leave the sandbox, whatever the model asks (review S2): with the
+            # default (true) a rule-allowed command with `dangerouslyDisableSandbox` runs with
+            # the user's full rights.
+            "allowUnsandboxedCommands": False,
+            # A sandbox that cannot start stops the cell instead of running it unsandboxed (S3).
+            "failIfUnavailable": True,
             "autoAllowBashIfSandboxed": False,
-            "filesystem": {"denyRead": deny_read},
-            "network": {"allowedDomains": REGISTRY_DOMAINS, "strictAllowlist": True},
+            # Reads: the home areas and every directory the runner knows about. Writes: the
+            # agent's own directory and the stores under it (S4); the cell is not under it.
+            "filesystem": {"denyRead": deny_read, "denyWrite": ["~/.claude"]},
+            # No network: see OFFLINE_ENV (S5).
+            "network": {"allowedDomains": [], "strictAllowlist": True},
         },
         "permissions": {"allow": allow, "deny": deny},
     }
@@ -262,7 +291,18 @@ class Stop:
         self.reason = ""
 
 
-def claude_command(claude, model, prompt, settings, safe_mode=True, extra=()):
+def launch_ok(init):
+    """The launch guard: the subscription is the account and the sandbox is on."""
+    return init.get("apiKeySource") == "none" and init.get("sandbox_enabled") is True
+
+
+def launch_problem(init):
+    if init.get("apiKeySource") != "none":
+        return f"apiKeySource is {init.get('apiKeySource')!r}, not 'none'"
+    return f"sandbox_enabled is {init.get('sandbox_enabled')!r}, not True: the cell would run unsandboxed"
+
+
+def claude_command(claude, model, prompt, settings, safe_mode=True, extra=(), sources="project"):
     cmd = [claude, "-p", prompt]
     if safe_mode:
         cmd.append("--safe-mode")
@@ -274,17 +314,20 @@ def claude_command(claude, model, prompt, settings, safe_mode=True, extra=()):
         "--include-hook-events",
         "--permission-mode", "dontAsk",
         "--settings", json.dumps(settings),
+        # Not the user's settings (review S1, S4): their `env` block, their additional directories
+        # (the private store of agent docs) and their hooks stay out of a cell.
+        "--setting-sources", sources,
     ]
     cmd += list(extra)
     return cmd
 
 
-def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None):
+def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None, sources="project"):
     """Runs `claude -p` in `cell`; returns its record. Stops the run on a billed key."""
     if stop.event.is_set():
         raise Abort(stop.reason)
     settings = build_settings(cell, args.run_root, deny_roots, hooks)
-    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode)
+    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode, sources=sources)
     transcript = os.path.join(cell, "transcript.jsonl")
     times = os.path.join(cell, "transcript.times")
     # A cell run again (a probe repeats a step the agent skipped) keeps the earlier attempts.
@@ -318,10 +361,10 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
                     continue
                 if msg.get("type") == "system" and msg.get("subtype") == "init":
                     record["init"] = msg
-                    ok = msg.get("apiKeySource") == "none"
+                    ok = launch_ok(msg)
                     record["key_ok"] = ok
                     if not ok:
-                        stop.reason = f"cell {name}: apiKeySource is {msg.get('apiKeySource')!r}, not 'none'"
+                        stop.reason = f"cell {name}: {launch_problem(msg)}"
                         stop.event.set()
                         proc.kill()
                 elif msg.get("type") == "result":
@@ -330,10 +373,15 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
     finally:
         timer.cancel()
     t_err.join(timeout=2)
+    proc.stdout.close()
+    proc.stderr.close()
     record["stderr"] = "".join(err_chunks)[-2000:]
     record["duration_s"] = round(time.time() - started, 1)
     record["exit"] = proc.returncode
-    if record["key_ok"] is False:
+    # A missing init line is as bad as a wrong one: nothing proves the account or the sandbox.
+    if record["key_ok"] is not True:
+        stop.reason = stop.reason or f"cell {name}: no init line, so the account and the sandbox are unchecked"
+        stop.event.set()
         raise Abort(stop.reason)
     return record
 
@@ -482,100 +530,19 @@ def save_record(out, rnd, name, cell, record):
     skip = {"lunecrypto", "lunecrypto-docs", ".cache"}
     tree_dest = os.path.join(dest, "candidate")
     os.makedirs(tree_dest, exist_ok=True)
+    links = []
     for entry in os.listdir(cell):
         if entry in skip or entry.startswith("transcript."):
             continue
         src = os.path.join(cell, entry)
-        if os.path.isdir(src):
+        # The runner is not sandboxed: a link a cell made to a denied file or directory is
+        # recorded, never followed (review S6). Links deeper in a tree are copied as links.
+        if os.path.islink(src):
+            links.append(f"{entry} -> {os.readlink(src)}")
+        elif os.path.isdir(src):
             shutil.copytree(src, os.path.join(tree_dest, entry), symlinks=True, dirs_exist_ok=True)
         else:
-            shutil.copy2(src, tree_dest)
-
-
-# ---- subcommands ----------------------------------------------------------------------
-
-
-def cmd_seed(args):
-    make_seed(args.repo, args.sha, args.run_root, print)
-
-
-def cmd_grade(args):
-    """Grades every cell of a round that is still in the run root: `grade.py` per cell, with the
-    cell's transcripts and meta from the private output directory. Run it before `finish-round`
-    (the library copy the build needs sits in the cell)."""
-    round_dir = os.path.join(args.run_root, f"round-{args.round}")
-    deny = [args.repo, args.artifacts] + list(args.deny or [])
-    for name in sorted(os.listdir(round_dir)):
-        cell = os.path.join(round_dir, name)
-        scenario, _, language = name.partition("-")
-        rec = os.path.join(args.out, f"round-{args.round}", name)
-        cmd = [sys.executable, "-B", "-I", os.path.join(HERE, "grade.py"), "--cell", cell,
-               "--scenario", scenario, "--language", language, "--reference", args.reference,
-               "--transcripts", rec, "--meta", os.path.join(rec, "meta.json"),
-               "--out", os.path.join(rec, "grade.json"), "--roots", *deny]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        print(res.stdout.strip() or res.stderr.strip())
-
-
-def cmd_finish_round(args):
-    print(finish_round(args.run_root, args.round, args.dest))
-
-
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest="cmd", required=True)
-
-    def common(sp, need_out=True):
-        sp.add_argument("--repo", help="the repository checkout (read only; never a cell's cwd)")
-        sp.add_argument("--sha", help="the commit under test")
-        sp.add_argument("--run-root", required=True, help="a directory outside $TMPDIR and ~/.claude")
-        sp.add_argument("--claude", default="claude")
-        sp.add_argument("--model", default="haiku")
-        sp.add_argument("--timeout", type=int, default=1800, help="seconds per cell")
-        sp.add_argument("--parallel", type=int, default=3)
-        if need_out:
-            sp.add_argument("--out", required=True, help="private output dir (transcripts, candidates)")
-            sp.add_argument("--artifacts", required=True, help="the task's artifacts dir (denied to cells)")
-            sp.add_argument("--deny", action="append", help="more directories a cell may not read")
-
-    sp = sub.add_parser("seed")
-    common(sp, need_out=False)
-    sp.set_defaults(fn=cmd_seed)
-    sp = sub.add_parser("run")
-    common(sp)
-    sp.add_argument("--round", type=int, required=True)
-    sp.add_argument("--cells", required=True, help="comma list of <scenario>:<language>")
-    sp.set_defaults(fn=cmd_run)
-    sp = sub.add_parser("grade")
-    common(sp)
-    sp.add_argument("--round", type=int, required=True)
-    sp.add_argument("--reference", required=True, help="the eval-reference binary")
-    sp.set_defaults(fn=cmd_grade)
-    sp = sub.add_parser("finish-round")
-    sp.add_argument("--run-root", required=True)
-    sp.add_argument("--round", type=int, required=True)
-    sp.add_argument("--dest", required=True)
-    sp.set_defaults(fn=cmd_finish_round)
-    try:
-        from probe import add_probe_command  # noqa: PLC0415 (same directory)
-    except ImportError:
-        add_probe_command = None
-    if add_probe_command:
-        add_probe_command(sub, common)
-    args = p.parse_args(argv)
-    for attr in ("repo", "run_root", "out", "artifacts", "dest"):
-        if getattr(args, attr, None):
-            setattr(args, attr, os.path.abspath(os.path.expanduser(getattr(args, attr))))
-    if getattr(args, "deny", None):
-        args.deny = [os.path.abspath(os.path.expanduser(d)) for d in args.deny]
-    try:
-        args.fn(args)
-    except Abort as e:
-        print(f"run.py: ABORT: {e}", file=sys.stderr)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    sys.path.insert(0, HERE)
-    sys.exit(main())
+            shutil.copy2(src, tree_dest, follow_symlinks=False)
+    if links:
+        with open(os.path.join(dest, "symlinks.txt"), "w") as f:
+            f.write("\n".join(links) + "\n")

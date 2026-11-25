@@ -4,6 +4,8 @@
 #
 #     eval/selftest.sh [path-to-eval-reference]
 #
+#   0. test_harness.py: the cell environment against sentinel variables, the sandbox settings, the
+#      launch guard, what is saved from a cell with links in it, the probe logic;
 #   1. the audit's fixtures (a .agent read is forbidden, a crates/*/src read is source, ...);
 #   2. the reference as its own candidate passes every check of every scenario, both directions;
 #   3. a candidate that refuses everything (stubs/fail) and one that accepts everything and does
@@ -31,6 +33,9 @@ fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lc-selftest.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+
+echo "== runner logic that needs no model (environment, settings, launch guard, saving, probes)"
+$PY eval/test_harness.py
 
 echo "== reference as candidate: every check of every scenario"
 for s in s1 s2 s3 s4 s5 s6 s7 s8; do

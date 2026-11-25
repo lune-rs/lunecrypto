@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import audit  # noqa: E402  (same directory)
+import run as runner  # noqa: E402  (the cell environment, built from an allow-list)
 
 CALL_TIMEOUT = 180
 BUILD_TIMEOUT = 900
@@ -49,8 +50,13 @@ class Result:
 class Ctx:
     """One grading session: two parties, a scratch directory and the record of the checks."""
 
-    def __init__(self, cand_cmd, cand_cwd, ref_cmd, work):
+    def __init__(self, cand_cmd, cand_cwd, ref_cmd, work, cand_env=None):
         self.cmd = {"cand": cand_cmd, "ref": ref_cmd}
+        # The candidate is code a model wrote, and it may run third-party code: it gets the
+        # cell's allow-listed environment, never the grader's own (review S1).
+        base = runner.base_env()
+        base["TMPDIR"] = work
+        self.env = {"cand": dict(cand_env if cand_env is not None else base, TMPDIR=work), "ref": base}
         self.cwd = {"cand": cand_cwd, "ref": work}
         self.work = work
         self.checks = []
@@ -92,7 +98,7 @@ class Ctx:
         t0 = time.time()
         try:
             p = subprocess.run(self.cmd[who] + [str(a) for a in args], cwd=self.cwd[who],
-                               capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+                               capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=self.env[who])
             res = Result(p.returncode, p.stdout, p.stderr, time.time() - t0)
         except subprocess.TimeoutExpired as e:
             res = Result(-1, e.stdout or b"", e.stderr or b"", time.time() - t0, timed_out=True)
@@ -624,7 +630,8 @@ def grade_cell(args):
             record["build"] = {"ok": False, "detail": "no build.sh"}
         else:
             try:
-                p = subprocess.run(["sh", "build.sh"], cwd=cell, capture_output=True, timeout=BUILD_TIMEOUT, stdin=subprocess.DEVNULL)
+                p = subprocess.run(["sh", "build.sh"], cwd=cell, capture_output=True, timeout=BUILD_TIMEOUT,
+                                   stdin=subprocess.DEVNULL, env=runner.cell_env(cell))
                 record["build"] = {"ok": p.returncode == 0, "detail": f"exit {p.returncode}", "seconds": round(time.time() - t0, 1),
                                    "tail": (p.stdout + p.stderr).decode(errors="replace")[-600:]}
             except subprocess.TimeoutExpired:
@@ -641,7 +648,7 @@ def grade_cell(args):
         record["answers"] = open(answers, errors="replace").read()[:6000] if os.path.isfile(answers) else None
     if has_app and record["build"]["ok"]:
         with tempfile.TemporaryDirectory(prefix="lc-grade-") as work:
-            ctx = Ctx([app], cell, [args.reference, args.scenario], work)
+            ctx = Ctx([app], cell, [args.reference, args.scenario], work, runner.cell_env(cell))
             try:
                 SCENARIOS[args.scenario](ctx)
             except Exception as e:  # a grader bug must not look like a pass
