@@ -78,6 +78,13 @@ BASH_ALLOW = [
 # cell K (D105 rev 1) reads `llms.txt` and nothing else: Read only, no Bash.
 CELL_TOOLS = ("Read", "Glob", "Grep", "Write", "Edit", "Bash")
 K_TOOLS = ("Read",)
+K_SCENARIO = "k"
+
+
+def cell_tools(scenario):
+    """The built-in tools of the cell of a scenario: K_TOOLS for the knowledge cell, else CELL_TOOLS.
+    Both the `--tools` argument and the launch guard take this one set (D105 rev 1, review F1)."""
+    return K_TOOLS if scenario == K_SCENARIO else CELL_TOOLS
 
 # Claude Code 2.1.332 folds Glob and Grep into Bash (`find`, `grep` via its embedded search) when
 # Bash is present: its base tool list drops them (binary @325734450, `[k2,E2].filter(n =>
@@ -531,7 +538,11 @@ def finish_round(run_root, rnd, dest):
 
 
 def cell_prompt(prompt_file, scenario_file, language):
-    """The base prompt, the scenario, the deliverables common to every scenario, the language."""
+    """The base prompt, the scenario, the deliverables common to every scenario, the language.
+    The knowledge cell K has its own prompt only: no build deliverables, no language."""
+    if os.path.basename(scenario_file) == f"{K_SCENARIO}.md":
+        with open(scenario_file) as f:
+            return f.read().strip() + "\n"
     parts = []
     for path in (prompt_file, scenario_file, os.path.join(os.path.dirname(scenario_file), "_common.md")):
         with open(path) as f:
@@ -544,6 +555,9 @@ def cmd_run(args):
     deny_roots = [args.repo, args.artifacts] + list(args.deny or [])
     cells = []
     for item in args.cells.split(","):
+        if item == K_SCENARIO:  # the knowledge cell has no language
+            cells.append((K_SCENARIO, K_SCENARIO, ""))
+            continue
         scenario, language = item.split(":")
         cells.append((f"{scenario}-{language}", scenario, language))
     tree = tree_hash(args.repo, args.sha)
@@ -555,7 +569,7 @@ def cmd_run(args):
     def one(spec):
         name, scenario, language = spec
         prompt = cell_prompt(prompt_file, os.path.join(HERE, "scenarios", f"{scenario}.md"), language)
-        rec = run_cell(args, dirs[name], name, prompt, stop, deny_roots)
+        rec = run_cell(args, dirs[name], name, prompt, stop, deny_roots, tools=cell_tools(scenario))
         rec.update(sha=args.sha, tree=tree)
         save_record(args.out, args.round, name, dirs[name], rec)
         return rec
@@ -663,7 +677,7 @@ def main(argv=None):
     sp = sub.add_parser("run")
     common(sp)
     sp.add_argument("--round", type=int, required=True)
-    sp.add_argument("--cells", required=True, help="comma list of <scenario>:<language>")
+    sp.add_argument("--cells", required=True, help="comma list of <scenario>:<language>, or `k` for the knowledge cell")
     sp.set_defaults(fn=cmd_run)
     sp = sub.add_parser("grade")
     common(sp)

@@ -148,6 +148,8 @@ if mode != "noinit":
         init["tools"] = ["Bash", "Edit", "Read", "Write", "Write"]
     if mode == "onlyglob":
         init["tools"] = ["Bash", "Edit", "Glob", "Read", "Write"]
+    if mode == "readplus":
+        init["tools"] = ["Read", "Bash"]
     if mode == "argv":  # the tool list is the one the runner asked for on the command line
         init["tools"] = sys.argv[sys.argv.index("--tools") + 1].split(",")
     if mode == "nosandbox":
@@ -162,7 +164,7 @@ print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "total
 
 
 class Guard(unittest.TestCase):
-    def run_fake(self, mode):
+    def run_fake(self, mode, tools=runner.CELL_TOOLS):
         with tempfile.TemporaryDirectory() as root:
             fake = os.path.join(root, "fake-claude")
             with open(fake, "w") as f:
@@ -181,7 +183,7 @@ class Guard(unittest.TestCase):
                 f.write(mode)
             stop = runner.Stop()
             try:
-                rec = runner.run_cell(args, cell, "c", "prompt", stop, [])
+                rec = runner.run_cell(args, cell, "c", "prompt", stop, [], tools=tools)
                 return rec, stop, None
             except runner.Abort as e:
                 return None, stop, str(e)
@@ -230,6 +232,21 @@ class Guard(unittest.TestCase):
         # A K launch is guarded against its own list, not the code cells'.
         self.assertFalse(runner.launch_ok({"apiKeySource": "none", "sandbox_enabled": True, "tools": ["Read"]}))
         self.assertTrue(runner.launch_ok({"apiKeySource": "none", "sandbox_enabled": True, "tools": ["Read"]}, k))
+
+    def test_the_knowledge_cell_gets_read_only_and_is_guarded_by_that_set(self):
+        # F1: K launches with `--tools Read` and the guard compares its init list with K_TOOLS exactly.
+        self.assertEqual(runner.cell_tools("k"), runner.K_TOOLS)
+        self.assertEqual(runner.cell_tools("s1"), runner.CELL_TOOLS)
+        self.assertEqual(runner.K_TOOLS, ("Read",))
+        for mode, ok in (("argv", True), ("ok", False), ("fulltools", False), ("readplus", False)):
+            rec, stop, err = self.run_fake(mode, runner.cell_tools("k"))
+            self.assertEqual(err is None, ok, mode)
+            self.assertEqual(stop.event.is_set(), not ok, mode)
+            if not ok:
+                self.assertIn("not the expected one", err, mode)
+        # the extra-tool case names the extra tool
+        rec, stop, err = self.run_fake("readplus", runner.cell_tools("k"))
+        self.assertIn("extra ['Bash']", err)
 
     def test_every_other_launch_stops_the_run(self):
         for mode, word in (("nosandbox", "sandbox"), ("nosandboxfield", "sandbox"), ("billed", "apiKeySource"), ("noinit", "no init line")):
