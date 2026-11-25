@@ -405,6 +405,10 @@ suite id that readers of the old one can still tell apart. A raised minimum Rust
 release. What the freeze does not do is audit anything: the unaudited rows above and the
 unaudited compositions (D12 sessions, the MLS glue) stay unaudited, and a flaw in a dependency
 is fixed by a bump (its own commit and release), never by a quiet change of a format.
+The gate enforces this: `cargo xtask api --check` compares the public Rust items, the C header,
+the Go packages, the TypeScript declarations and the SHA-256 of every golden file with the
+snapshots in `api/`, and with the frozen copy in `api/baseline-1.0.0/`, and fails when anything
+frozen is removed or changed.
 Known, parked and still possible after 1.0 without a format change: the stricter parse of session
 messages (the "Message bytes are not canonical" item above) and a larger MLS group limit (D101).
 

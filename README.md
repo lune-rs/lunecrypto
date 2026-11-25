@@ -26,6 +26,16 @@ Import only from the `lunecrypto` crate. For an AI agent or a person starting ou
 [using lunecrypto from C, Go and JavaScript](docs/guide/bindings.md) too. Runnable examples are in
 [`examples/`](examples/), one directory per task, each in Rust, C, Go and TypeScript.
 
+## The 1.0 freeze
+
+[`api/`](api/) holds one snapshot per surface, a line per fact: the public Rust items (`rust.txt`),
+the C header (`c.txt`), the Go packages (`go.txt`), the TypeScript declarations (`ts.txt`) and the
+SHA-256 of every golden file (`goldens.txt`); `excluded.txt` lists the `#[doc(hidden)]` Rust items,
+which are not API. `api/baseline-1.0.0/` is the frozen copy of the five surfaces, pinned by hash in
+`xtask`. `cargo xtask api` rewrites the snapshots and `cargo xtask api --check` (part of
+`scripts/gate.sh`) fails when a snapshot is stale, and when any line of the baseline is gone or
+changed: later versions only add.
+
 ## Crate map
 
 | Crate | Role |

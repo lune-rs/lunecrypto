@@ -296,6 +296,10 @@ crate = "proc-macro2"
 owners = ["xtask"]
 
 [[tooling]]
+crate = "quote"
+owners = ["xtask"]
+
+[[tooling]]
 crate = "toml"
 owners = ["xtask"]
 
