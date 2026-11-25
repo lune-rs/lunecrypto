@@ -1681,6 +1681,8 @@ int32_t lc_mls_group_output(const lc_mls_group_t *group, size_t i, uint8_t *out,
 //
 // - `identity` must be NULL with length 0, or valid for reads of `identity_len` bytes.
 // - `signature_key` must be valid for reads of 32 bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
 // - `fingerprint` must be valid for writes of 32 bytes; it is written only on success and
 //   must not overlap an input.
 //
@@ -2067,6 +2069,8 @@ int32_t lc_mls_pending_join_member_identity(const lc_mls_pending_join_t *pending
 // - `pending` must be a live pending-join handle and `client` a live client handle, two
 //   distinct handles, neither used by another thread during the call.
 // - `expected_inviter` must be valid for reads of 32 bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
 // - `group` must be valid for writes of one pointer and must not overlap
 //   `expected_inviter`.
 //
@@ -2143,6 +2147,8 @@ void lc_mls_group_free(lc_mls_group_t *group);
 //   reads of `count` elements; each `key_packages[i]` must be NULL with
 //   `key_package_lens[i]` 0, or valid for reads of `key_package_lens[i]` bytes.
 // - `fingerprints` must be NULL with `count` 0, or valid for reads of `count * 32` bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
 //
 // # Errors
 //
@@ -2327,6 +2333,8 @@ int32_t lc_mls_group_sender_identity(const lc_mls_group_t *group, uint8_t *out, 
 //
 // - `group` must be a live group handle, not used by another thread during the call.
 // - `verified` must be NULL with `count` 0, or valid for reads of `count * 32` bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
 //
 // # Errors
 //
