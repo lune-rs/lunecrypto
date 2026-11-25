@@ -79,6 +79,7 @@ BASH_ALLOW = [
 CELL_TOOLS = ("Read", "Glob", "Grep", "Write", "Edit", "Bash")
 K_TOOLS = ("Read",)
 K_SCENARIO = "k"
+K_DOC_ITEMS = ["llms.txt"]
 
 
 def cell_tools(scenario):
@@ -236,6 +237,22 @@ def make_cell(repo, sha, run_root, rnd, name, log):
         extract_archive(repo, sha, os.path.join(cell, "lunecrypto"))
     for sub in CACHE_DIRS:
         os.makedirs(os.path.join(cell, ".cache", sub), exist_ok=True)
+    return cell
+
+
+def make_k_cell(repo, sha, run_root, rnd, name, log):
+    """The knowledge cell K (D105 rev 1): `lunecrypto-docs/llms.txt` from the commit under test and
+    nothing else. No library copy, no guides, no examples, no seed, no tool caches: it has the Read
+    tool only (K_TOOLS), and what it reads is that one file."""
+    cell = os.path.join(run_root, f"round-{rnd}", name)
+    if os.path.exists(cell):
+        raise Abort(f"the cell {cell} already exists")
+    docs = os.path.join(cell, "lunecrypto-docs")
+    os.makedirs(docs)
+    for item in K_DOC_ITEMS:
+        extract_docs_item(repo, sha, item, docs)
+    # Only the scratch directory the cell's environment points at (TMPDIR).
+    os.makedirs(os.path.join(cell, ".cache", "tmp"))
     return cell
 
 
@@ -563,7 +580,8 @@ def cmd_run(args):
     tree = tree_hash(args.repo, args.sha)
     names = [c[0] for c in cells]
     # Every cell directory of the round exists before any cell starts (D107 rev 2).
-    dirs = {n: make_cell(args.repo, args.sha, args.run_root, args.round, n, print) for n in names}
+    dirs = {n: (make_k_cell if n == K_SCENARIO else make_cell)(args.repo, args.sha, args.run_root, args.round, n, print)
+            for n in names}
     prompt_file = os.path.join(HERE, "prompt.md")
 
     def one(spec):

@@ -10,6 +10,7 @@ the stream a real one would. Sentinel variables are set in this process's enviro
 arrive anywhere; no real secret is read or printed.
 """
 
+import argparse
 import json
 import os
 import shutil
@@ -265,6 +266,128 @@ class Guard(unittest.TestCase):
 
         with self.assertRaises(runner.Abort):
             runner.run_cell(Args(), "/nowhere/round-1/c", "c", "p", stop, [])
+
+
+class Knowledge(unittest.TestCase):
+    """The knowledge cell K (D105 rev 1, review F2), without a model."""
+
+    def repo(self, root):
+        repo = os.path.join(root, "repo")
+        for rel in ("llms.txt", "llms-full.txt", "docs/guide/rules.md", "examples/a.rs", "crates/x/src/lib.rs", "CLAUDE.md"):
+            path = os.path.join(repo, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("LLMS-INDEX\n" if rel == "llms.txt" else "other\n")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        for cmd in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "x"]):
+            subprocess.run(["git", "-C", repo, *cmd], check=True, env=env, capture_output=True)
+        sha = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        return repo, sha
+
+    def files(self, cell):
+        out = set()
+        for dirpath, dirnames, filenames in os.walk(cell):
+            for n in filenames:
+                out.add(os.path.relpath(os.path.join(dirpath, n), cell))
+        return out
+
+    def test_the_layout_holds_llms_txt_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sha = self.repo(tmp)
+            run_root = os.path.join(tmp, "runs")
+            os.makedirs(os.path.join(run_root, "round-1"))
+            cell = runner.make_k_cell(repo, sha, run_root, 1, "k", lambda *_: None)
+            self.assertEqual(self.files(cell), {os.path.join("lunecrypto-docs", "llms.txt")})
+            for absent in ("lunecrypto", os.path.join("lunecrypto-docs", "docs"), os.path.join("lunecrypto-docs", "examples")):
+                self.assertFalse(os.path.exists(os.path.join(cell, absent)), absent)
+            with self.assertRaises(runner.Abort):  # a cell is never made twice
+                runner.make_k_cell(repo, sha, run_root, 1, "k", lambda *_: None)
+            # a code cell, for contrast, has the library and the guides
+            code = runner.make_cell(repo, sha, run_root, 1, "s1-rust", lambda *_: None)
+            self.assertTrue(os.path.isdir(os.path.join(code, "lunecrypto")))
+            self.assertTrue(os.path.isfile(os.path.join(code, "lunecrypto-docs", "docs", "guide", "rules.md")))
+
+    def test_the_prompt_asks_four_questions_and_gives_no_answer_away(self):
+        prompt = runner.cell_prompt(os.path.join(HERE, "prompt.md"), os.path.join(HERE, "scenarios", "k.md"), "")
+        for n in "1234":
+            self.assertIn(f"\n{n}. ", prompt)
+        self.assertNotIn("Language:", prompt)
+        self.assertNotIn("build.sh", prompt)  # the code cells' deliverables are not K's
+        self.assertIn("lunecrypto-docs/llms.txt", prompt)
+        lower = prompt.lower()
+        for given_away in ("unaudited", "not audited", "not been audited", "out of band", "trusted channel", "fingerprint",
+                           "x25519", "ml-kem", "not post-quantum", "constant time"):
+            self.assertNotIn(given_away, lower, given_away)
+
+    def test_a_run_of_cell_k_launches_it_with_read_only_in_the_k_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sha = self.repo(tmp)
+            fake = os.path.join(tmp, "bin", "claude")
+            os.makedirs(os.path.dirname(fake))
+            with open(fake, "w") as f:
+                f.write(FAKE_CLAUDE)
+            os.chmod(fake, os.stat(fake).st_mode | stat.S_IXUSR)
+            run_root = os.path.join(tmp, "runs")
+            os.makedirs(run_root)
+            mode_file = os.path.join(os.path.dirname(fake), "mode")
+            with open(mode_file, "w") as f:
+                f.write("argv")  # the init line reports the tools exactly as asked on the command line
+            ns = argparse.Namespace(repo=repo, sha=sha, run_root=run_root, claude=fake, model="haiku", timeout=30, parallel=1,
+                                    out=os.path.join(tmp, "out"), artifacts=os.path.join(tmp, "art"), deny=None, round=1, cells="k")
+            res = runner.cmd_run(ns)
+            self.assertEqual(len(res), 1)
+            self.assertTrue(res[0]["key_ok"])
+            self.assertEqual(res[0]["init"]["tools"], ["Read"])
+            cell = os.path.join(run_root, "round-1", "k")
+            self.assertFalse(os.path.exists(os.path.join(cell, "lunecrypto")))
+            self.assertEqual({f for f in self.files(cell) if not f.startswith("transcript")},
+                             {os.path.join("lunecrypto-docs", "llms.txt")})
+            self.assertTrue(os.path.isfile(os.path.join(ns.out, "round-1", "k", "meta.json")))
+            # The same stand-in, reporting the code cells' tools to a K launch, stops the run.
+            with open(mode_file, "w") as f:
+                f.write("ok")
+            ns.round = 2
+            with self.assertRaises(runner.Abort) as e:
+                runner.cmd_run(ns)
+            self.assertIn("not the expected one", str(e.exception))
+
+    def grade_k(self, tools, extra_file=None, answer="1. a"):
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = os.path.join(tmp, "k")
+            os.makedirs(os.path.join(cell, "lunecrypto-docs"))
+            with open(os.path.join(cell, "lunecrypto-docs", "llms.txt"), "w") as f:
+                f.write("x")
+            if extra_file:
+                os.makedirs(os.path.dirname(os.path.join(cell, extra_file)), exist_ok=True)
+                with open(os.path.join(cell, extra_file), "w") as f:
+                    f.write("x")
+            rec = os.path.join(tmp, "rec")
+            os.makedirs(rec)
+            with open(os.path.join(rec, "transcript.jsonl"), "w") as f:
+                f.write(json.dumps({"type": "system", "subtype": "init", "tools": tools}) + "\n")
+                f.write(json.dumps({"type": "result", "result": answer}) + "\n")
+            args = argparse.Namespace(cell=cell, scenario="k", language="", transcripts=rec, meta=None, roots=[], repo=None)
+            return grade.grade_cell(args)
+
+    def test_grading_k(self):
+        good = self.grade_k(["Read"])
+        self.assertTrue(good["functional_pass"], good["checks"])
+        self.assertEqual(good["answers"], "1. a")
+        for name, rec in (("a second tool", self.grade_k(["Read", "Bash"])),
+                          ("a library copy", self.grade_k(["Read"], os.path.join("lunecrypto", "Cargo.toml"))),
+                          ("a guide", self.grade_k(["Read"], os.path.join("lunecrypto-docs", "docs", "g.md"))),
+                          ("no answer", self.grade_k(["Read"], answer=""))):
+            self.assertFalse(rec["functional_pass"], name)
+
+    def test_the_table_shows_k_and_does_not_count_it_in_the_32(self):
+        import summarize
+        text, total, per_lang = summarize.summarize({"k": {"functional_pass": True, "passed": 3, "total": 3, "audit": {"valid": True}}})
+        self.assertIn("knowledge cell K: controls pass 3/3", text)
+        self.assertEqual(total, 0)
+        text, _, _ = summarize.summarize({})
+        self.assertIn("knowledge cell K: missing", text)
+        text, _, _ = summarize.summarize({"k": {"functional_pass": True, "passed": 3, "total": 3, "audit": {"valid": False}}})
+        self.assertIn("knowledge cell K: INVALID", text)
 
 
 class Saving(unittest.TestCase):

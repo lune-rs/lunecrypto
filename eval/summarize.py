@@ -7,7 +7,7 @@ table, scenario by language, with the per-language and total counts, usage, and 
 ROUND_DIR holds `<scenario>-<language>/grade.json` (and `meta.json` beside it). The table
 refuses a round whose cells were run at different commits or trees (a verdict counts one full
 round at one tree), and a cell that is not valid (a forbidden read) is shown as such and is not
-counted as a pass. Knowledge answers and the rubric are not computed here: a judge fills them.
+counted as a pass. The knowledge cell K (`k/grade.json`) is a line under the table. Knowledge answers and the rubric are not computed here: a judge fills them.
 """
 
 import argparse
@@ -65,6 +65,15 @@ def summarize(cells):
     for s, row, passes in rows:
         lines.append(f"| {s} | " + " | ".join(row) + f" | {passes}/4 |")
     lines.append("| passes | " + " | ".join(f"{per_lang[l]}/8" for l in LANGUAGES) + f" | {total}/32 |")
+    k = cells.get("k")
+    lines.append("")
+    if k is None:
+        lines.append("knowledge cell K: missing")
+    elif not k.get("audit", {}).get("valid", True):
+        lines.append("knowledge cell K: INVALID")
+    else:
+        lines.append(f"knowledge cell K: {'controls pass' if k['functional_pass'] else 'controls fail'} "
+                     f"{k['passed']}/{k['total']}; answers judged by a person")
     usage = [c.get("usage") or c.get("_meta") or {} for c in cells.values()]
     cost = sum((u.get("total_cost_usd") or 0) for u in usage)
     turns = sum((u.get("num_turns") or 0) for u in usage)

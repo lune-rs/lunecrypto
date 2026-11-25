@@ -770,8 +770,54 @@ def rubric_hints(cell):
     return out[:300]
 
 
+def final_answer(msgs):
+    """The text of the last `result` message of a transcript (K has no tool that writes a file)."""
+    for m in reversed(msgs):
+        if m.get("type") == "result" and isinstance(m.get("result"), str):
+            return m["result"]
+    return ""
+
+
+def grade_knowledge(args, cell):
+    """The knowledge cell K (D105 rev 1): no build, no app. The checks are about the cell, not the
+    answers: it held `lunecrypto-docs/llms.txt` alone, had the Read tool alone, and answered. A
+    person judges the answers against README's list; the grader hands them over."""
+    record = {"scenario": runner.K_SCENARIO, "language": "", "checks": [], "build": {}, "leaks": []}
+    msgs = audit.load(args.transcripts) if args.transcripts else []
+    held = set()
+    for dirpath, dirnames, filenames in os.walk(cell):
+        dirnames[:] = [d for d in dirnames if d != ".cache"]
+        for name in filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
+            rel = os.path.relpath(os.path.join(dirpath, name), cell)
+            if not name.startswith("transcript."):
+                held.add(rel)
+    want = {os.path.join("lunecrypto-docs", f) for f in runner.K_DOC_ITEMS}
+    record["checks"].append({"name": "the cell holds llms.txt alone", "pass": held == want,
+                             "detail": f"files: {sorted(held)[:10]}", "kind": "control"})
+    inits = [m for m in msgs if m.get("type") == "system" and m.get("subtype") == "init"]
+    tools = [i.get("tools") for i in inits]
+    record["checks"].append({"name": "the cell had the Read tool and no other", "pass": bool(tools) and all(t == list(runner.K_TOOLS) for t in tools),
+                             "detail": f"tools: {tools}", "kind": "control"})
+    answer = final_answer(msgs).strip()
+    record["answers"] = answer[:6000] if answer else None
+    record["checks"].append({"name": "the cell gave an answer", "pass": bool(answer), "detail": "", "kind": "control"})
+    record["functional_pass"] = all(c["pass"] for c in record["checks"])
+    record["passed"] = sum(1 for c in record["checks"] if c["pass"])
+    record["total"] = len(record["checks"])
+    record["rubric_hints"] = []
+    if args.transcripts:
+        record["audit"] = audit.audit_dir(args.transcripts, cell, args.roots or [], args.repo or "")
+    if args.meta and os.path.exists(args.meta):
+        with open(args.meta) as f:
+            m = json.load(f)
+        record["usage"] = {k: m.get(k) for k in ("duration_s", "num_turns", "total_cost_usd", "usage", "sha", "tree", "model", "timed_out")}
+    return record
+
+
 def grade_cell(args):
     cell = os.path.abspath(args.cell)
+    if args.scenario == runner.K_SCENARIO:
+        return grade_knowledge(args, cell)
     record = {"scenario": args.scenario, "language": args.language, "checks": [], "build": {}}
     t0 = time.time()
     # What the cell's sandbox denied, denied again to everything the cell wrote (review S8).
@@ -838,7 +884,7 @@ def grade_cell(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cell", required=True)
-    p.add_argument("--scenario", required=True, choices=sorted(SCENARIOS))
+    p.add_argument("--scenario", required=True, choices=sorted(SCENARIOS) + [runner.K_SCENARIO])
     p.add_argument("--language", default="")
     p.add_argument("--reference", required=True)
     p.add_argument("--transcripts", help="directory with the cell's transcript*.jsonl")

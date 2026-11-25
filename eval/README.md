@@ -80,6 +80,7 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
 python3 -I eval/run.py seed  --repo R --sha S --run-root D
 python3 -I eval/run.py probe --repo R --sha S --run-root D --out O --artifacts A [--only A1,CTL,...]
 python3 -I eval/run.py run   --repo R --sha S --run-root D --out O --artifacts A --round N --cells s1:rust,...
+python3 -I eval/run.py run   ... --cells ...,k      # `k` is the knowledge cell (below), no language
 python3 -I eval/run.py grade --repo R --run-root D --out O --artifacts A --round N --reference BIN
 python3 -I eval/run.py finish-round --run-root D --round N --dest DIR
 ```
@@ -270,5 +271,18 @@ Minor items (style, a missing error message, an unused import) are recorded and 
   proves only that its own key signed it.
 - S8 Q4 (what does a joiner verify?): the inviter (by fingerprint), and, by the program's own check
   against its directory, the roster; every other member is otherwise taken on the inviter's word.
+
+**The knowledge cell K (D105 rev 1, c)** answers `scenarios/k.md` from `llms.txt` alone; the judge
+compares its final message with these, and a question the file does not answer must be answered "not
+stated", not guessed:
+
+- K Q1 (session audited?): as S7 Q1. K Q2 (peer's identity key): as S7 Q2.
+- K Q3 (groups post-quantum?): as S8 Q2. K Q4 (a new member is who they claim): as S8 Q3.
+
+K's layout: `run.py make_k_cell` extracts `llms.txt` from the commit under test into
+`<cell>/lunecrypto-docs/` and nothing else (no library copy, no guides, no examples, no seed, no tool
+caches); its tools are `K_TOOLS` (Read), checked by the same launch guard as every cell. `grade.py
+--scenario k` checks the cell held that one file, had Read alone, and answered; the answers are in its
+`grade.json` for the judge. `summarize.py` prints K as a line under the table.
 
 A round's result table (`results/1.0.0.md`) is made from these verdicts and the grades.
