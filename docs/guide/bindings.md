@@ -198,6 +198,54 @@ Rules that hold in all three:
   made reproducible in any language (see [security](security.md)).
 - **Messages are not canonical.** Do not use a message's bytes as an identifier in any language.
 
+## Groups (MLS): handles, the outbox and threads
+
+`mls` (tasks `create-group`, `group-messages` and `store-groups`) has three kinds of handle: a
+client (an identity, its signing key and its unused key packages), a group (one member's state of
+one group) and a pending join (a processed Welcome that is not yet accepted). Lifetime and thread
+rules are those of sessions above, with these forms:
+
+| | form | free it | after the free | one handle from two threads |
+|---|---|---|---|---|
+| **C** | opaque `lc_mls_client_t *`, `lc_mls_group_t *`, `lc_mls_pending_join_t *` | `lc_mls_client_free`, `lc_mls_group_free`, `lc_mls_pending_join_free` (NULL is a no-op) | a double free or a use after free is undefined behaviour | forbidden: never use one handle from two threads at once |
+| **Go** | `*mls.Client`, `*mls.Group`, `*mls.PendingJoin` | `Close()`, safe to call twice and on nil; a cleanup frees a forgotten value | every method returns `lunecrypto.ErrInvalidParameter`, never a crash | allowed: each value has its own mutex; `PendingJoin.Accept` takes the pending join's, then the client's |
+| **TypeScript** | classes `MlsClient`, `MlsGroup`, `MlsPendingJoin` | `free()` (in a `finally`) | wasm-bindgen throws `Error: null pointer passed to rust`, which is not a `LunecryptoError` and has no `code` | one thread owns the module's memory; a re-entrant call on one object is refused by wasm-bindgen's borrow check |
+
+- **The outbox (C and Go).** A C call that advances state and produces bytes (key packages, a
+  commit and its Welcome, an application message, a decrypted plaintext) returns only a status and
+  stores the bytes in the handle's outbox. Read them with `lc_mls_client_output_count` /
+  `lc_mls_client_output` and `lc_mls_group_output_count` / `lc_mls_group_output`: item `i` is
+  copied out under the buffer protocol (an exact length; a smaller capacity is
+  `LC_ERROR_INVALID_PARAMETER` with `*out_len` set to the length and nothing written; a zero-length
+  item, such as an empty plaintext, succeeds with `*out_len = 0`). Reading never runs
+  cryptography, so a retry with a larger buffer returns the same bytes. A producing call that
+  succeeds replaces the whole outbox; one that fails leaves the previous one in place, which after
+  a `process` can be a plaintext. **Read the outbox only after a success status of the call that
+  filled it.** The Go package does; in C, check the status first. The outbox is zeroized when
+  replaced and when the handle is freed.
+- **Views.** Members, the inviter, the sender of a processed message and the staged commit's three
+  lists (`LC_MLS_STAGED_ADDED`, `LC_MLS_STAGED_CHANGED`, `LC_MLS_STAGED_REMOVED`) come through index
+  getters into `lc_mls_member_t` (leaf index, fingerprint, signature key), each with a getter for
+  the identity (buffer protocol). Go returns `mls.Member`, `mls.KeyPackageInfo` and
+  `mls.CommitView` structs; TypeScript returns plain objects (`MlsMember`, `MlsKeyPackageInfo`,
+  `MlsCommitView`, `MlsOutgoing`, `MlsProcessed`).
+- **Fingerprints.** C passes a list as `const uint8_t (*)[32]` with a count (pre-C23 compilers
+  need the array declared `const` or a cast). Go takes `[32]byte` values
+  (`mls.VerifyKeyPackage`, `PendingJoin.Accept`, `Group.MergeStaged`). TypeScript takes
+  `Uint8Array`s, and a fingerprint that is not exactly 32 bytes throws code 1. In every language
+  the library compares them; the binding never decides.
+- **What differs by language.** Asking for zero key packages (`lc_mls_client_key_packages(client, 0)`,
+  `KeyPackages(0)`, `keyPackages(0)`) is `InvalidParameter` in C, Go and TypeScript. TypeScript `epoch()` is a `bigint`, `forgetKeyPackagesBefore`
+  takes a `bigint` of Unix seconds, and a suite is the number `1` or `3`. Go `ForgetKeyPackagesBefore`
+  takes a `uint64` of Unix seconds. Go and TypeScript copy plaintexts into their own heap: wipe
+  them (`lunecrypto.Wipe`, `fill(0)`).
+- **Export before you act.** `export` is allowed while this member's own commit is pending, and
+  refused (`InvalidParameter`) while an incoming commit is staged. In all languages the order is:
+  call, export, then send or use the output (see [rules](rules.md)).
+- **Bytes are not comparable.** MLS output depends on the clock and thread scheduling; the vector
+  file `mls_cross_language_v1.txt` pins fingerprints, parser refusals and recorded-once messages,
+  and its round trip (`rt_mls`) asserts behaviour, never bytes.
+
 ## Errors
 
 Every language has the same three failures, with the same numeric code:
@@ -243,7 +291,8 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run two vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives) and `session_cross_language_v1.txt` (the sessions, whose lines over replies come
-from the recorded fixture, see [formats](formats.md)), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of both. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run three vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
+from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
+refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
+Go and JavaScript runners each check that they ran every line of all three. `cargo xtask examples` builds and runs every task's example in all four languages.

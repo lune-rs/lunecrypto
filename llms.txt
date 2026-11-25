@@ -109,8 +109,17 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [store-sessions (Go)](examples/store-sessions/go/main.go): runnable Go example
 - [store-sessions (TypeScript)](examples/store-sessions/ts/main.ts): runnable TypeScript example
 - [create-group](examples/create-group/rust/main.rs): runnable Rust example
+- [create-group (C)](examples/create-group/c/main.c): runnable C example
+- [create-group (Go)](examples/create-group/go/main.go): runnable Go example
+- [create-group (TypeScript)](examples/create-group/ts/main.ts): runnable TypeScript example
 - [group-messages](examples/group-messages/rust/main.rs): runnable Rust example
+- [group-messages (C)](examples/group-messages/c/main.c): runnable C example
+- [group-messages (Go)](examples/group-messages/go/main.go): runnable Go example
+- [group-messages (TypeScript)](examples/group-messages/ts/main.ts): runnable TypeScript example
 - [store-groups](examples/store-groups/rust/main.rs): runnable Rust example
+- [store-groups (C)](examples/store-groups/c/main.c): runnable C example
+- [store-groups (Go)](examples/store-groups/go/main.go): runnable Go example
+- [store-groups (TypeScript)](examples/store-groups/ts/main.ts): runnable TypeScript example
 - [inject-randomness](examples/inject-randomness/rust/main.rs): runnable Rust example
 - [secrets-and-errors](examples/secrets-and-errors/rust/main.rs): runnable Rust example
 - [secrets-and-errors (C)](examples/secrets-and-errors/c/main.c): runnable C example

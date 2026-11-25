@@ -393,7 +393,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::mls::Suite`
   - `lunecrypto::mls::member_fingerprint`
   - `lunecrypto::mls::parse_key_package`
+- **C:** `LC_MLS_FINGERPRINT_LEN`, `LC_MLS_SIGNATURE_KEY_LEN`, `LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519`, `LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519`, `lc_mls_client_fingerprint`, `lc_mls_client_forget_key_packages_before`, `lc_mls_client_free`, `lc_mls_client_generate`, `lc_mls_client_identity`, `lc_mls_client_join`, `lc_mls_client_key_package_count`, `lc_mls_client_key_packages`, `lc_mls_client_key_packages_for_suite`, `lc_mls_client_output`, `lc_mls_client_output_count`, `lc_mls_client_t`, `lc_mls_group_add`, `lc_mls_group_confirm_commit`, `lc_mls_group_create`, `lc_mls_group_create_for_suite`, `lc_mls_group_free`, `lc_mls_group_output`, `lc_mls_group_output_count`, `lc_mls_group_t`, `lc_mls_key_package_identity`, `lc_mls_key_package_info_t`, `lc_mls_member_fingerprint`, `lc_mls_member_t`, `lc_mls_parse_key_package`, `lc_mls_pending_join_accept`, `lc_mls_pending_join_free`, `lc_mls_pending_join_inviter`, `lc_mls_pending_join_inviter_identity`, `lc_mls_pending_join_member`, `lc_mls_pending_join_member_count`, `lc_mls_pending_join_member_identity`, `lc_mls_pending_join_t`, `lc_mls_suite_t`
+- **Go:** `mls.Client`, `mls.CreateGroup`, `mls.CreateGroupForSuite`, `mls.FingerprintLen`, `mls.GenerateClient`, `mls.Group`, `mls.KeyPackageInfo`, `mls.Member`, `mls.MemberFingerprint`, `mls.Outgoing`, `mls.ParseKeyPackage`, `mls.PendingJoin`, `mls.SignatureKeyLen`, `mls.Suite`, `mls.SuiteAES128GCM`, `mls.SuiteChaCha20Poly1305`, `mls.TrustedKeyPackage`, `mls.VerifyKeyPackage`
+- **TypeScript:** `MlsClient`, `MlsGroup`, `MlsKeyPackageInfo`, `MlsMember`, `MlsOutgoing`, `MlsPendingJoin`, `mlsMemberFingerprint`, `mlsParseKeyPackage`
 - **Example:** [`examples/create-group/rust/main.rs`](../../examples/create-group/rust/main.rs)
+- **Example (C):** [`examples/create-group/c/main.c`](../../examples/create-group/c/main.c)
+- **Example (Go):** [`examples/create-group/go/main.go`](../../examples/create-group/go/main.go)
+- **Example (TypeScript):** [`examples/create-group/ts/main.ts`](../../examples/create-group/ts/main.ts)
 
 <a id="group-messages"></a>
 
@@ -407,7 +413,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::mls::CommitView`
   - `lunecrypto::mls::Member`
   - `lunecrypto::mls::Outgoing`
+- **C:** `LC_MLS_PROCESSED_APPLICATION`, `LC_MLS_PROCESSED_COMMIT`, `LC_MLS_PROCESSED_PROPOSAL`, `LC_MLS_STAGED_ADDED`, `LC_MLS_STAGED_CHANGED`, `LC_MLS_STAGED_REMOVED`, `lc_mls_group_add`, `lc_mls_group_confirm_commit`, `lc_mls_group_discard_commit`, `lc_mls_group_discard_staged`, `lc_mls_group_encrypt`, `lc_mls_group_epoch`, `lc_mls_group_epoch_authenticator`, `lc_mls_group_group_id`, `lc_mls_group_has_pending_commit`, `lc_mls_group_has_staged_commit`, `lc_mls_group_is_active`, `lc_mls_group_leaf_index`, `lc_mls_group_member`, `lc_mls_group_member_count`, `lc_mls_group_member_identity`, `lc_mls_group_merge_staged`, `lc_mls_group_output`, `lc_mls_group_output_count`, `lc_mls_group_process`, `lc_mls_group_remove`, `lc_mls_group_self_update`, `lc_mls_group_sender`, `lc_mls_group_sender_identity`, `lc_mls_group_staged_count`, `lc_mls_group_staged_member`, `lc_mls_group_staged_member_identity`, `lc_mls_group_staged_removes_self`, `lc_mls_group_suite`, `lc_mls_group_t`, `lc_mls_member_t`, `lc_mls_processed_t`
+- **Go:** `mls.CommitView`, `mls.Group`, `mls.Member`, `mls.Outgoing`, `mls.Processed`, `mls.ProcessedApplication`, `mls.ProcessedCommit`, `mls.ProcessedKind`, `mls.ProcessedProposal`
+- **TypeScript:** `MlsCommitView`, `MlsGroup`, `MlsMember`, `MlsOutgoing`, `MlsProcessed`
 - **Example:** [`examples/group-messages/rust/main.rs`](../../examples/group-messages/rust/main.rs)
+- **Example (C):** [`examples/group-messages/c/main.c`](../../examples/group-messages/c/main.c)
+- **Example (Go):** [`examples/group-messages/go/main.go`](../../examples/group-messages/go/main.go)
+- **Example (TypeScript):** [`examples/group-messages/ts/main.ts`](../../examples/group-messages/ts/main.ts)
 
 <a id="store-groups"></a>
 
@@ -418,7 +430,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Items:**
   - `lunecrypto::mls::Client`
   - `lunecrypto::mls::Group`
+- **C:** `lc_mls_client_export`, `lc_mls_client_import`, `lc_mls_client_t`, `lc_mls_group_export`, `lc_mls_group_has_pending_commit`, `lc_mls_group_import`, `lc_mls_group_t`
+- **Go:** `mls.Client`, `mls.Group`, `mls.ImportClient`, `mls.ImportGroup`
+- **TypeScript:** `MlsClient`, `MlsGroup`
 - **Example:** [`examples/store-groups/rust/main.rs`](../../examples/store-groups/rust/main.rs)
+- **Example (C):** [`examples/store-groups/c/main.c`](../../examples/store-groups/c/main.c)
+- **Example (Go):** [`examples/store-groups/go/main.go`](../../examples/store-groups/go/main.go)
+- **Example (TypeScript):** [`examples/store-groups/ts/main.ts`](../../examples/store-groups/ts/main.ts)
 
 <a id="inject-randomness"></a>
 

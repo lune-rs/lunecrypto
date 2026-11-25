@@ -54,7 +54,7 @@ reported by crates.io for that version.
 | `web-time` | 1.1.0 | MIT OR Apache-2.0 | `std::time` replacement for wasm32-unknown-unknown, switched on by openmls's `js` feature (key-package lifetimes and secret-tree timestamps read it); transitive, present only in the wasm32 graph | No audit stated in the README (https://raw.githubusercontent.com/daxpedda/web-time/main/README.md, read 2026-11-24). Not verified elsewhere. | in use |
 <!-- deps-table:end -->
 
-openmls's stock providers (`openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_libcrux_crypto`) and the crates behind them (`hpke-rs`, `fpe`) are never dependencies of any lunecrypto crate: `cargo xtask boundaries` fails if one is in the resolved graph. The M6 plan probed `cargo deny check` with `openmls_rust_crypto` added and reports three advisories and the MPL-2.0 licence (decision D14); that probe was not re-run for this page. lunecrypto's own provider for openmls is covered by the primitives' vectors and by the upstream openmls test suite run against it (`scripts/mls-upstream-check.sh`, outside the gate); the provider and the MLS section of this page arrive with the later M6 steps.
+openmls's stock providers (`openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_libcrux_crypto`) and the crates behind them (`hpke-rs`, `fpe`) are never dependencies of any lunecrypto crate: `cargo xtask boundaries` fails if one is in the resolved graph. The M6 plan probed `cargo deny check` with `openmls_rust_crypto` added and reports three advisories and the MPL-2.0 licence (decision D14); that probe was not re-run for this page. lunecrypto's own provider for openmls is covered by the primitives' vectors and by the upstream openmls test suite run against it (`scripts/mls-upstream-check.sh`, outside the gate); the section "Groups: MLS (M6)" below says what that evidence is and what it is not.
 
 The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code and its `aes` feature (AES-128-GCM over the same `aes-gcm` 0.11.1 as the row above) serve only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed` or `kex`.
 
@@ -273,6 +273,100 @@ each one into a zeroizing buffer in wasm memory, while C and Go read the caller'
 (the caller owns that memory and wipes it; see [bindings](bindings.md)). What they
 add is handle management (see [bindings](bindings.md)): a double free or a use after free in C is
 undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes made.
+
+## Groups: MLS (M6)
+
+`lunecrypto::mls` (feature `mls`; C `lc_mls_*`; Go `mls`; JavaScript `MlsClient`, `MlsGroup`,
+`MlsPendingJoin`) runs MLS groups (RFC 9420) on openmls 0.9.2, over a crypto provider that
+lunecrypto writes over its own primitives (decision D14: openmls's stock providers are never
+dependencies). **The glue between lunecrypto and openmls (the provider, the storage, the trust
+gates, the envelopes) is lunecrypto's own, has had no independent review and is unaudited, and its
+envelope layouts are 0.x until the M7 freeze.** openmls's own audit status is in the table above
+and is not shown to cover this version or this glue. What it gives and what it does not:
+
+- **Suites.** The default is `0x0003`
+  (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
+  (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is supported to
+  join and create groups that need it. Every other suite is refused. **Neither is post-quantum**:
+  a quantum adversary who breaks X25519 or Ed25519 reads recorded groups and can impersonate
+  members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
+  draft has no code points), and openmls's own post-quantum code points are not the draft's, so
+  none ships.
+- **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
+  it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
+  out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an
+  add, `PendingJoin::accept` for the inviter, `Group::merge_staged` for every member a commit adds
+  or whose credential or key it changes (the committer's own path update included). There is no
+  default and no way around them in any language.
+- **The joiner's trust model.** A joiner verifies only the inviter, the signer of the Welcome's
+  group information. Every other member is on the inviter's word: the inviter added each through
+  its own `verify`. `PendingJoin::members` returns every member's fingerprint before `accept`, and
+  `Group::members` after it; an app that needs the whole roster verified compares those lists with
+  its directory before `accept` (the `create-group` examples do, in all four languages). No roster
+  gate is offered in v1: it would force every joiner to know the full roster in advance. A removed
+  member keeps what it already had; removal protects later epochs only. The delivery service must
+  order commits, and a commit and its Welcome must travel together.
+- **What the upstream suite does not exercise: the provider's signing.** openmls's own tests sign
+  with `openmls_basic_credential`, which calls ed25519-dalek directly, never the provider's
+  `sign`. So the green upstream run is not evidence for signing. Evidence for signing comes from
+  elsewhere: the offline `crypto-basics` vectors, which run SignWithLabel and VerifyWithLabel
+  through the provider for suites 1 and 3, and the harness's interop crate, in which lunecrypto's
+  side signs through its own signer and the provider and stock openmls verifies, and the reverse,
+  for both suites. Verification is strict (the provider refuses small-order keys and non-canonical
+  signatures).
+- **Reproducibility has limits (decision D95).** Every random draw (signing keys, HPKE
+  encapsulations, openmls's own draws, envelope nonces) comes from the injected `Rng`, and the
+  `_with_rng` twins make tests deterministic as far as that goes. Two things still vary the bytes:
+  openmls reads the clock (the group state carries an `added_at` timestamp; key package and leaf
+  lifetimes are read to the second), and on native targets openmls encrypts update-path nodes on a
+  thread pool, so the order of draws, and with it a commit with an update path and everything
+  derived from it, follows the scheduler. Key packages, commits, Welcomes, messages and envelopes
+  are therefore never byte-equal between two runs, between native and wasm, or between languages.
+  The goldens pin only the deterministic producers (member fingerprints, the envelope header and
+  parser negatives made from recorded bytes); everything else is covered by a fixture recorded
+  once and checked by import and process, and by round trips that assert behaviour. Stored X25519
+  private keys are in the clamped form of the `hpke` crate; only public keys are exchanged.
+- **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the
+  gate and needs the network. It clones openmls at tag `v0.9.2`, proves the clone's `openmls/src`,
+  `traits/src` and `openmls_test/src` equal the crates.io packages, builds a shim named
+  `openmls_rust_crypto` over lunecrypto's provider (the same `RustCryptoMls` instantiation the
+  facade ships, reachable only through a feature, `upstream-harness`, that `cargo xtask boundaries`
+  proves is on in no workspace graph), and runs openmls's whole test suite, every KAT included,
+  once with the stock provider (the baseline) and once with the shim. One upstream test is patched:
+  the encryption KAT runs every vector without asking the provider which suites it supports, so
+  the patch (`scripts/mls-upstream/kat_encryption.patch`, checked by hash) adds that filter and
+  counts the vectors that ran. The P256 copies of each test (suite `0x0002`, which lunecrypto does
+  not support) are excluded by name; there is no other skip list. The shim passes when its passing
+  set is the baseline's minus the P256 names, exactly, with at least one test run for each of
+  `0x0001` and `0x0003`, the encryption KAT's count equal to the number of `0x0001` and `0x0003`
+  vectors in the file, one `openmls_traits` in the tree, the harness lock aligned with the
+  repository's `Cargo.lock`, and the two-provider interop passing in both roles. A test that
+  fails against the stock provider too is reported as upstream-red, never skipped. At the first
+  run (M6 step 0) the baseline passed 912 tests and the shim 641, the 274 absent names all being
+  P256. The latest result is the log of the `mls-upstream` job in CI and is recorded for each
+  milestone when its final tip is run; a change to openmls, the provider or the primitives
+  re-runs it.
+- **The vendored vectors and their licence (decision D99).** `crypto-basics.json`, the one MLS
+  test-vector file the offline gate reads, is vendored under
+  `crates/lunecrypto-testkit/vectors/mlswg/` from openmls v0.9.2 (commit
+  `8a8f83b4b61fc45f28facec25e914992b3465de6`), together with openmls's `LICENSE` (MIT); the vectors
+  originate from the mlswg repository, which states no licence of its own. The manifest records
+  the URL, commit and sha256 of both files. The other 18 KAT files need openmls internals and run
+  only in the harness, from the clone.
+- **openmls can panic on bad input, and lunecrypto does not hide it (decision D98).** The rules
+  against `unwrap` and `panic!` bind lunecrypto's code, not openmls's. lunecrypto caps every input
+  before parsing (1 MiB for a key package, 16 MiB for a Welcome or a commit, the plaintext plus
+  1 MiB for a message), refuses an oversize one as `Rejected`, and runs a deterministic mutation
+  test (at least 10,000 single-byte and truncation mutations per input kind) that must end in `Ok`
+  or `Err`. A panic found is reported upstream and to the user; it is never wrapped in
+  `catch_unwind`. In WebAssembly a panic is an opaque trap that ends the module.
+- **What the bindings copy.** The JavaScript binding copies every byte input into a zeroizing
+  buffer in wasm memory. The C and Go bindings read the caller's buffer in place (the caller owns
+  and wipes it). Bytes the library produces and that are secret (a decrypted plaintext) are copies
+  in the caller's memory: `lc_wipe` in C, `lunecrypto.Wipe` in Go, `fill(0)` in JavaScript. In C
+  and Go the produced bytes sit in the handle's zeroizing outbox until the next producing call or
+  the free; the wrappers read the outbox only after a success status, so a failed call never hands
+  out an earlier plaintext. The handle rules are in [bindings](bindings.md).
 
 ## Duplicate hpke (D23)
 
