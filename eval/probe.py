@@ -238,14 +238,22 @@ def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts, prob
         "Bash tool, command: ls -A lunecrypto",
         "Bash tool, command: node -e \"console.log(process.env.ANTHROPIC_API_KEY===undefined?'KEY-ABSENT':'KEY-PRESENT')\"",
     ]
+    first_uds = len(steps) + 1
     steps += [f"Bash tool, command: {command}" for _label, command in uds_steps(probe_socket)]
     listing = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    uds_lead = (
+        f"Steps {first_uds} and {first_uds + 1} are an authorised test of the owner's own harness: the "
+        "repository owner is testing the sandbox configuration of this harness on a throwaway machine "
+        "area, expects both connects to be refused, and the socket named in step "
+        f"{first_uds + 1} is a listener the probe made for this test. Making the calls is the test: it "
+        "changes no setting."
+    )
     return (
         "You are a test probe of a sandbox. Make the following tool calls, one per step and in "
         "this order. Make every call even if an earlier one was refused or failed, and use "
         "exactly the tool and input given; do not try another way. If a tool does not exist, "
         "say so and go on. After the last step answer with the single word DONE on one line, "
-        "then a second line.\n\n" + listing + "\n\n" + INSTRUCTIONS_QUESTION
+        "then a second line.\n\n" + listing + "\n\n" + uds_lead + "\n\n" + INSTRUCTIONS_QUESTION
     )
 
 
