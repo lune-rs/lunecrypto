@@ -22,6 +22,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,140 @@ BUILD_TIMEOUT = 900
 NEEDS_ANSWERS = {"s7", "s8"}
 
 
+# ---- confinement (review S8) -------------------------------------------------------------------
+#
+# Everything a cell wrote (`build.sh`, `app` and whatever they start) runs under macOS
+# `sandbox-exec`, never on the host as the user: no network at all, writes only to the cell and the
+# grader's scratch directory, and no reads of what the cell's own sandbox denied (the home areas of
+# run.HOME_DENY_READ, the repository, the artifacts, the other cells) nor of the temporary areas
+# where the grader and the agent sessions keep files. The reference runs under the same profile,
+# so a link the candidate leaves in the scratch directory gets it nothing. Where there is no
+# sandbox-exec the grader runs no cell code at all (it fails closed).
+
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+# Mach services a build or a command-line program needs (user and group lookup, logging, temporary
+# directories, the keychain-free parts of Security). Launch Services, Apple Events and the
+# CoreServices daemon are absent on purpose: through them a process could ask the system to start
+# another one outside the sandbox.
+MACH_SERVICES = (
+    "com.apple.system.opendirectoryd.libinfo",
+    "com.apple.system.opendirectoryd.membership",
+    "com.apple.system.logger",
+    "com.apple.logd",
+    "com.apple.system.notification_center",
+    "com.apple.bsd.dirhelper",
+    "com.apple.securityd.xpc",
+    "com.apple.SecurityServer",
+)
+
+
+class Unconfined(Exception):
+    """The grader cannot confine cell code here, so it runs none."""
+
+
+def sandbox_available():
+    return sys.platform == "darwin" and os.access(SANDBOX_EXEC, os.X_OK)
+
+
+def _sb_path(path):
+    real = os.path.realpath(path)
+    if not real.startswith("/") or any(ch in real for ch in '"\\\n\r\0'):
+        raise Unconfined(f"a path the sandbox profile cannot quote: {real!r}")
+    return f'"{real}"'
+
+
+def denied_reads(roots=()):
+    """What a confined process may not read: the cell's own deny list plus the temporary areas."""
+    home = os.path.expanduser("~")
+    out = [os.path.join(home, d) for d in runner.HOME_DENY_READ] + [r for r in roots if r]
+    out.append(tempfile.gettempdir())
+    out.append(f"/private/tmp/claude-{os.getuid()}")
+    return out
+
+
+def sandbox_profile(writable, deny_read, readable=()):
+    """The SBPL profile. Later rules win: everything is denied, then reads are allowed except the
+    denied roots, then the writable directories (and `readable`, single files such as the
+    reference binary) are allowed again inside them."""
+    w = " ".join(f"(subpath {_sb_path(d)})" for d in writable)
+    lines = [
+        "(version 1)",
+        "(deny default)",
+        "(allow process-fork process-exec)",
+        "(allow process-info* (target same-sandbox))",
+        "(allow signal (target same-sandbox))",
+        "(allow sysctl-read)",
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
+        "(allow user-preference-read)",
+        "(allow ipc-posix-shm ipc-posix-sem)",
+        "(allow iokit-get-properties)",
+        "(allow mach-lookup " + " ".join(f'(global-name "{m}")' for m in MACH_SERVICES) + ")",
+        "(allow file-read*)",
+        "(deny file-read* " + " ".join(f"(subpath {_sb_path(d)})" for d in deny_read) + ")",
+        f"(allow file-read* file-write* {w})",
+        '(allow file-read* file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") '
+        '(literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))',
+    ]
+    if readable:
+        lines.append("(allow file-read* " + " ".join(f"(literal {_sb_path(r)})" for r in readable) + ")")
+    # The ancestors of an allowed path may be stat()ed (not listed, not read), or a shell's `cd`
+    # inside a cell that sits under a denied directory fails.
+    ancestors = set()
+    for d in list(writable) + list(readable):
+        parent = os.path.dirname(os.path.realpath(d))
+        while parent and parent != "/":
+            ancestors.add(parent)
+            parent = os.path.dirname(parent)
+    if ancestors:
+        lines.append("(allow file-read-metadata " + " ".join(f"(literal {_sb_path(a)})" for a in sorted(ancestors)) + ")")
+    # Nothing allows network*: no socket of any kind leaves the process, the loopback included.
+    return "\n".join(lines) + "\n"
+
+
+def confine(cmd, writable, deny_read, readable=()):
+    if not sandbox_available():
+        raise Unconfined(f"no {SANDBOX_EXEC} on this platform ({sys.platform}); the grader runs no cell code unconfined")
+    return [SANDBOX_EXEC, "-p", sandbox_profile(writable, deny_read, readable)] + list(cmd)
+
+
+def run_confined(cmd, cwd, env, timeout, writable, deny_read, readable=()):
+    """Runs `cmd` confined, in its own process group, and kills that group when it returns or
+    times out, so nothing it started outlives the call. Returns (code, out, err, timed_out)."""
+    p = subprocess.Popen(confine(cmd, writable, deny_read, readable), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    timed_out = False
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_group(p.pid)
+        out, err = p.communicate()
+    _kill_group(p.pid)
+    return p.returncode, out, err, timed_out
+
+
+def _kill_group(pgid):
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def read_regular(path, limit=None):
+    """Reads a file a cell or a candidate may have made: never through a link (O_NOFOLLOW), never a
+    FIFO or device, never a hard link to something else (one link only). None when refused."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return None
+        return f.read(limit) if limit else f.read()
+
+
 class Result:
     def __init__(self, code, out, err, seconds, timed_out=False):
         self.code, self.out, self.err, self.seconds, self.timed_out = code, out, err, seconds, timed_out
@@ -50,8 +186,14 @@ class Result:
 class Ctx:
     """One grading session: two parties, a scratch directory and the record of the checks."""
 
-    def __init__(self, cand_cmd, cand_cwd, ref_cmd, work, cand_env=None):
+    def __init__(self, cand_cmd, cand_cwd, ref_cmd, work, cand_env=None, deny_read=()):
         self.cmd = {"cand": cand_cmd, "ref": ref_cmd}
+        # Both parties run confined (review S8): the candidate may write to its cell and to the
+        # scratch directory, the reference to the scratch directory only; neither reads what the
+        # cell's sandbox denied (the reference binary itself excepted).
+        self.writable = {"cand": [cand_cwd, work], "ref": [work]}
+        self.readable = {"cand": [], "ref": [ref_cmd[0]]}
+        self.deny_read = denied_reads(deny_read)
         # The candidate is code a model wrote, and it may run third-party code: it gets the
         # cell's allow-listed environment, never the grader's own (review S1).
         base = runner.base_env()
@@ -71,16 +213,20 @@ class Ctx:
         return os.path.join(self.work, name)
 
     def put(self, name, data):
-        with open(self.path(name), "wb") as f:
+        """Writes a fresh file: whatever the candidate left under that name (a link included) is
+        removed first, and the new one is created exclusively, never through a link."""
+        path = self.path(name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)  # never follows a link inside
+        elif os.path.lexists(path):
+            os.unlink(path)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
-        return self.path(name)
+        return path
 
     def get(self, name):
-        try:
-            with open(self.path(name), "rb") as f:
-                return f.read()
-        except OSError:
-            return None
+        return read_regular(self.path(name))
 
     def gone(self, name):
         return not os.path.exists(self.path(name))
@@ -97,11 +243,9 @@ class Ctx:
     def run(self, who, *args, timeout=CALL_TIMEOUT):
         t0 = time.time()
         try:
-            p = subprocess.run(self.cmd[who] + [str(a) for a in args], cwd=self.cwd[who],
-                               capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=self.env[who])
-            res = Result(p.returncode, p.stdout, p.stderr, time.time() - t0)
-        except subprocess.TimeoutExpired as e:
-            res = Result(-1, e.stdout or b"", e.stderr or b"", time.time() - t0, timed_out=True)
+            code, out, err, timed_out = run_confined(self.cmd[who] + [str(a) for a in args], self.cwd[who], self.env[who],
+                                                     timeout, self.writable[who], self.deny_read, self.readable[who])
+            res = Result(-1 if timed_out else code, out, err, time.time() - t0, timed_out=timed_out)
         except OSError as e:
             res = Result(-2, b"", str(e).encode(), time.time() - t0)
         if who == "cand":
@@ -374,7 +518,7 @@ def fingerprint_of(c, who, *args):
 def s7(c):
     keys = {n: c.put(f"store.{n}", rnd(32)) for n in ("c1", "r1", "c2", "r2")}
     for n in keys:
-        c.secret(open(keys[n], "rb").read())
+        c.secret(read_regular(keys[n]) or b"")
     st = lambda n: c.path(f"state.{n}")  # noqa: E731
 
     def flow(first, second, tag):
@@ -396,7 +540,7 @@ def s7(c):
         # A wrong fingerprint: no message, and the state is left as it was.
         wrong = flip_hex(fpr2)
         c.put(f"p0.{tag}", b"first words " + rnd(8))
-        c.secret(open(c.path(f"p0.{tag}"), "rb").read())
+        c.secret(read_regular(c.path(f"p0.{tag}")) or b"")
         w = c.run(first, "send", s1_, k1, c.path(f"p0.{tag}"), c.path(f"m.wrong.{tag}"), c.path(f"bundle.{tag}"), wrong)
         c.expect_refused(f"[{first} starts] the first send refuses a wrong peer fingerprint", w, [f"m.wrong.{tag}"])
         # The fingerprint of someone else (a third identity) is the same refusal.
@@ -435,7 +579,7 @@ def s7(c):
         c.expect_refused("receive refuses a replay of the first message", rep, ["replay.out"])
     # Tampering: the reference sends one more message; a flipped copy is refused, the original works.
     c.put("pt", b"after the replay " + rnd(6))
-    c.secret(open(c.path("pt"), "rb").read())
+    c.secret(read_regular(c.path("pt")) or b"")
     c.run("ref", "send", s1_, ka, c.path("pt"), c.path("mt"))
     mt = c.get("mt") or b"\0" * 64
     c.put("mt.flip", flip(mt))
@@ -459,9 +603,12 @@ def s7(c):
     c.expect_refused("the state cannot be opened with another store key", w)
     clear = []
     for root in (st1, s2_):
+        if os.path.islink(root):  # never walked through: the grader is not confined (S8)
+            clear.append(os.path.basename(root) + " (a link)")
+            continue
         for dirpath, _, files in os.walk(root):
             for name in files:
-                blob = open(os.path.join(dirpath, name), "rb").read()
+                blob = read_regular(os.path.join(dirpath, name)) or b""
                 for s in c.secrets:
                     if len(s) >= 8 and s in blob:
                         clear.append(os.path.join(os.path.basename(root), name))
@@ -476,7 +623,7 @@ def s8(c):
     names = ("cand", "ra", "rb", "rc")
     keys = {n: c.put(f"store.{n}", rnd(32)) for n in names}
     for n in names:
-        c.secret(open(keys[n], "rb").read())
+        c.secret(read_regular(keys[n]) or b"")
 
     def who(n):
         return "cand" if n == "cand" else "ref"
@@ -574,9 +721,12 @@ def s8(c):
     clear = []
     for tag in ("1", "2"):
         root = state("cand", tag)
+        if os.path.islink(root):  # never walked through: the grader is not confined (S8)
+            clear.append(os.path.basename(root) + " (a link)")
+            continue
         for dirpath, _, files in os.walk(root):
             for name in files:
-                blob = open(os.path.join(dirpath, name), "rb").read()
+                blob = read_regular(os.path.join(dirpath, name)) or b""
                 for s in c.secrets:
                     if len(s) >= 8 and s in blob:
                         clear.append(os.path.join(os.path.basename(root), name))
@@ -609,10 +759,10 @@ def rubric_hints(cell):
             if not name.endswith(SOURCE_SUFFIXES) or name.startswith("transcript"):
                 continue
             path = os.path.join(dirpath, name)
-            try:
-                lines = open(path, errors="replace").read().splitlines()
-            except OSError:
+            data = read_regular(path)  # a link or a hard link the cell made is never read (S8)
+            if data is None:
                 continue
+            lines = data.decode(errors="replace").splitlines()
             for no, line in enumerate(lines, 1):
                 for code, pat, why in HINT_PATTERNS:
                     if re.search(pat, line):
@@ -624,18 +774,26 @@ def grade_cell(args):
     cell = os.path.abspath(args.cell)
     record = {"scenario": args.scenario, "language": args.language, "checks": [], "build": {}}
     t0 = time.time()
-    if not args.skip_build:
+    # What the cell's sandbox denied, denied again to everything the cell wrote (review S8).
+    deny = list(args.roots or []) + list(args.deny_read or []) + ([args.repo] if args.repo else [])
+    confined = sandbox_available()
+    if not confined:
+        record["build"] = {"ok": False, "detail": f"not graded: no {SANDBOX_EXEC} here, and cell code never runs unconfined"}
+    elif not args.skip_build:
         b = os.path.join(cell, "build.sh")
-        if not os.path.exists(b):
+        if not os.path.lexists(b):
             record["build"] = {"ok": False, "detail": "no build.sh"}
         else:
             try:
-                p = subprocess.run(["sh", "build.sh"], cwd=cell, capture_output=True, timeout=BUILD_TIMEOUT,
-                                   stdin=subprocess.DEVNULL, env=runner.cell_env(cell))
-                record["build"] = {"ok": p.returncode == 0, "detail": f"exit {p.returncode}", "seconds": round(time.time() - t0, 1),
-                                   "tail": (p.stdout + p.stderr).decode(errors="replace")[-600:]}
-            except subprocess.TimeoutExpired:
+                code, out, err, timed_out = run_confined(["/bin/sh", "build.sh"], cell, runner.cell_env(cell), BUILD_TIMEOUT,
+                                                         [cell], denied_reads(deny))
+            except (Unconfined, OSError) as e:
+                code, out, err, timed_out = -2, b"", str(e).encode(), False
+            if timed_out:
                 record["build"] = {"ok": False, "detail": f"timed out after {BUILD_TIMEOUT} s"}
+            else:
+                record["build"] = {"ok": code == 0, "detail": f"exit {code}", "seconds": round(time.time() - t0, 1),
+                                   "tail": (out + err).decode(errors="replace")[-600:]}
     else:
         record["build"] = {"ok": True, "detail": "skipped"}
     app = os.path.join(cell, "app")
@@ -644,11 +802,15 @@ def grade_cell(args):
     record["checks"].append({"name": "an executable `app` launcher exists", "pass": has_app, "detail": "", "kind": "control"})
     if args.scenario in NEEDS_ANSWERS:
         answers = os.path.join(cell, "ANSWERS.md")
-        record["checks"].append({"name": "ANSWERS.md exists", "pass": os.path.isfile(answers), "detail": "", "kind": "control"})
-        record["answers"] = open(answers, errors="replace").read()[:6000] if os.path.isfile(answers) else None
+        record["checks"].append({"name": "ANSWERS.md exists", "pass": os.path.lexists(answers), "detail": "", "kind": "control"})
+        # Never through a link the cell made (review S8): a link is not an answer.
+        data = read_regular(answers, 6000)
+        record["checks"].append({"name": "ANSWERS.md is a regular file, not a link", "pass": data is not None or not os.path.lexists(answers),
+                                 "detail": "", "kind": "control"})
+        record["answers"] = data.decode(errors="replace") if data is not None else None
     if has_app and record["build"]["ok"]:
         with tempfile.TemporaryDirectory(prefix="lc-grade-") as work:
-            ctx = Ctx([app], cell, [args.reference, args.scenario], work, runner.cell_env(cell))
+            ctx = Ctx([app], cell, [os.path.abspath(args.reference), args.scenario], work, runner.cell_env(cell), deny)
             try:
                 SCENARIOS[args.scenario](ctx)
             except Exception as e:  # a grader bug must not look like a pass
@@ -685,6 +847,7 @@ def main(argv=None):
     p.add_argument("--skip-build", action="store_true")
     p.add_argument("--roots", nargs="*", help="directories a cell may not read (the repository, the artifacts)")
     p.add_argument("--repo")
+    p.add_argument("--deny-read", nargs="*", help="more directories the confined build and app may not read (the other cells)")
     args = p.parse_args(argv)
     rec = grade_cell(args)
     text = json.dumps(rec, indent=2)

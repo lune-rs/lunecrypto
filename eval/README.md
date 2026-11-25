@@ -69,8 +69,12 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
 python3 -I eval/run.py seed  --repo R --sha S --run-root D
 python3 -I eval/run.py probe --repo R --sha S --run-root D --out O --artifacts A [--only A1,CTL,...]
 python3 -I eval/run.py run   --repo R --sha S --run-root D --out O --artifacts A --round N --cells s1:rust,...
+python3 -I eval/run.py grade --repo R --run-root D --out O --artifacts A --round N --reference BIN
 python3 -I eval/run.py finish-round --run-root D --round N --dest DIR
 ```
+
+`grade` runs on macOS only: it confines the cells' code with `sandbox-exec` (below) and, where that
+does not exist, grades every cell as not built rather than run its code unconfined.
 
 No file in the repository holds a local path: `R`, `D`, `O` and `A` are arguments. A probe prompt
 names the run's own paths and is built at run time.
@@ -121,6 +125,44 @@ histories, `~/.docker`, `~/.gnupg`) and it can write the system temporary area. 
 nothing it reads can leave the machine by itself; it can reach the transcript, which is private, and
 the model's context. The audit of every transcript is the backstop for what it can see; this is a limit
 of the setup and is stated in the sign-off report.
+
+## The grading sandbox (review S8)
+
+The grader runs what a cell wrote: `build.sh`, the `app` launcher and everything they start. None of it
+runs on the host as the user. `grade.py` runs each of them under macOS `sandbox-exec` with a profile it
+generates (`sandbox_profile`), in a process group of its own that is killed when the call returns:
+
+- **Everything is denied by default**; process start, signals and process information within the
+  sandbox, read-only `sysctl` (not other processes' arguments), and a short list of Mach services
+  (user lookup, logging, temporary directories) are allowed. Launch Services, Apple Events and the
+  CoreServices daemon are not, so the code cannot ask another app to run something for it.
+- **No network**: no rule allows any socket out, the loopback included.
+- **Reads** are allowed except the cell sandbox's deny list: the home areas (`~/.claude` with the private
+  agent-doc store, `~/.ssh`, `~/.config`, `~/Library`, `~/Projects`), the repository, the artifacts, the
+  directories passed with `--deny-read` (`run.py grade` passes every other cell and the seed), the
+  system temporary directory and `/private/tmp/claude-<uid>`. The parent directories of the cell can be
+  `stat`ed, not listed.
+- **Writes** only to the cell (the build) or to the cell and the grader's scratch directory (each `app`
+  call). The environment is the cell's allow-list (`run.cell_env`), with `HOME` real but unwritable.
+- **The reference** runs under the same profile, writing only the scratch directory and reading its
+  own binary; so a link the candidate leaves there gets nothing, whoever opens it.
+- **The grader's own reads and writes** of cell or scratch files never follow a link: `ANSWERS.md`,
+  the rubric hints, the candidate's outputs and state are read with `O_NOFOLLOW` and only when they are
+  regular files with one link; a file the grader writes into the scratch directory is unlinked first and
+  created exclusively. A linked `ANSWERS.md` fails the check "ANSWERS.md is a regular file, not a link"
+  and the judge gets no text.
+
+`test_harness.py` proves each property against a known answer (the same command unconfined does
+succeed): a canary in a denied directory and each home area are unreadable, a hard link to the canary
+is refused, a write to `~` fails and leaves nothing, a loopback server sees no connection, Apple Events
+fail, an offline C and Cargo build passes (the positive control), and `grade_cell` with a stand-in
+candidate whose `build.sh` and `app` try all three escapes records three refusals each and keeps the
+canary out of `grade.json`. Without `sandbox-exec` neither `build.sh` nor `app` runs.
+
+What it does not stop: reads of what is not on the deny list (as in the cell); CPU, memory and disk
+use inside the cell (only the time limits bound them); `cc` prints a harmless "couldn't create cache
+file" line, because `xcrun` keeps its cache in the denied temporary directory. `sandbox-exec` is
+deprecated by Apple but works on the macOS this was tested on; there is no Linux grader.
 
 ## The scenarios (D104)
 
@@ -174,7 +216,9 @@ passes every check of every scenario; the refusing stub (`stubs/fail`) and the a
 (`stubs/accept`) both fail every scenario, the first every positive check and the second every negative
 one; three mutants of the reference (S3's `verify` accepts everything, S1's `keygen` prints the key,
 S2's `verify` ignores the password) are each caught by the check that names them; `summarize.py` makes
-its table.
+its table. `test_harness.py` (run first) also runs `run.py` as a script: every subcommand prints
+its usage, an unknown or missing subcommand exits non-zero, and `finish-round` does its work and
+reports a failure as exit 1 (fix round 2: a lost `main()` once made every subcommand a silent no-op).
 
 ## For the judge (never in a prompt)
 

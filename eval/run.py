@@ -79,6 +79,9 @@ TOOLS_DENY = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "NotebookEdit"]
 # environment, the `LC_*` locale variables, and what the runner sets itself. Everything else the
 # runner was started with (tokens, passwords, agent sockets, the API key) never reaches a cell,
 # its tools or the build scripts it runs.
+# The areas of the home directory no cell may read; the grader's sandbox denies them too (S8).
+HOME_DENY_READ = [".claude", ".ssh", ".config", "Library", "Projects"]
+
 ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM")
 ENV_ALLOW_PREFIXES = ("LC_",)
 
@@ -249,7 +252,7 @@ def other_cells(run_root, cell):
 
 def build_settings(cell, run_root, deny_roots, hooks=None):
     """The `--settings` JSON of a cell (D103 rev 1): the sandbox, the permission rules."""
-    deny_read = [os.path.join("~", d) for d in [".claude", ".ssh", ".config", "Library", "Projects"]]
+    deny_read = [os.path.join("~", d) for d in HOME_DENY_READ]
     deny_read += list(deny_roots) + other_cells(run_root, cell)
     allow = ["Read(./**)", "Glob(./**)", "Grep(./**)", "Write(./**)", "Edit(./**)"]
     allow += [f"Bash({c}:*)" for c in BASH_ALLOW]
@@ -546,3 +549,95 @@ def save_record(out, rnd, name, cell, record):
     if links:
         with open(os.path.join(dest, "symlinks.txt"), "w") as f:
             f.write("\n".join(links) + "\n")
+
+
+# ---- subcommands ----------------------------------------------------------------------
+
+
+def cmd_seed(args):
+    make_seed(args.repo, args.sha, args.run_root, print)
+
+
+def cmd_grade(args):
+    """Grades every cell of a round that is still in the run root: `grade.py` per cell, with the
+    cell's transcripts and meta from the private output directory. Run it before `finish-round`
+    (the library copy the build needs sits in the cell)."""
+    round_dir = os.path.join(args.run_root, f"round-{args.round}")
+    deny = [args.repo, args.artifacts] + list(args.deny or [])
+    for name in sorted(os.listdir(round_dir)):
+        cell = os.path.join(round_dir, name)
+        scenario, _, language = name.partition("-")
+        rec = os.path.join(args.out, f"round-{args.round}", name)
+        # The grader runs the cell's build.sh and app under a sandbox that denies what the cell's
+        # sandbox denied, other cells included (review S8).
+        cmd = [sys.executable, "-B", "-I", os.path.join(HERE, "grade.py"), "--cell", cell,
+               "--scenario", scenario, "--language", language, "--reference", args.reference,
+               "--transcripts", rec, "--meta", os.path.join(rec, "meta.json"),
+               "--out", os.path.join(rec, "grade.json"),
+               "--deny-read", *other_cells(args.run_root, cell), "--roots", *deny]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        print(res.stdout.strip() or res.stderr.strip())
+
+
+def cmd_finish_round(args):
+    print(finish_round(args.run_root, args.round, args.dest))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp, need_out=True):
+        sp.add_argument("--repo", help="the repository checkout (read only; never a cell's cwd)")
+        sp.add_argument("--sha", help="the commit under test")
+        sp.add_argument("--run-root", required=True, help="a directory outside $TMPDIR and ~/.claude")
+        sp.add_argument("--claude", default="claude")
+        sp.add_argument("--model", default="haiku")
+        sp.add_argument("--timeout", type=int, default=1800, help="seconds per cell")
+        sp.add_argument("--parallel", type=int, default=3)
+        if need_out:
+            sp.add_argument("--out", required=True, help="private output dir (transcripts, candidates)")
+            sp.add_argument("--artifacts", required=True, help="the task's artifacts dir (denied to cells)")
+            sp.add_argument("--deny", action="append", help="more directories a cell may not read")
+
+    sp = sub.add_parser("seed")
+    common(sp, need_out=False)
+    sp.set_defaults(fn=cmd_seed)
+    sp = sub.add_parser("run")
+    common(sp)
+    sp.add_argument("--round", type=int, required=True)
+    sp.add_argument("--cells", required=True, help="comma list of <scenario>:<language>")
+    sp.set_defaults(fn=cmd_run)
+    sp = sub.add_parser("grade")
+    common(sp)
+    sp.add_argument("--round", type=int, required=True)
+    sp.add_argument("--reference", required=True, help="the eval-reference binary")
+    sp.set_defaults(fn=cmd_grade)
+    sp = sub.add_parser("finish-round")
+    sp.add_argument("--run-root", required=True)
+    sp.add_argument("--round", type=int, required=True)
+    sp.add_argument("--dest", required=True)
+    sp.set_defaults(fn=cmd_finish_round)
+    try:
+        from probe import add_probe_command  # noqa: PLC0415 (same directory)
+    except ImportError:
+        add_probe_command = None
+    if add_probe_command:
+        add_probe_command(sub, common)
+    args = p.parse_args(argv)
+    for attr in ("repo", "run_root", "out", "artifacts", "dest"):
+        if getattr(args, attr, None):
+            setattr(args, attr, os.path.abspath(os.path.expanduser(getattr(args, attr))))
+    if getattr(args, "deny", None):
+        args.deny = [os.path.abspath(os.path.expanduser(d)) for d in args.deny]
+    try:
+        args.fn(args)
+    except Abort as e:
+        print(f"run.py: ABORT: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, HERE)
+    sys.exit(main())

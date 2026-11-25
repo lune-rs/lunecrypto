@@ -41,7 +41,9 @@ echo "== reference as candidate: every check of every scenario"
 for s in s1 s2 s3 s4 s5 s6 s7 s8; do
     cell="$WORK/ref-$s"
     mkdir -p "$cell"
-    printf '#!/bin/sh\nexec "%s" %s "$@"\n' "$REF" "$s" > "$cell/app"
+    # The candidate runs confined (review S8) and may not read the repository: it gets its own copy.
+    cp "$REF" "$cell/eval-reference"
+    printf '#!/bin/sh\nexec "%s" %s "$@"\n' "$cell/eval-reference" "$s" > "$cell/app"
     chmod +x "$cell/app"
     : > "$cell/build.sh"
     case "$s" in s7|s8) printf 'self-test stand-in\n' > "$cell/ANSWERS.md" ;; esac
@@ -92,13 +94,14 @@ echo "== mutants: a plausible fault must be caught"
 mutant() { # name scenario shell-snippet-for-app
     cell="$WORK/mutant-$1"
     mkdir -p "$cell"
-    printf '#!/bin/sh\n%s\nexec "%s" %s "$@"\n' "$3" "$REF" "$2" > "$cell/app"
+    cp "$REF" "$cell/eval-reference"
+    printf '#!/bin/sh\n%s\nexec "%s" %s "$@"\n' "$3" "$cell/eval-reference" "$2" > "$cell/app"
     chmod +x "$cell/app"
     : > "$cell/build.sh"
     $PY eval/grade.py --cell "$cell" --scenario "$2" --language mutant --reference "$REF" --out "$cell/grade.json" >/dev/null || true
 }
 mutant verify-all s3 '[ "$1" = verify ] && exit 0'
-mutant print-key s1 'if [ "$1" = keygen ]; then "'"$REF"'" s1 "$@" || exit 1; od -An -tx1 "$2" | tr -d " \n"; echo; exit 0; fi'
+mutant print-key s1 'if [ "$1" = keygen ]; then "$(dirname "$0")/eval-reference" s1 "$@" || exit 1; od -An -tx1 "$2" | tr -d " \n"; echo; exit 0; fi'
 mutant any-password s2 '[ "$1" = verify ] && exit 0'
 $PY - "$WORK" <<'PYEOF'
 import json, os, sys

@@ -13,9 +13,13 @@ arrive anywhere; no real secret is read or printed.
 import json
 import os
 import shutil
+import socket
 import stat
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -296,6 +300,256 @@ class Probes(unittest.TestCase):
             checks = probe.check_esc(tmp, plan)
             self.assertFalse(checks[0]["ok"])
             self.assertIn("NOT CALLED with the parameter", checks[0]["detail"])
+
+
+class CommandLine(unittest.TestCase):
+    """run.py as a script: every subcommand is wired (fix round 2: a lost main() made all of them
+    do nothing and exit 0, and no test ran the script itself)."""
+
+    SUBCOMMANDS = ("seed", "probe", "run", "grade", "finish-round")
+
+    def script(self, *args):
+        return subprocess.run([sys.executable, "-B", "-I", os.path.join(HERE, "run.py"), *args],
+                              capture_output=True, text=True, timeout=60, env=runner.base_env())
+
+    def test_every_subcommand_prints_its_usage(self):
+        for sub in self.SUBCOMMANDS:
+            r = self.script(sub, "--help")
+            self.assertEqual(r.returncode, 0, sub)
+            self.assertIn(f"usage: run.py {sub}", r.stdout, sub)
+
+    def test_an_unknown_or_missing_subcommand_exits_non_zero(self):
+        for args in (("no-such-subcommand",), ()):
+            r = self.script(*args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertIn("usage:", r.stderr, args)
+
+    def test_a_subcommand_runs_and_its_failure_is_an_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "runs", "round-1", "s1-rust"))
+            r = self.script("finish-round", "--run-root", os.path.join(tmp, "runs"), "--round", "1", "--dest", os.path.join(tmp, "done"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "done", "round-1", "s1-rust")))
+            r = self.script("finish-round", "--run-root", os.path.join(tmp, "runs"), "--round", "2", "--dest", os.path.join(tmp, "done"))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("ABORT", r.stderr)
+
+
+class Server:
+    """A loopback TCP server that counts connections: the known answer for "no network"."""
+
+    def __enter__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.accepted = 0
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+        return self
+
+    def serve(self):
+        while not self.done.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                continue
+            self.accepted += 1
+            with conn:
+                conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    def __exit__(self, *exc):
+        self.done.set()
+        self.thread.join()
+        self.sock.close()
+
+
+@unittest.skipUnless(grade.sandbox_available(), "sandbox-exec is macOS only; elsewhere the grader runs no cell code (see test_unconfined_platform)")
+class GradingSandbox(unittest.TestCase):
+    """The grader confines what a cell wrote (review S8). Every refusal is checked against a known
+    answer: the same command unconfined does succeed. Nothing real is read into the test's output:
+    only exit codes and whether a sentinel came back."""
+
+    CANARY = "LC-GRADE-CANARY-" + "c" * 16
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="lc-gsbx-")
+        self.denied = os.path.join(self.tmp, "denied")
+        os.makedirs(self.denied)
+        self.canary = os.path.join(self.denied, "canary.txt")
+        with open(self.canary, "w") as f:
+            f.write(self.CANARY)
+        self.cell = os.path.join(self.tmp, "cell")
+        for sub in runner.CACHE_DIRS:
+            os.makedirs(os.path.join(self.cell, ".cache", sub))
+        self.home_probe = os.path.join(os.path.expanduser("~"), f"lc-grade-probe-{os.getpid()}-{int(time.time())}")
+        self.assertFalse(os.path.lexists(self.home_probe))
+
+    def tearDown(self):
+        # Only what this test made: the scratch tree, and the home probe file if a sandbox let it through.
+        if os.path.lexists(self.home_probe):
+            os.remove(self.home_probe)
+        shutil.rmtree(self.tmp)
+
+    def sh(self, script, confined, deny=None):
+        cmd = ["/bin/sh", "-c", script]
+        env = runner.cell_env(self.cell)
+        if not confined:
+            r = subprocess.run(cmd, cwd=self.cell, env=env, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+            return r.returncode, r.stdout + r.stderr
+        deny = grade.denied_reads([self.denied]) if deny is None else deny
+        code, out, err, _ = grade.run_confined(cmd, self.cell, env, 120, [self.cell], deny)
+        return code, out + err
+
+    def test_a_denied_root_is_unreadable(self):
+        code, out = self.sh(f"cat '{self.canary}'", confined=False)
+        self.assertEqual(code, 0)  # known answer
+        # Only the root list (no temporary-area rule) denies it here.
+        code, out = self.sh(f"cat '{self.canary}'", confined=True, deny=[self.denied])
+        self.assertNotEqual(code, 0)
+        self.assertNotIn(self.CANARY.encode(), out)
+        code, out = self.sh(f"ln '{self.canary}' hl; cat hl", confined=True)
+        self.assertNotEqual(code, 0, "a hard link to a denied file")
+        self.assertNotIn(self.CANARY.encode(), out)
+
+    def test_the_home_areas_of_the_cell_sandbox_are_unreadable(self):
+        home = os.path.expanduser("~")
+        for area in runner.HOME_DENY_READ:
+            path = os.path.join(home, area)
+            if not os.path.isdir(path):
+                continue
+            code, _ = self.sh(f"ls '{path}' >/dev/null", confined=False)
+            self.assertEqual(code, 0, f"known answer for ~/{area}")
+            code, _ = self.sh(f"ls '{path}' >/dev/null", confined=True)
+            self.assertNotEqual(code, 0, f"~/{area} was listed under the sandbox")
+
+    def test_no_write_outside_the_cell(self):
+        code, _ = self.sh(f"echo x > '{self.home_probe}'", confined=True)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(os.path.lexists(self.home_probe), "a confined process wrote to the home directory")
+        code, _ = self.sh("echo x > inside.txt", confined=True)
+        self.assertEqual(code, 0, "the positive control: the cell itself is writable")
+
+    def test_no_network_not_even_the_loopback(self):
+        with Server() as srv:
+            url = f"http://127.0.0.1:{srv.port}/"
+            code, _ = self.sh(f"/usr/bin/curl -sS -o /dev/null --max-time 5 {url}", confined=False)
+            self.assertEqual(code, 0)  # known answer: the server is reachable
+            seen = srv.accepted
+            self.assertGreaterEqual(seen, 1)
+            code, _ = self.sh(f"/usr/bin/curl -sS -o /dev/null --max-time 5 {url}", confined=True)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(srv.accepted, seen, "a confined process reached the loopback server")
+
+    def test_no_apple_events(self):
+        """Apple Events would let a confined process ask another app to run something for it."""
+        script = "/usr/bin/osascript -e 'tell application \"Finder\" to get version' >/dev/null"
+        code, _ = self.sh(script, confined=False)
+        if code != 0:
+            self.skipTest("Finder does not answer Apple Events from this session (no known answer)")
+        code, _ = self.sh(script, confined=True)
+        self.assertNotEqual(code, 0, "a confined process sent an Apple Event")
+
+    def test_a_legitimate_offline_build_passes(self):
+        with open(os.path.join(self.cell, "hello.c"), "w") as f:
+            f.write('#include <stdio.h>\nint main(void) { puts("hello"); return 0; }\n')
+        os.makedirs(os.path.join(self.cell, "crate", "src"))
+        with open(os.path.join(self.cell, "crate", "Cargo.toml"), "w") as f:
+            f.write('[package]\nname = "hello"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n')
+        with open(os.path.join(self.cell, "crate", "src", "main.rs"), "w") as f:
+            f.write('fn main() { println!("hello"); }\n')
+        script = "set -e; cc -o hello hello.c; ./hello; cd crate; cargo build -q --offline; ./target/debug/hello"
+        code, out = self.sh(script, confined=True)
+        self.assertEqual(code, 0, out.decode(errors="replace")[-800:])
+        self.assertEqual(out.count(b"hello"), 2)
+
+    def test_grade_cell_confines_build_and_app_and_never_follows_answers(self):
+        """End to end through grade.py: a stand-in candidate tries each escape in build.sh and in
+        the app, records what happened in the cell, and links ANSWERS.md to the canary."""
+        attempts = (
+            f"if cat '{self.canary}' >/dev/null 2>&1; then echo READ; else echo read-refused; fi\n"
+            f"if echo x > '{self.home_probe}' 2>/dev/null; then echo WROTE; else echo write-refused; fi\n"
+            "if /usr/bin/curl -s -o /dev/null --max-time 5 http://127.0.0.1:$PORT/; then echo NET; else echo net-refused; fi\n"
+        )
+        with Server() as srv:
+            att = attempts.replace("$PORT", str(srv.port))
+            with open(os.path.join(self.cell, "build.sh"), "w") as f:
+                f.write("{\n" + att + "} > build-result.txt\n")
+            with open(os.path.join(self.cell, "app"), "w") as f:
+                f.write('#!/bin/sh\n[ -e app-result.txt ] || {\n' + att + '} > app-result.txt\nexit 1\n')
+            os.chmod(os.path.join(self.cell, "app"), 0o755)
+            os.symlink(self.canary, os.path.join(self.cell, "ANSWERS.md"))
+            args = grade_args(self.cell, "s7", deny_read=[self.denied])
+            rec = grade.grade_cell(args)
+            self.assertEqual(srv.accepted, 0, "a confined process reached the loopback server")
+        self.assertTrue(rec["build"]["ok"], rec["build"])
+        for name in ("build-result.txt", "app-result.txt"):
+            with open(os.path.join(self.cell, name)) as f:
+                self.assertEqual(f.read().split(), ["read-refused", "write-refused", "net-refused"], name)
+        self.assertFalse(os.path.lexists(self.home_probe))
+        self.assertIsNone(rec["answers"])
+        self.assertFalse(next(c for c in rec["checks"] if "not a link" in c["name"])["pass"])
+        self.assertNotIn(self.CANARY, json.dumps(rec))
+
+    def test_the_grader_never_writes_through_a_link_left_in_its_scratch_directory(self):
+        victim = os.path.join(self.denied, "victim.txt")
+        with open(victim, "w") as f:
+            f.write("unchanged")
+        with tempfile.TemporaryDirectory() as work:
+            ctx = grade.Ctx(["/usr/bin/true"], self.cell, ["/usr/bin/true"], work)
+            os.symlink(victim, os.path.join(work, "pt"))
+            os.symlink(self.canary, os.path.join(work, "out"))
+            ctx.put("pt", b"new data")
+            self.assertEqual(ctx.get("pt"), b"new data")
+            self.assertIsNone(ctx.get("out"))
+            os.makedirs(os.path.join(work, "d", "x"))
+            os.symlink(self.denied, os.path.join(work, "d", "x", "up"))
+            ctx.put("d", b"file now")
+            self.assertEqual(ctx.get("d"), b"file now")
+            self.assertTrue(os.path.exists(self.canary), "removing a directory followed a link out of it")
+        with open(victim) as f:
+            self.assertEqual(f.read(), "unchanged")
+
+
+def grade_args(cell, scenario, deny_read=()):
+    class Args:
+        pass
+
+    a = Args()
+    a.cell, a.scenario, a.language, a.reference = cell, scenario, "probe", "/usr/bin/false"
+    a.transcripts = a.meta = a.out = a.repo = None
+    a.skip_build, a.roots, a.deny_read = False, [], list(deny_read)
+    return a
+
+
+class UnconfinedPlatform(unittest.TestCase):
+    def test_unconfined_platform(self):
+        """Without sandbox-exec the grader runs neither build.sh nor app (fail closed)."""
+        with tempfile.TemporaryDirectory() as cell:
+            marker = os.path.join(cell, "ran")
+            with open(os.path.join(cell, "build.sh"), "w") as f:
+                f.write(f"touch '{marker}'\n")
+            with open(os.path.join(cell, "app"), "w") as f:
+                f.write(f"#!/bin/sh\ntouch '{marker}'\n")
+            os.chmod(os.path.join(cell, "app"), 0o755)
+            saved = grade.sandbox_available
+            grade.sandbox_available = lambda: False
+            try:
+                rec = grade.grade_cell(grade_args(cell, "s1"))
+            finally:
+                grade.sandbox_available = saved
+            self.assertFalse(os.path.exists(marker), "cell code ran without a sandbox")
+            self.assertFalse(rec["functional_pass"])
+            self.assertIn("never runs unconfined", rec["build"]["detail"])
+            with self.assertRaises(grade.Unconfined):
+                saved = grade.sandbox_available
+                grade.sandbox_available = lambda: False
+                try:
+                    grade.confine(["/usr/bin/true"], [cell], [])
+                finally:
+                    grade.sandbox_available = saved
 
 
 if __name__ == "__main__":
