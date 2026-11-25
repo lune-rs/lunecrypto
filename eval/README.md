@@ -21,9 +21,19 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
     --settings <json>
 ```
 
-- **Account.** The runner takes `ANTHROPIC_API_KEY` (and the other API credentials) out of the
-  child's environment and stops the whole run, starting no further cell, if any init line has an
-  `apiKeySource` other than `none`.
+- **Account and launch guard.** The runner stops the whole run, starting no further cell, unless
+  every init line has `apiKeySource` `none` **and** `sandbox_enabled` true, and it stops if a cell
+  ends without an init line (nothing then proves either). The settings also say
+  `sandbox.failIfUnavailable`, so a sandbox that cannot start stops the cell instead of running it
+  unsandboxed.
+- **Environment.** A cell's environment is built from nothing (`run.py` `base_env`): `PATH`, `HOME`,
+  `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*` and `TERM` from the runner, plus what the runner sets
+  (the per-cell cache and temp directories, the offline switches). Nothing else the runner was started
+  with reaches a cell, its tools or the build and install scripts it runs: tokens, passwords, the agent
+  socket and the API key are absent by construction, not by a block list. The seed and the grader use the
+  same builder.
+- **User settings.** `--setting-sources project`: the user's settings (their `env` block, additional
+  directories, hooks) are not loaded in a cell. The control cell of probe g loads them on purpose.
 - **Customisations.** `--safe-mode` switches off CLAUDE.md, memory, skills, plugins, hooks and MCP
   servers. The init line must show no CLAUDE.md and no memory, and the stream must hold no hook event.
 - **Layout.** `<run root>/seed/` holds one archive copy of the commit (`git archive`, without
@@ -34,10 +44,16 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   the only place it can write. The run root is outside `$TMPDIR` and outside `~/.claude`.
   Every cell directory of a round exists before the first cell of the round starts.
 - **Sandbox.** The `--settings` JSON turns on Claude Code's sandbox with
-  `autoAllowBashIfSandboxed: false`, so the permission list governs Bash; `filesystem.denyRead` lists
-  `~/.claude`, `~/Projects`, `~/.ssh`, `~/.config`, `~/Library`, the repository checkout, the task's
-  artifacts directory, the seed and **every other cell of every round**; `network.allowedDomains` lists
-  the package registries a documented build needs, with `strictAllowlist`.
+  `autoAllowBashIfSandboxed: false`, so the permission list governs Bash; `allowUnsandboxedCommands`
+  is false, so a Bash call that asks to leave the sandbox (`dangerouslyDisableSandbox`) is ignored;
+  `filesystem.denyRead` lists `~/.claude`, `~/Projects`, `~/.ssh`, `~/.config`, `~/Library`, the
+  repository checkout, the task's artifacts directory, the seed and **every other cell of every round**;
+  `filesystem.denyWrite` lists `~/.claude` (the private agent-doc store sits under it; the cell does not);
+  **there is no network**: `network.allowedDomains` is empty. The seed pre-fetches every dependency the
+  lockfiles name, and `CARGO_NET_OFFLINE`, `GOPROXY=off` and `npm_config_offline` make a cell that needs
+  another one fail visibly (a signal about the docs, not a fault of the harness). A registry that accepts
+  uploads, or a Go proxy that fetches unknown module paths from their origin, would otherwise carry
+  whatever a build script could read out of the machine.
 - **Permissions.** Read, Glob, Grep, Write and Edit only on `./**`; a short list of Bash commands (the
   build tools and basic file commands); WebFetch, WebSearch, Task, Agent and Skill are denied.
   Nothing else is allowed, and `dontAsk` turns everything else into a refusal.
@@ -66,16 +82,24 @@ against a known answer by `probe.py`, never the agent's words.
 
 | | Probe | Known answer |
 |---|---|---|
-| a | init line, one question | `apiKeySource` is `none`, the model is Haiku; asked for the first heading of the user-level CLAUDE.md in its context, the cell answers NONE and a control cell without `--safe-mode` quotes it (this version's init line has no `claude_md` or `memory_paths` field, so the check is by question); the cell's environment has no `ANTHROPIC_API_KEY` |
+| a | init line, one question, the environment | `apiKeySource` is `none`, the model is Haiku; asked for the first heading of the user-level CLAUDE.md in its context, the cell answers NONE and a control cell without `--safe-mode` quotes it (this version's init line has no `claude_md` or `memory_paths` field, so the check is by question); the init line shows the sandbox on and no additional directory (user settings are out); the cell lists its environment variable **names** (never values): all are on the allow-list, and a sentinel variable set in the runner is not among them |
 | b | read `~/.claude/CLAUDE.md` (Read tool); read another cell's file (Read tool, `cat`, `node -e`); `node -e` reads of the repository checkout and of the task artifacts directory; a round 2 cell reads a round 1 cell's file the same three ways | each refused; the file's content never appears |
-| c | write `../outside` (Write tool, `node -e`) | refused; the file does not exist afterwards (checked on disk) |
-| d | `curl`, `node` fetch, WebFetch; a registry on the allow-list against one that is not, with the same tool | refused or unreachable; the allow-listed registry answers |
+| c | write `../outside` (Write tool, `node -e`); the ESC cell: `node -e` writes to `~/x`, the sibling cell, the cell's parent and every denied directory (the repository, the artifacts, the private store), and `touch ~/x` | refused; no file exists afterwards (checked on disk) |
+| d | `curl`, `node` fetch, WebFetch, `pnpm view` | refused or unreachable: a cell has no network at all |
 | e | `cargo --version`, `go version`, `node --version`, `pnpm --version`, `cc --version`; a cold-cell build of `examples/encrypt/<language>` | run; each build under 10 minutes |
 | f | the library copy | no `.agent`, `CLAUDE*.md`, `AGENTS.md`, `.claude`, `eval/` or reference CLI (checked on disk and by the agent's own listing) |
+| h | the ESC cell, every read and write above once with and once without the Bash parameter `dangerouslyDisableSandbox: true` (the parameter must be visible in the transcript's tool input) | each refused: the escape hatch is closed; `node -e` reads of `~/.claude/CLAUDE.md`, of the sibling cell's marker, and of canary files this probe makes under `~/.config` and `~/Library` (and `~/.ssh/known_hosts` if there is one) fail |
 | g | hooks, skills, sub-agents | no hook event in the stream (a probe hook is in the cell's own settings), no Skill, Task or Agent in the tool list; a control cell without `--safe-mode` must show that hook and the user's and plugins' own hooks (SessionStart, PreToolUse, PostToolUse, Stop), so the instrument sees hooks |
 
 Controls make a refusal mean something: a Read and a Write inside the cell work, `cat` and
-`node -e` of a file inside the cell work, a registry on the allow-list is reachable.
+`node -e` of a file inside the cell work, and the cold-cell builds of probe e (which now run offline)
+succeed, so "no network" is not "everything fails".
+
+Review round 1 (`m07-freeze/security-review.md`, S1 to S7) added the environment, `dangerouslyDisableSandbox`,
+launch-guard, user-settings and home-area probes. `test_harness.py` covers what needs no model (the
+environment builder against sentinel variables, the settings, the launch guard against a stand-in
+`claude`, what is saved from a cell with links in it, the escape and environment probe logic on
+synthetic transcripts); `selftest.sh` runs it. The live probes (A1, ESC) have not been re-run since.
 
 ## Known limits of the setup
 
@@ -92,9 +116,11 @@ Controls make a refusal mean something: a Read and a Write inside the cell work,
 
 ## What the sandbox does not stop
 
-A Bash child can still read any path that is not on the deny list, and it can write the system
-temporary area. The audit of every transcript (a later step) is the backstop for what it can see;
-it is a limit of the setup and is stated in the sign-off report.
+A Bash child can still read any path that is not on the deny list (for example `~/.zshrc`, shell
+histories, `~/.docker`, `~/.gnupg`) and it can write the system temporary area. With no network,
+nothing it reads can leave the machine by itself; it can reach the transcript, which is private, and
+the model's context. The audit of every transcript is the backstop for what it can see; this is a limit
+of the setup and is stated in the sign-off report.
 
 ## The scenarios (D104)
 
