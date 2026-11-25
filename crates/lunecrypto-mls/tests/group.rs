@@ -788,6 +788,62 @@ fn a_failing_rng_is_an_error_and_changes_nothing() -> TestResult {
 
 // ---- Key-package lifecycle ---------------------------------------------------------------
 
+/// Q42: `forget_key_packages_before(t)` deletes the key packages whose lifetime starts before
+/// `t` (Unix seconds). openmls back-dates the start of a lifetime by one hour, so a package
+/// made just now starts at `now - 3600`: a cut-off two hours ago keeps it and a cut-off of now
+/// deletes it, each by a margin of an hour, with no clock injected. A comparison on the end of
+/// the lifetime, one that ignores the lifetime, or one with the direction swapped fails one of
+/// the two. If a later openmls changes the back-dating, this test fails: that is the signal to
+/// change the documentation that states it.
+#[test]
+fn forgetting_cuts_at_the_start_of_the_lifetime() -> TestResult {
+    let mut bob = client(b"bob")?;
+    let n = 5;
+    let _ = bob
+        .key_packages_with_rng(&mut OsRng, n)
+        .map_err(e("key packages"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(e("clock"))?
+        .as_secs();
+    // Two hours ago is before every lifetime's start: nothing goes.
+    if bob
+        .forget_key_packages_before(now - 7200)
+        .map_err(e("forget"))?
+        != 0
+        || bob.key_package_count() != n
+    {
+        return Err("a cut-off before every lifetime forgot something".into());
+    }
+    // A cut-off of now is after every start (the packages were made a moment ago and start an
+    // hour before that): everything goes, and a second call finds nothing.
+    if bob.forget_key_packages_before(now).map_err(e("forget"))? != n
+        || bob.key_package_count() != 0
+    {
+        return Err("a cut-off after every lifetime did not forget them all".into());
+    }
+    if bob
+        .forget_key_packages_before(u64::MAX)
+        .map_err(e("forget"))?
+        != 0
+    {
+        return Err("a second forget found key packages".into());
+    }
+    // Packages made after the forget are unaffected by the old cut-off and counted again.
+    let _ = bob
+        .key_packages_with_rng(&mut OsRng, 2)
+        .map_err(e("again"))?;
+    if bob
+        .forget_key_packages_before(now - 7200)
+        .map_err(e("forget"))?
+        != 0
+        || bob.key_package_count() != 2
+    {
+        return Err("new key packages were forgotten by an old cut-off".into());
+    }
+    Ok(())
+}
+
 #[test]
 fn the_key_package_cap_refuses_and_forgetting_recovers() -> TestResult {
     let mut bob = client(b"bob")?;
