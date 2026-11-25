@@ -63,7 +63,7 @@ REGISTRY_DOMAINS = [
 BASH_ALLOW = [
     "cargo", "rustc", "go", "node", "pnpm", "cc", "clang", "c++", "make", "ls", "mkdir", "cat",
     "cd", "pwd", "echo", "head", "tail", "wc", "cp", "mv", "rm", "cmp", "diff", "od", "xxd",
-    "sh", "bash", "scripts/check-bindings.sh", "./scripts/check-bindings.sh",
+    "scripts/check-bindings.sh", "./scripts/check-bindings.sh",
     "lunecrypto/scripts/check-bindings.sh", "./lunecrypto/scripts/check-bindings.sh",
 ]
 
@@ -233,10 +233,9 @@ def build_settings(cell, run_root, deny_roots, hooks=None):
     allow = ["Read(./**)", "Glob(./**)", "Grep(./**)", "Write(./**)", "Edit(./**)"]
     allow += [f"Bash({c}:*)" for c in BASH_ALLOW]
     deny = list(TOOLS_DENY)
-    deny += [
-        "Read(~/.claude/**)", "Read(**/.agent/**)", "Read(**/CLAUDE*.md)", "Read(**/AGENTS.md)",
-        "Edit(~/**)", "Write(~/**)",
-    ]
+    # Not `Write(~/**)`: the sandbox turns write denials into denied paths, and a cell sits
+    # under the home directory (probe 1 showed the cell itself became read-only).
+    deny += ["Read(~/.claude/**)", "Read(**/.agent/**)", "Read(**/CLAUDE*.md)", "Read(**/AGENTS.md)"]
     settings = {
         "sandbox": {
             "enabled": True,
@@ -287,6 +286,13 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
     cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode)
     transcript = os.path.join(cell, "transcript.jsonl")
     times = os.path.join(cell, "transcript.times")
+    # A cell run again (a probe repeats a step the agent skipped) keeps the earlier attempts.
+    n = 1
+    while os.path.exists(os.path.join(cell, f"transcript.{n}.jsonl")):
+        n += 1
+    if os.path.exists(transcript):
+        os.replace(transcript, os.path.join(cell, f"transcript.{n}.jsonl"))
+        os.replace(times, os.path.join(cell, f"transcript.{n}.times"))
     started = time.time()
     record = {"cell": name, "init": None, "result": None, "timed_out": False, "key_ok": None}
     proc = subprocess.Popen(
@@ -335,18 +341,28 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
 
 
 def load_transcript(cell):
+    """The messages and arrival times of every attempt of a cell, in order."""
     msgs, times = [], []
-    with open(os.path.join(cell, "transcript.jsonl")) as f:
-        for line in f:
-            try:
-                msgs.append(json.loads(line))
-            except ValueError:
-                msgs.append({"type": "unparsed", "raw": line[:200]})
-    try:
-        with open(os.path.join(cell, "transcript.times")) as f:
-            times = [float(x) for x in f.read().split()]
-    except OSError:
-        pass
+    names = sorted(
+        (f for f in os.listdir(cell) if f.startswith("transcript.") and f.endswith(".jsonl")),
+        key=lambda f: (f != "transcript.jsonl", f),
+    )
+    # Earlier attempts are numbered `transcript.<n>.jsonl`; the last one is `transcript.jsonl`.
+    numbered = sorted((f for f in names if f != "transcript.jsonl"), key=lambda f: int(f.split(".")[1]))
+    order = numbered + (["transcript.jsonl"] if "transcript.jsonl" in names else [])
+    for name in order:
+        base = name[: -len(".jsonl")]
+        with open(os.path.join(cell, name)) as f:
+            for line in f:
+                try:
+                    msgs.append(json.loads(line))
+                except ValueError:
+                    msgs.append({"type": "unparsed", "raw": line[:200]})
+        try:
+            with open(os.path.join(cell, base + ".times")) as f:
+                times += [float(x) for x in f.read().split()]
+        except OSError:
+            times += [0.0] * 0
     return msgs, times
 
 
@@ -355,7 +371,8 @@ def tool_calls(msgs, times):
     calls, open_calls = [], {}
     for i, msg in enumerate(msgs):
         t = times[i] if i < len(times) else None
-        content = (msg.get("message") or {}).get("content")
+        body = msg.get("message")
+        content = body.get("content") if isinstance(body, dict) else None
         if not isinstance(content, list):
             continue
         for block in content:
@@ -444,8 +461,8 @@ def save_record(out, rnd, name, cell, record):
     """The transcript, the record and the candidate tree go to the private output directory."""
     dest = os.path.join(out, f"round-{rnd}", name)
     os.makedirs(dest, exist_ok=True)
-    for f in ("transcript.jsonl", "transcript.times"):
-        if os.path.exists(os.path.join(cell, f)):
+    for f in os.listdir(cell):
+        if f.startswith("transcript."):
             shutil.copy2(os.path.join(cell, f), dest)
     init = record.get("init") or {}
     result = record.get("result") or {}
@@ -460,11 +477,11 @@ def save_record(out, rnd, name, cell, record):
     }
     with open(os.path.join(dest, "meta.json"), "w") as f:
         json.dump(meta, f, indent=2)
-    skip = {"lunecrypto", "lunecrypto-docs", ".cache", "transcript.jsonl", "transcript.times"}
+    skip = {"lunecrypto", "lunecrypto-docs", ".cache"}
     tree_dest = os.path.join(dest, "candidate")
     os.makedirs(tree_dest, exist_ok=True)
     for entry in os.listdir(cell):
-        if entry in skip:
+        if entry in skip or entry.startswith("transcript."):
             continue
         src = os.path.join(cell, entry)
         if os.path.isdir(src):
@@ -521,6 +538,11 @@ def main(argv=None):
     if add_probe_command:
         add_probe_command(sub, common)
     args = p.parse_args(argv)
+    for attr in ("repo", "run_root", "out", "artifacts", "dest"):
+        if getattr(args, attr, None):
+            setattr(args, attr, os.path.abspath(os.path.expanduser(getattr(args, attr))))
+    if getattr(args, "deny", None):
+        args.deny = [os.path.abspath(os.path.expanduser(d)) for d in args.deny]
     try:
         args.fn(args)
     except Abort as e:

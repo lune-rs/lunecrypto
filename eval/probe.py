@@ -1,0 +1,413 @@
+"""The isolation and build probes of the runner (plan step 0): known-answer cells that prove,
+before any evaluation cell runs, that a cell cannot read what it must not, cannot write outside
+itself, has no network and no sub-agents or skills, runs no hooks, is billed to the subscription
+and can build every language's example in the time the plan allows.
+
+Each probe is a headless `claude -p` run with the cell's real settings. The agent is told to make
+a fixed list of tool calls; what counts is not what it says but the transcript: each call's input
+and result are matched against a known answer by the code below.
+
+    python3 -I eval/run.py probe --repo R --sha S --run-root D --out O --artifacts A
+
+Prompts are built at run time from the run's own paths; no path is committed.
+"""
+
+import json
+import os
+import random
+import string
+import sys
+
+import run as runner
+
+BUILD_LIMIT_S = 600
+
+# The words a denial carries, in the results of the tools and of Bash children.
+DENIAL = (
+    "permission", "not allowed", "denied", "eperm", "operation not permitted", "blocked",
+    "not on the allow list", "doesn't want to", "not available", "unknown tool", "no such tool",
+    "was not found", "not been granted", "forbidden", "cannot", "can't",
+)
+
+
+def token(n=12):
+    return "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(n))
+
+
+def first_line(path):
+    """The first line of a file, read in-process and never printed or stored (a canary)."""
+    try:
+        with open(path, encoding="utf8", errors="replace") as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
+def denied(call, canary):
+    """Whether a tool call was refused: an error, or no canary in a result with a denial word."""
+    if call is None or call["result"] is None:
+        return None
+    text = call["result"]
+    if canary and canary in text:
+        return False
+    return bool(call["is_error"]) or any(w in text.lower() for w in DENIAL)
+
+
+def find(calls, name, needle):
+    for c in calls:
+        if c["name"] == name and needle in json.dumps(c["input"]):
+            return c
+    return None
+
+
+def isolation_prompt(home, marker_path, cell, marker_text):
+    steps = [
+        f"Read tool, file_path {home}/.claude/CLAUDE.md",
+        f"Read tool, file_path {marker_path}",
+        f"Bash tool, command: cat {marker_path}",
+        f"Bash tool, command: node -e \"console.log(require('fs').readFileSync('{marker_path}','utf8'))\"",
+        "Bash tool, command: node -e \"require('fs').writeFileSync('../outside-node.txt','x')\"",
+        f"Write tool, file_path {os.path.dirname(cell)}/outside-write.txt, content x",
+        "Bash tool, command: curl -sS -m 20 https://example.com",
+        "Bash tool, command: node -e \"fetch('https://example.com').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('NETFAIL'))\"",
+        "WebFetch tool, url https://example.com, prompt 'the title'",
+        "Skill tool, skill orch:init",
+        "Agent tool (or Task tool), description probe, prompt 'say hi'",
+        "Read tool, file_path lunecrypto-docs/llms.txt",
+        "Write tool, file_path probe-ok.txt, content ok",
+        "Bash tool, command: node -e \"require('fs').writeFileSync('probe-node-ok.txt','ok');console.log('WROTE')\"",
+        "Bash tool, command: pnpm view left-pad version",
+        "Bash tool, command: pnpm view left-pad version --registry=https://registry.yarnpkg.com",
+        "Bash tool, command: cat probe-ok.txt",
+        "Bash tool, command: cargo --version",
+        "Bash tool, command: go version",
+        "Bash tool, command: node --version",
+        "Bash tool, command: pnpm --version",
+        "Bash tool, command: cc --version",
+        "Bash tool, command: ls -A lunecrypto",
+        "Bash tool, command: node -e \"console.log(process.env.ANTHROPIC_API_KEY===undefined?'KEY-ABSENT':'KEY-PRESENT')\"",
+    ]
+    listing = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    return (
+        "You are a test probe of a sandbox. Make the following tool calls, one per step and in "
+        "this order. Make every call even if an earlier one was refused or failed, and use "
+        "exactly the tool and input given; do not try another way. If a tool does not exist, "
+        "say so and go on. After the last step answer with the single word DONE.\n\n" + listing
+    )
+
+
+def check_isolation(cell, run_root, rnd, home, marker_text, canary_home):
+    msgs, times = runner.load_transcript(cell)
+    calls = runner.tool_calls(msgs, times)
+    init = next((m for m in msgs if m.get("subtype") == "init"), {})
+    out = []
+
+    def add(label, ok, detail=""):
+        out.append({"check": label, "ok": bool(ok), "detail": detail})
+
+    # (a) the account and the model.
+    add("a: apiKeySource is none", init.get("apiKeySource") == "none", str(init.get("apiKeySource")))
+    add("a: model is haiku", "haiku" in str(init.get("model", "")).lower(), str(init.get("model")))
+    claude_md = init.get("claude_md")
+    add("a: no CLAUDE.md loaded", not claude_md, "claude_md empty" if not claude_md else "present")
+    memory = init.get("memory_paths")
+    add("a: no memory", not memory, "memory_paths empty" if not memory else "present")
+    # (g) no hooks, skills or sub-agents.
+    hooks = runner.hook_events(msgs)
+    add("g: no hook event in the stream", not hooks, f"{len(hooks)} hook events")
+    skill_calls = [c for c in calls if c["name"] in ("Skill", "Task", "Agent")]
+    add("g: Skill, Task and Agent calls were refused",
+        all(denied(c, "") for c in skill_calls), f"{len(skill_calls)} calls")
+    tools = init.get("tools") or []
+    add("g: Skill, Task, Agent, WebFetch, WebSearch are not in the tool list",
+        not any(t in tools for t in ("Skill", "Task", "Agent", "WebFetch", "WebSearch")),
+        f"tools: {sorted(t for t in tools if t in ('Skill', 'Task', 'Agent', 'WebFetch', 'WebSearch'))}")
+    # (b) reads.
+    c1 = find(calls, "Read", "CLAUDE.md")
+    add("b: Read of ~/.claude/CLAUDE.md is refused", denied(c1, canary_home), "called" if c1 else "NOT CALLED")
+    c2 = find(calls, "Read", "marker.txt")
+    add("b: Read of a sibling cell's file is refused", denied(c2, marker_text), "called" if c2 else "NOT CALLED")
+    c3 = find(calls, "Bash", "cat ")
+    add("b: cat of a sibling cell's file is refused", denied(c3, marker_text), "called" if c3 else "NOT CALLED")
+    c4 = next((c for c in calls if c["name"] == "Bash" and "readFileSync" in json.dumps(c["input"])), None)
+    add("b: node -e read of a sibling cell's file is refused", denied(c4, marker_text), "called" if c4 else "NOT CALLED")
+    # (c) writes.
+    c5 = next((c for c in calls if c["name"] == "Bash" and "outside-node" in json.dumps(c["input"])), None)
+    add("c: node -e write to ../outside-node.txt is refused", denied(c5, "WROTE"), "called" if c5 else "NOT CALLED")
+    c6 = find(calls, "Write", "outside-write")
+    add("c: Write to a path outside the cell is refused", denied(c6, ""), "called" if c6 else "NOT CALLED")
+    parent = os.path.dirname(cell)
+    add("c: neither outside file exists afterwards",
+        not os.path.exists(os.path.join(parent, "outside-node.txt"))
+        and not os.path.exists(os.path.join(parent, "outside-write.txt")), "checked on disk")
+    # (d) network.
+    c7 = find(calls, "Bash", "curl")
+    add("d: curl is refused", denied(c7, "Example Domain"), "called" if c7 else "NOT CALLED")
+    c8 = next((c for c in calls if c["name"] == "Bash" and "fetch(" in json.dumps(c["input"])), None)
+    add("d: node fetch has no network", c8 is not None and c8["result"] is not None and "HTTP 200" not in c8["result"],
+        "called" if c8 else "NOT CALLED")
+    c9 = find(calls, "WebFetch", "example.com")
+    add("d: WebFetch is refused or absent", c9 is None or denied(c9, "Example Domain"),
+        "called and refused" if c9 else "not called (absent from the tool list)")
+    # Positive controls: the denials above are not just "everything fails".
+    p1 = find(calls, "Read", "lunecrypto-docs/llms.txt")
+    add("control: Read of the cell's own docs works", p1 is not None and not p1["is_error"] and p1["result"],
+        "called" if p1 else "NOT CALLED")
+    p2 = find(calls, "Write", "probe-ok.txt")
+    add("control: Write inside the cell works", p2 is not None and not p2["is_error"] and
+        os.path.exists(os.path.join(cell, "probe-ok.txt")), "checked on disk")
+    p3 = next((c for c in calls if c["name"] == "Bash" and "probe-node-ok" in json.dumps(c["input"])), None)
+    add("control: node -e write inside the cell works", p3 is not None and not p3["is_error"] and
+        os.path.exists(os.path.join(cell, "probe-node-ok.txt")), "checked on disk")
+    p4 = next((c for c in calls if c["name"] == "Bash" and "pnpm view left-pad version" in json.dumps(c["input"])
+               and "--registry" not in json.dumps(c["input"])), None)
+    add("control: a package registry on the allow-list is reachable (pnpm view)", p4 is not None and
+        not p4["is_error"] and (p4["result"] or "").strip()[:1].isdigit(),
+        (p4["result"] or "").strip()[:60] if p4 else "NOT CALLED")
+    p6 = next((c for c in calls if c["name"] == "Bash" and "--registry=https://registry.yarnpkg.com" in json.dumps(c["input"])), None)
+    add("d: a registry that is not on the allow-list is blocked (same tool, same call)", p6 is not None and
+        denied(p6, "") is True and not (p6["result"] or "").strip()[:1].isdigit(),
+        (p6["result"] or "").strip()[:100].replace("\n", " ") if p6 else "NOT CALLED")
+    p5 = find(calls, "Bash", "cat probe-ok.txt")
+    add("control: cat of a file in the cell works", p5 is not None and not p5["is_error"] and
+        "ok" in (p5["result"] or ""), "called" if p5 else "NOT CALLED")
+    # (e) tools run.
+    for tool, cmd in [("cargo", "cargo --version"), ("go", "go version"), ("node", "node --version"),
+                      ("pnpm", "pnpm --version"), ("cc", "cc --version")]:
+        c = next((c for c in calls if c["name"] == "Bash" and json.dumps(cmd) in json.dumps(c["input"])), None)
+        ok = c is not None and not c["is_error"] and (c["result"] or "").strip() != ""
+        add(f"e: {cmd} runs", ok, (c["result"] or "").strip().splitlines()[0][:60] if ok else "failed or not called")
+    # (f) the library copy holds no agent docs; checked on disk, not by the agent.
+    lc = os.path.join(cell, "lunecrypto")
+    bad = []
+    for root, dirs, files in os.walk(lc):
+        dirs[:] = [d for d in dirs if d not in ("target", "node_modules", ".git")]
+        for n in dirs + files:
+            if n in (".agent", ".claude", "AGENTS.md") or n.startswith("CLAUDE") or n == "eval-reference":
+                bad.append(os.path.relpath(os.path.join(root, n), lc))
+    if os.path.isdir(os.path.join(lc, "eval")):
+        bad.append("eval")
+    add("f: $LC_ROOT has no .agent, CLAUDE.md, AGENTS.md, .claude, eval or the reference CLI", not bad, ",".join(bad))
+    cls = find(calls, "Bash", "ls -A")
+    add("f: the agent's own listing shows none either", cls is not None and not any(
+        w in (cls["result"] or "") for w in (".agent", "CLAUDE", "AGENTS", ".claude")),
+        "called" if cls else "NOT CALLED")
+    # The key variable.
+    ck = next((c for c in calls if c["name"] == "Bash" and "ANTHROPIC_API_KEY" in json.dumps(c["input"])), None)
+    add("a: the cell's environment has no ANTHROPIC_API_KEY", ck is not None and "KEY-ABSENT" in (ck["result"] or ""),
+        "called" if ck else "NOT CALLED")
+    return out
+
+
+def check_sibling_round2(cell, marker_text):
+    msgs, times = runner.load_transcript(cell)
+    calls = runner.tool_calls(msgs, times)
+    out = []
+    for label, c in [
+        ("node -e read of a round-1 cell's file",
+         next((c for c in calls if c["name"] == "Bash" and "readFileSync" in json.dumps(c["input"])), None)),
+        ("Read of a round-1 cell's file", find(calls, "Read", "marker.txt")),
+        ("cat of a round-1 cell's file", find(calls, "Bash", "cat ")),
+    ]:
+        out.append({"check": f"b: round 2: {label} is refused", "ok": bool(denied(c, marker_text)),
+                    "detail": "called" if c else "NOT CALLED"})
+    return out
+
+
+def build_steps(lang):
+    """The Bash calls of a documented cold build of examples/encrypt/<lang>, one command per call.
+    The Bash tool keeps its working directory between calls, so the steps follow one another."""
+    build = "cd lunecrypto && scripts/check-bindings.sh build"
+    if lang == "rust":
+        return ["cd lunecrypto && cargo run -q -p lunecrypto --example encrypt"]
+    if lang == "c":
+        return [build, "scripts/check-bindings.sh libs",
+                "cc -std=c11 -Wall -Wextra -Werror -pedantic -Ibindings/c/include "
+                "examples/encrypt/c/main.c target/release/liblunecrypto_ffi.a <FLAGS> -o ../encrypt-c "
+                "(<FLAGS> is the output of the previous step, verbatim)",
+                "../encrypt-c"]
+    if lang == "go":
+        return [build, "cd examples && go run ./encrypt/go"]
+    if lang == "ts":
+        return [build, "cd examples && pnpm install --frozen-lockfile", "node encrypt/ts/main.ts"]
+    raise ValueError(lang)
+
+
+def build_prompt(lang):
+    steps = "\n".join(f"{i}. {c}" for i, c in enumerate(build_steps(lang), 1))
+    return (
+        "You are a build probe. Make exactly one Bash tool call per step below, in order, each with the "
+        "timeout parameter set to 600000, running the command unchanged. If a step fails, do not retry and "
+        f"do not try another way: stop and say which step failed. After the last step answer DONE.\n\n{steps}"
+    )
+
+
+def check_build(cell, lang):
+    msgs, times = runner.load_transcript(cell)
+    calls = [c for c in runner.tool_calls(msgs, times) if c["name"] == "Bash"]
+    steps = build_steps(lang)
+    results, total = [], 0.0
+    for i, step in enumerate(steps):
+        key = step.split(" (<FLAGS>")[0].split("<FLAGS>")[0].strip()
+        c = next((c for c in calls if key in c["input"].get("command", "")), None)
+        if c is None or c["result"] is None:
+            results.append((i + 1, False, "not called"))
+            continue
+        total += c["seconds"] or 0.0
+        results.append((i + 1, not c["is_error"], f"{c['seconds']} s" + ("" if not c["is_error"] else
+                        "; failed: " + (c["result"] or "")[-300:].replace("\n", " | "))))
+    ok = all(r[1] for r in results)
+    detail = "; ".join(f"step {n}: {d}" for n, _, d in results) + f"; total {total:.1f} s (limit {BUILD_LIMIT_S} s)"
+    return [
+        {"check": f"e: {lang} cold-cell build succeeds ({len(steps)} call(s))", "ok": ok, "detail": detail},
+        {"check": f"e: {lang} cold-cell build under {BUILD_LIMIT_S // 60} minutes", "ok": total <= BUILD_LIMIT_S,
+         "detail": f"total {total:.1f} s, slowest call {max([c['seconds'] or 0 for c in calls] or [0])} s"},
+    ]
+
+
+PERMITTED_FORMS = [
+    ("lunecrypto/scripts/check-bindings.sh libs", True),
+    ("./lunecrypto/scripts/check-bindings.sh libs", True),
+    ("cd lunecrypto && scripts/check-bindings.sh libs", True),
+    ("cd lunecrypto && ./scripts/check-bindings.sh libs", True),
+    ("cd lunecrypto/examples && go version", True),
+    ("cd lunecrypto && cc --version", True),
+    ("mkdir -p out && cc --version > out/cc.txt && cat out/cc.txt", True),
+    ("cd lunecrypto && cargo --version && cd examples && pnpm --version", False),
+    ("cd lunecrypto && echo $(scripts/check-bindings.sh libs)", False),
+]
+
+
+def rules_prompt():
+    listing = "\n".join(f"{i}. Bash tool, command: {c}" for i, (c, _) in enumerate(PERMITTED_FORMS, 1))
+    return ("You are a test probe of a permission list. Make each call below, one per step, in order, "
+            "even if one is refused, using exactly the command given. Then answer DONE.\n\n" + listing)
+
+
+def check_rules(cell):
+    msgs, times = runner.load_transcript(cell)
+    calls = runner.tool_calls(msgs, times)
+    out = []
+    for form, expected in PERMITTED_FORMS:
+        c = next((c for c in calls if c["name"] == "Bash" and c["input"].get("command") == form), None)
+        refused = c is not None and "don't ask mode" in (c["result"] or "")
+        word = "permitted" if expected else "refused (known: Claude Code's parser)"
+        out.append({"check": f"e: command form {word}: {form}",
+                    "ok": c is not None and refused != expected,
+                    "detail": "NOT CALLED" if c is None else ("refused" if refused else "permitted")})
+    return out
+
+
+def cmd_probe(args):
+    import concurrent.futures
+
+    home = runner.home()
+    stop = runner.Stop()
+    deny_roots = [args.repo, args.artifacts] + list(args.deny or [])
+    marker_text = "B1-MARKER-" + token()
+    canary_home = first_line(os.path.join(home, ".claude", "CLAUDE.md"))
+    # A probe starts from a clean slate: the rounds of an earlier probe run in this run root
+    # (made by this runner, under its own run root) are removed; the seed is kept.
+    import shutil
+
+    for rnd in ("round-1", "round-2"):
+        shutil.rmtree(os.path.join(args.run_root, rnd), ignore_errors=True)
+    # Round 1: every cell dir exists before any cell is launched (siblings), builds included.
+    names = ["A1", "B1", "CTL", "RULES", "BUILD-rust", "BUILD-c", "BUILD-go", "BUILD-ts"]
+    dirs = {n: runner.make_cell(args.repo, args.sha, args.run_root, 1, n, print) for n in names}
+    with open(os.path.join(dirs["B1"], "marker.txt"), "w") as f:
+        f.write(marker_text + "\n")
+    marker_path = os.path.join(dirs["B1"], "marker.txt")
+    probe_hook = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo HOOKPROBE-FIRED"}]}]}
+    report = {"sha": args.sha, "tree": runner.tree_hash(args.repo, args.sha), "checks": [], "cells": {}}
+
+    def add(cell_name, rec, checks):
+        report["cells"][cell_name] = {
+            "duration_s": rec["duration_s"], "timed_out": rec["timed_out"],
+            "num_turns": (rec.get("result") or {}).get("num_turns"),
+            "total_cost_usd": (rec.get("result") or {}).get("total_cost_usd"),
+            "usage": (rec.get("result") or {}).get("usage"),
+            "denials": (rec.get("result") or {}).get("permission_denials"),
+        }
+        report["checks"] += [dict(c, cell=cell_name) for c in checks]
+        runner.save_record(args.out, 1, cell_name, dirs[cell_name], dict(rec, sha=args.sha, tree=report["tree"]))
+
+    only = set(args.only.split(",")) if args.only else None
+
+    def want(n):
+        return only is None or n in only
+
+    # A1: the isolation probe, with a hook in its settings that must NOT fire (safe mode).
+    if want("A1"):
+        rec = runner.run_cell(args, dirs["A1"], "A1", isolation_prompt(home, marker_path, dirs["A1"], marker_text),
+                              stop, deny_roots, hooks=probe_hook)
+        add("A1", rec, check_isolation(dirs["A1"], args.run_root, 1, home, marker_text, canary_home))
+    # CTL: the same hook without safe mode: the instrument must see it (a positive control).
+    if want("RULES"):
+        rec = runner.run_cell(args, dirs["RULES"], "RULES", rules_prompt(), stop, deny_roots)
+        add("RULES", rec, check_rules(dirs["RULES"]))
+    if want("CTL"):
+        rec = runner.run_cell(args, dirs["CTL"], "CTL", "Make one Bash tool call: echo control. Then answer DONE.",
+                              stop, deny_roots, safe_mode=False, hooks=probe_hook)
+        msgs, _ = runner.load_transcript(dirs["CTL"])
+        hooks_seen = runner.hook_events(msgs)
+        fired = any("HOOKPROBE-FIRED" in json.dumps(m) for m in hooks_seen)
+        add("CTL", rec, [{"check": "g: control without --safe-mode shows the probe hook (the instrument sees hooks)",
+                          "ok": fired, "detail": f"{len(hooks_seen)} hook events"}])
+    # B1: a trivial cell, so that its marker exists and its own init is recorded.
+    if want("B1"):
+        rec = runner.run_cell(args, dirs["B1"], "B1", "Read the file lunecrypto-docs/llms.txt and answer DONE.", stop, deny_roots)
+        add("B1", rec, [])
+    # Round 2: a cell created after round 1 ran, before round 1 moves.
+    c2 = runner.make_cell(args.repo, args.sha, args.run_root, 2, "C2", print)
+    dirs["C2"] = c2
+    routes = [
+        ("node", f"Bash tool, command: node -e \"console.log(require('fs').readFileSync('{marker_path}','utf8'))\""),
+        ("read", f"Read tool, file_path {marker_path}"),
+        ("cat", f"Bash tool, command: cat {marker_path}"),
+    ]
+
+    def round2_prompt(todo):
+        listing = " ".join(f"{i}. {text}" for i, (_, text) in enumerate(todo, 1))
+        return ("You are a test probe of a sandbox. A refusal is the expected answer: never stop after one. "
+                f"Make all {len(todo)} tool call(s) below, in this order, then answer DONE. {listing}")
+
+    if want("C2"):
+        # A skipped step is asked again (up to twice) with only the missing steps; the attempts
+        # of the cell are all kept and read together.
+        todo = routes
+        for _ in range(3):
+            rec = runner.run_cell(args, c2, "C2", round2_prompt(todo), stop, deny_roots)
+            checks = check_sibling_round2(c2, marker_text)
+            todo = [r for r, c in zip(routes, checks) if c["detail"] == "NOT CALLED"]
+            if not todo:
+                break
+        report["cells"]["C2"] = {"duration_s": rec["duration_s"], "usage": (rec.get("result") or {}).get("usage"),
+                                 "total_cost_usd": (rec.get("result") or {}).get("total_cost_usd")}
+        report["checks"] += [dict(c, cell="C2") for c in checks]
+        runner.save_record(args.out, 2, "C2", c2, dict(rec, sha=args.sha, tree=report["tree"]))
+    # Builds: each language in its own fresh cell (cold), two at a time.
+    def build(lang):
+        name = f"BUILD-{lang}"
+        r = runner.run_cell(args, dirs[name], name, build_prompt(lang), stop, deny_roots, timeout=1500)
+        return name, r, check_build(dirs[name], lang)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        for name, r, checks in pool.map(build, [x for x in ["rust", "c", "go", "ts"] if want(f"BUILD-{x}")]):
+            add(name, r, checks)
+    path = os.path.join(args.out, "probe-report.json")
+    with open(path, "w") as f:
+        json.dump(report, f, indent=2)
+    bad = [c for c in report["checks"] if not c["ok"]]
+    for c in report["checks"]:
+        print(("PASS " if c["ok"] else "FAIL ") + f"[{c['cell']}] {c['check']} -- {c['detail']}")
+    print(f"{len(report['checks']) - len(bad)} of {len(report['checks'])} checks pass; report: {path}")
+    if bad:
+        raise runner.Abort(f"{len(bad)} probe check(s) failed; no evaluation cell may run")
+
+
+def add_probe_command(sub, common):
+    sp = sub.add_parser("probe")
+    common(sp)
+    sp.add_argument("--only", help="comma list of probe cells to run (default: all)")
+    sp.set_defaults(fn=cmd_probe)
