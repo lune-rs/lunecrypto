@@ -17,6 +17,10 @@
 //! - (g): the session hazmat guard (M5): the session crate does not declare `pub mod olm` nor
 //!   any plain `pub` item inside `olm` (it could be re-exported from the private module), and
 //!   no public signature of the session crate or the facade names a `vodozemac` path;
+//! - (h): the MLS hazmat guard (M6, D100): `lunecrypto-mls` keeps openmls behind its private
+//!   `openmls` module (no plain `pub` item in it, no `pub use` naming it, no public signature
+//!   naming it), apart from the harness provider behind `#[cfg(feature = "upstream-harness")]`;
+//!   the facade names neither an openmls path in a public signature nor the harness provider;
 //! - (f): the binding surfaces (D64): every name a task lists for C, Go or TypeScript exists in
 //!   the committed header, the Go sources or the committed `.d.ts`; every name those surfaces
 //!   export is in some task or under `[advanced]`; every `lc_*` function of the header has
@@ -43,6 +47,7 @@ use crate::surfaces;
 const INDEX: &str = "docs/api-index.toml";
 const FACADE_LIB: &str = "crates/lunecrypto/src/lib.rs";
 const SESSION_LIB: &str = "crates/lunecrypto-session/src/lib.rs";
+const MLS_LIB: &str = "crates/lunecrypto-mls/src/lib.rs";
 const FACADE_MANIFEST: &str = "crates/lunecrypto/Cargo.toml";
 const ERROR_RS: &str = "crates/lunecrypto-core/src/error.rs";
 const SECURITY: &str = "docs/guide/security.md";
@@ -632,31 +637,44 @@ fn check_index(index: &Index, items: &BTreeSet<String>, problems: &mut Vec<Strin
     }
 }
 
-/// Whether a syntax node names the `vodozemac` crate: a path segment or a `use` tree.
-struct NamesVodozemac(bool);
+/// Whether a syntax node names one of `names` (crate or module identifiers): a path segment or a
+/// `use` tree.
+struct NamesCrate<'a> {
+    names: &'a [&'a str],
+    found: bool,
+}
 
-impl<'ast> Visit<'ast> for NamesVodozemac {
+impl<'a> NamesCrate<'a> {
+    const fn new(names: &'a [&'a str]) -> Self {
+        Self {
+            names,
+            found: false,
+        }
+    }
+
+    fn hit(&mut self, ident: &syn::Ident) {
+        if self.names.iter().any(|n| ident == n) {
+            self.found = true;
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for NamesCrate<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if path.segments.iter().any(|s| s.ident == "vodozemac") {
-            self.0 = true;
+        for segment in &path.segments {
+            self.hit(&segment.ident);
         }
         syn::visit::visit_path(self, path);
     }
     fn visit_use_path(&mut self, path: &'ast syn::UsePath) {
-        if path.ident == "vodozemac" {
-            self.0 = true;
-        }
+        self.hit(&path.ident);
         syn::visit::visit_use_path(self, path);
     }
     fn visit_use_name(&mut self, name: &'ast syn::UseName) {
-        if name.ident == "vodozemac" {
-            self.0 = true;
-        }
+        self.hit(&name.ident);
     }
     fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
-        if rename.ident == "vodozemac" {
-            self.0 = true;
-        }
+        self.hit(&rename.ident);
     }
 }
 
@@ -668,18 +686,22 @@ fn self_type_name(ty: &syn::Type) -> Option<String> {
     }
 }
 
-/// The public items of `items` whose signature names `vodozemac`: only signatures, public
-/// fields and trait or impl headers are read, never a function body. `reachable` says whether
-/// the item is reachable (a public module, or a name some `pub use` re-exports).
-fn vodozemac_in_public_surface(
+/// The public items of `items` whose signature names one of `names`: only signatures, public
+/// fields and trait or impl headers are read, never a function body. `module_public` and
+/// `reexported` say whether an item is reachable (a public module, or a name some `pub use`
+/// re-exports). `pub use` items are read too unless `skip_use` is set (the MLS guard judges
+/// those itself).
+fn names_in_public_surface(
     items: &[Item],
     module_public: bool,
     reexported: &BTreeSet<String>,
+    names: &[&str],
+    skip_use: bool,
 ) -> Vec<String> {
     let mut found = Vec::new();
     let reachable = |name: &str| module_public || reexported.contains(name);
     for item in items {
-        let mut v = NamesVodozemac(false);
+        let mut v = NamesCrate::new(names);
         let name = match item {
             Item::Fn(i) if is_pub(&i.vis) && reachable(&i.sig.ident.to_string()) => {
                 v.visit_signature(&i.sig);
@@ -712,7 +734,7 @@ fn vodozemac_in_public_surface(
                 v.visit_item_trait(i);
                 i.ident.to_string()
             }
-            Item::Use(i) if is_pub(&i.vis) => {
+            Item::Use(i) if is_pub(&i.vis) && !skip_use => {
                 v.visit_item_use(i);
                 "pub use".to_string()
             }
@@ -740,7 +762,7 @@ fn vodozemac_in_public_surface(
             }
             _ => continue,
         };
-        if v.0 {
+        if v.found {
             found.push(name);
         }
     }
@@ -748,7 +770,7 @@ fn vodozemac_in_public_surface(
 }
 
 /// The items of `items` declared with plain `pub` visibility, impl members included.
-fn plain_pub_items(items: &[Item]) -> Vec<String> {
+fn plain_pub_items(items: &[Item]) -> Vec<(String, bool)> {
     let mut found = Vec::new();
     for item in items {
         let named = |vis: &syn::Visibility, name: String| is_pub(vis).then_some(name);
@@ -775,16 +797,67 @@ fn plain_pub_items(items: &[Item]) -> Vec<String> {
                         _ => None,
                     };
                     if let Some(m) = member_name {
-                        found.push(format!("{ty}::{m}"));
+                        found.push((format!("{ty}::{m}"), false));
                     }
                 }
                 None
             }
             _ => None,
         };
-        found.extend(name);
+        let harness_only = item_attrs(item).is_some_and(harness_only_marker);
+        found.extend(name.map(|n| (n, harness_only)));
     }
     found
+}
+
+/// The outer attributes of an item, for the kinds `plain_pub_items` reads.
+fn item_attrs(item: &Item) -> Option<&[syn::Attribute]> {
+    Some(match item {
+        Item::Fn(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::Union(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Const(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::TraitAlias(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => return None,
+    })
+}
+
+/// The tokens of an attribute's argument list with the whitespace removed.
+fn attr_tokens(attr: &syn::Attribute) -> String {
+    match &attr.meta {
+        syn::Meta::List(list) => list
+            .tokens
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+/// Whether `attrs` hold exactly `#[cfg(feature = "upstream-harness")]`.
+fn has_harness_cfg(attrs: &[syn::Attribute]) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.path().is_ident("cfg") && attr_tokens(a) == "feature=\"upstream-harness\"")
+}
+
+/// Whether `attrs` mark an item as `pub` only for the harness: the `cfg_attr` the MLS crate
+/// puts on the items its harness provider's associated types name, which are `pub` because a
+/// trait impl needs them so (E0446) and are `unreachable_pub` without the feature.
+fn harness_only_marker(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        let tokens = attr_tokens(a);
+        a.path().is_ident("cfg_attr")
+            && (tokens.starts_with("not(feature=\"upstream-harness\"),expect(unreachable_pub")
+                || tokens.starts_with("not(feature=\"upstream-harness\"),allow(unreachable_pub"))
+    })
 }
 
 /// Every name some `pub use` of the crate re-exports.
@@ -822,7 +895,7 @@ fn check_session_hazmat(root: &Path, problems: &mut Vec<String>) -> Result<(), S
                 }
                 // A plain `pub` item here could be re-exported from a private module
                 // (`pub use olm::X;`) without naming vodozemac where the check below looks.
-                for name in plain_pub_items(&module.items) {
+                for (name, _) in plain_pub_items(&module.items) {
                     problems.push(format!(
                         "{}: `pub` item `{name}` in the olm module: use `pub(crate)` (it could be re-exported)",
                         module
@@ -834,7 +907,13 @@ fn check_session_hazmat(root: &Path, problems: &mut Vec<String>) -> Result<(), S
                 }
                 continue;
             }
-            for name in vodozemac_in_public_surface(&module.items, module.public, &reexported) {
+            for name in names_in_public_surface(
+                &module.items,
+                module.public,
+                &reexported,
+                &["vodozemac"],
+                false,
+            ) {
                 problems.push(format!(
                     "{}: public item `{name}` of {label} names a `vodozemac` path",
                     module
@@ -843,6 +922,182 @@ fn check_session_hazmat(root: &Path, problems: &mut Vec<String>) -> Result<(), S
                         .unwrap_or(&module.file)
                         .display()
                 ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The crates `openmls` and `openmls_traits`, and the module `lunecrypto-mls` keeps them in.
+const OPENMLS_NAMES: &[&str] = &["openmls", "openmls_traits"];
+
+/// Every full path a `use` tree names, as segment lists.
+fn use_paths(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+    match tree {
+        syn::UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            use_paths(&p.tree, prefix, out);
+            prefix.pop();
+        }
+        syn::UseTree::Name(n) => {
+            let mut path = prefix.clone();
+            path.push(n.ident.to_string());
+            out.push(path);
+        }
+        syn::UseTree::Rename(r) => {
+            let mut path = prefix.clone();
+            path.push(r.ident.to_string());
+            out.push(path);
+        }
+        syn::UseTree::Glob(_) => {
+            let mut path = prefix.clone();
+            path.push("*".to_string());
+            out.push(path);
+        }
+        syn::UseTree::Group(g) => {
+            for t in &g.items {
+                use_paths(t, prefix, out);
+            }
+        }
+    }
+}
+
+/// The problems of the MLS hazmat guard (D100) on the tree at `root`, as the gate and the tests
+/// run it.
+///
+/// `lunecrypto-mls` keeps openmls behind its private `openmls` module:
+///
+/// - `openmls` is not a public module;
+/// - no item in it is plain `pub`, except (a) the items of `openmls::upstream_harness`, if that
+///   module sits behind `#[cfg(feature = "upstream-harness")]`, and (b) the few items the
+///   harness provider's associated types name, which a trait impl forces to be `pub` (E0446)
+///   and which carry a `cfg_attr(not(feature = "upstream-harness"), expect(unreachable_pub))`
+///   marker; a marked item that some `pub use` re-exports is refused;
+/// - the only `pub use` that names `openmls` is the crate root's
+///   `#[cfg(feature = "upstream-harness")] pub use crate::openmls::upstream_harness::HarnessProvider`;
+/// - no public signature of the crate names an `openmls` path.
+///
+/// The facade lets neither an `openmls` path into a public signature nor the harness provider
+/// into a `pub use`. The check reads source, so one run covers the tree with and without the
+/// feature.
+///
+/// # Errors
+///
+/// A message if a crate cannot be read or parsed (the check could not run).
+pub fn mls_hazmat_problems(root: &Path) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    check_mls_hazmat(root, &mut problems)?;
+    Ok(problems)
+}
+
+fn relative(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .display()
+        .to_string()
+}
+
+/// The MLS hazmat guard (D100): see [`mls_hazmat_problems`].
+fn check_mls_hazmat(root: &Path, problems: &mut Vec<String>) -> Result<(), String> {
+    let modules = doc_contract::load_crate(&root.join(MLS_LIB))?;
+    let reexported = crate_reexports(&modules)?;
+    let harness_path = ["crate", "openmls", "upstream_harness", "HarnessProvider"];
+    for module in &modules {
+        let file = relative(root, &module.file);
+        if module.path.first().is_some_and(|m| m == "openmls") {
+            if module.path.len() == 1 && module.public {
+                problems.push(format!(
+                    "{file}: `pub mod openmls`: the engine adapter must stay private (it names openmls)"
+                ));
+            }
+            if module.path == ["openmls", "upstream_harness"] {
+                if !has_harness_cfg(&module.attrs) {
+                    problems.push(format!(
+                        "{file}: module `openmls::upstream_harness` must carry `#[cfg(feature = \"upstream-harness\")]`: its public items would exist in every build"
+                    ));
+                }
+                continue;
+            }
+            // A plain `pub` item here could be re-exported from a private module without
+            // naming openmls where the checks below look.
+            for (name, harness_only) in plain_pub_items(&module.items) {
+                if !harness_only {
+                    problems.push(format!(
+                        "{file}: `pub` item `{name}` in the openmls module: use `pub(crate)` (it could be re-exported)"
+                    ));
+                } else if reexported.contains(&name) {
+                    problems.push(format!(
+                        "{file}: `pub` item `{name}` in the openmls module is re-exported from the crate"
+                    ));
+                }
+            }
+            continue;
+        }
+        for item in &module.items {
+            let Item::Use(u) = item else { continue };
+            if !is_pub(&u.vis) {
+                continue;
+            }
+            let mut names = NamesCrate::new(OPENMLS_NAMES);
+            names.visit_item_use(u);
+            if !names.found {
+                continue;
+            }
+            let mut paths = Vec::new();
+            use_paths(&u.tree, &mut Vec::new(), &mut paths);
+            if module.path.is_empty() && paths.iter().all(|p| p == &harness_path) {
+                if !has_harness_cfg(&u.attrs) {
+                    problems.push(format!(
+                        "{file}: `pub use` of the upstream harness provider must carry `#[cfg(feature = \"upstream-harness\")]`"
+                    ));
+                }
+            } else {
+                problems.push(format!(
+                    "{file}: `pub use` names the private `openmls` module: only the cfg-gated re-export of `HarnessProvider` at the crate root may"
+                ));
+            }
+        }
+        for name in names_in_public_surface(
+            &module.items,
+            module.public,
+            &reexported,
+            OPENMLS_NAMES,
+            true,
+        ) {
+            problems.push(format!(
+                "{file}: public item `{name}` of lunecrypto-mls names an `openmls` path"
+            ));
+        }
+    }
+
+    // The facade never lets an openmls path into a public signature or the harness provider
+    // into a `pub use`.
+    let modules = doc_contract::load_crate(&root.join(FACADE_LIB))?;
+    let reexported = crate_reexports(&modules)?;
+    for module in &modules {
+        let file = relative(root, &module.file);
+        for name in names_in_public_surface(
+            &module.items,
+            module.public,
+            &reexported,
+            OPENMLS_NAMES,
+            false,
+        ) {
+            problems.push(format!(
+                "{file}: public item `{name}` of lunecrypto names an `openmls` path"
+            ));
+        }
+        for item in &module.items {
+            if let Item::Use(u) = item
+                && is_pub(&u.vis)
+            {
+                let mut harness = NamesCrate::new(&["upstream_harness", "HarnessProvider"]);
+                harness.visit_item_use(u);
+                if harness.found {
+                    problems.push(format!(
+                        "{file}: the facade re-exports the upstream harness provider (`pub use` of `HarnessProvider`)"
+                    ));
+                }
             }
         }
     }
@@ -1295,6 +1550,7 @@ pub fn run_with(
     );
     check_examples(root, &index, &mut problems)?;
     check_session_hazmat(root, &mut problems)?;
+    check_mls_hazmat(root, &mut problems)?;
     check_bindings(root, &index, require_examples, &mut problems)?;
     let metadata = Metadata::parse(metadata_json)?;
     check_security(root, &metadata, &Table::parse(table_text)?, &mut problems)?;
