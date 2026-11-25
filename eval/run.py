@@ -1,0 +1,534 @@
+#!/usr/bin/env python3 -I
+"""Runner of the cold-read evaluation (D103, D107): one headless `claude -p` run of Haiku per
+cell, in a sandboxed scratch directory that holds only the docs and its own copy of the library.
+
+    python3 -I eval/run.py seed   --repo R --sha S --run-root D
+    python3 -I eval/run.py probe  --repo R --sha S --run-root D --out O --artifacts A
+    python3 -I eval/run.py run    --repo R --sha S --run-root D --out O --artifacts A --round N --cells s1:rust,...
+    python3 -I eval/run.py finish-round --run-root D --round N --dest DIR
+
+Every path comes from an argument or the environment; nothing here names a local directory.
+The runner runs `claude` as a subscription client: it removes ANTHROPIC_API_KEY (and the other
+credentials of the API) from the child environment and stops the whole run, with no further
+cell, if any init line reports an `apiKeySource` other than `none`.
+
+Standard library only. See eval/README.md for the layout, the probes and what they prove.
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# The directories of the archive copy that are the answer key or the harness (D107 rev 1).
+ARCHIVE_EXCLUDES = [":!eval", ":!crates/lunecrypto-testkit/src/bin/eval-reference"]
+
+# The files and directories a cell reads as its documentation, relative to the repository.
+DOC_ITEMS = ["llms.txt", "llms-full.txt", "docs/guide", "examples"]
+
+# Sub-directories of a cell for the caches of the build tools, so that a cell never writes
+# to the user's home (the sandbox blocks it) and never shares a cache with another cell.
+CACHE_DIRS = {
+    "cargo-home": "CARGO_HOME",
+    "go-path": "GOPATH",
+    "go-build": "GOCACHE",
+    "go-mod": "GOMODCACHE",
+    "pnpm-home": "PNPM_HOME",
+    "pnpm-store": "npm_config_store_dir",
+    "npm-cache": "npm_config_cache",
+    "xdg-cache": "XDG_CACHE_HOME",
+    "xdg-data": "XDG_DATA_HOME",
+    "xdg-config": "XDG_CONFIG_HOME",
+    "xdg-state": "XDG_STATE_HOME",
+    "tmp": "TMPDIR",
+}
+
+REGISTRY_DOMAINS = [
+    "index.crates.io",
+    "static.crates.io",
+    "registry.npmjs.org",
+    "proxy.golang.org",
+    "sum.golang.org",
+]
+
+# The commands a cell may run (D103). With the sandbox's own auto-approval switched off these
+# are the only Bash commands the permission layer lets through; everything else is denied.
+BASH_ALLOW = [
+    "cargo", "rustc", "go", "node", "pnpm", "cc", "clang", "c++", "make", "ls", "mkdir", "cat",
+    "cd", "pwd", "echo", "head", "tail", "wc", "cp", "mv", "rm", "cmp", "diff", "od", "xxd",
+    "sh", "bash", "scripts/check-bindings.sh", "./scripts/check-bindings.sh",
+    "lunecrypto/scripts/check-bindings.sh", "./lunecrypto/scripts/check-bindings.sh",
+]
+
+# Tools a cell never has (no web, no sub-agents, no skills).
+TOOLS_DENY = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "NotebookEdit"]
+
+ENV_DROP = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN",
+]
+
+
+class Abort(Exception):
+    """The run must stop: no further cell is started."""
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def home():
+    return os.path.expanduser("~")
+
+
+def clone_tree(src, dst):
+    """Copy a tree with APFS clones when the platform has them (`cp -c`), else a plain copy."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if sys.platform == "darwin":
+        r = subprocess.run(["cp", "-c", "-R", "-p", src, dst], capture_output=True)
+        if r.returncode == 0:
+            return
+        shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst, symlinks=True)
+
+
+# ---- the archive copy, the seed and the cells -------------------------------------------
+
+
+def tree_hash(repo, sha):
+    out = run(["git", "-C", repo, "rev-parse", f"{sha}^{{tree}}"], capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+def extract_archive(repo, sha, dest):
+    """`git archive <sha>` without the harness and the answer key, extracted into `dest`."""
+    os.makedirs(dest, exist_ok=True)
+    arch = subprocess.Popen(
+        ["git", "-C", repo, "archive", sha, "--", ".", *ARCHIVE_EXCLUDES], stdout=subprocess.PIPE
+    )
+    run(["tar", "-x", "-C", dest], stdin=arch.stdout)
+    arch.stdout.close()
+    if arch.wait() != 0:
+        raise Abort("git archive failed")
+
+
+def seed_dir(run_root):
+    return os.path.join(run_root, "seed")
+
+
+def seed_env(seed):
+    """The environment of the seed builds: the caches live in the seed, never in the home."""
+    env = {k: v for k, v in os.environ.items() if k not in ENV_DROP}
+    for sub, var in CACHE_DIRS.items():
+        path = os.path.join(seed, "cache", sub)
+        os.makedirs(path, exist_ok=True)
+        env[var] = path
+    env["GOENV"] = "off"
+    env["GOFLAGS"] = "-modcacherw"
+    env["GOTOOLCHAIN"] = "local"
+    return env
+
+
+def make_seed(repo, sha, run_root, log):
+    """One seed per run: the archive copy with a warm `target/`, and warm tool caches (D107)."""
+    seed = seed_dir(run_root)
+    if os.path.exists(seed):
+        raise Abort(f"the seed {seed} already exists; a run root holds one seed")
+    lc = os.path.join(seed, "lunecrypto")
+    extract_archive(repo, sha, lc)
+    env = seed_env(seed)
+    steps = [
+        # The facade with its optional features, and the examples every cell may run.
+        (["cargo", "build", "-p", "lunecrypto", "--features", "session,mls", "--examples"], lc),
+        # The static library and the wasm package, exactly as the documentation builds them.
+        (["scripts/check-bindings.sh", "build"], lc),
+        # Go: the example module (builds the cgo package once, which warms GOCACHE).
+        (["go", "build", "./..."], os.path.join(lc, "examples")),
+        # pnpm: the examples' dependencies, into the seed's store.
+        (["pnpm", "install", "--frozen-lockfile"], os.path.join(lc, "examples")),
+    ]
+    for cmd, cwd in steps:
+        t0 = time.time()
+        log(f"seed: {' '.join(cmd)} (in {os.path.relpath(cwd, seed)})")
+        res = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+        log(f"seed: exit {res.returncode} in {time.time() - t0:.0f} s")
+        if res.returncode != 0:
+            tail = "\n".join((res.stdout + res.stderr).strip().splitlines()[-15:])
+            raise Abort(f"seed step failed: {' '.join(cmd)}\n{tail}")
+    return seed
+
+
+def make_cell(repo, sha, run_root, rnd, name, log):
+    """A cell directory: the docs, a clone of the seed's library and of its caches."""
+    cell = os.path.join(run_root, f"round-{rnd}", name)
+    if os.path.exists(cell):
+        raise Abort(f"the cell {cell} already exists")
+    os.makedirs(cell)
+    docs = os.path.join(cell, "lunecrypto-docs")
+    os.makedirs(docs)
+    for item in DOC_ITEMS:
+        # The docs come from the commit under test, not from the working tree.
+        extract_docs_item(repo, sha, item, docs)
+    seed = seed_dir(run_root)
+    if os.path.isdir(os.path.join(seed, "lunecrypto")):
+        clone_tree(os.path.join(seed, "lunecrypto"), os.path.join(cell, "lunecrypto"))
+        for sub in CACHE_DIRS:
+            src = os.path.join(seed, "cache", sub)
+            if os.path.isdir(src) and sub != "tmp":
+                clone_tree(src, os.path.join(cell, ".cache", sub))
+    else:
+        extract_archive(repo, sha, os.path.join(cell, "lunecrypto"))
+    for sub in CACHE_DIRS:
+        os.makedirs(os.path.join(cell, ".cache", sub), exist_ok=True)
+    return cell
+
+
+def extract_docs_item(repo, sha, item, docs):
+    arch = subprocess.Popen(["git", "-C", repo, "archive", sha, "--", item], stdout=subprocess.PIPE)
+    run(["tar", "-x", "-C", docs], stdin=arch.stdout)
+    arch.stdout.close()
+    if arch.wait() != 0:
+        raise Abort(f"git archive of {item} failed")
+
+
+def cell_env(cell):
+    env = {k: v for k, v in os.environ.items() if k not in ENV_DROP}
+    for sub, var in CACHE_DIRS.items():
+        env[var] = os.path.join(cell, ".cache", sub)
+    env["GOENV"] = "off"
+    env["GOFLAGS"] = "-modcacherw"
+    env["GOTOOLCHAIN"] = "local"
+    # Cold builds take minutes; the Bash tool's own cap must not be the thing that stops one.
+    env["BASH_DEFAULT_TIMEOUT_MS"] = "600000"
+    env["BASH_MAX_TIMEOUT_MS"] = "600000"
+    return env
+
+
+def other_cells(run_root, cell):
+    """Every cell directory of every round of the run, except this one (D107 rev 2)."""
+    out = []
+    for rnd in sorted(os.listdir(run_root)):
+        if not rnd.startswith("round-"):
+            continue
+        for name in sorted(os.listdir(os.path.join(run_root, rnd))):
+            path = os.path.join(run_root, rnd, name)
+            if os.path.isdir(path) and os.path.abspath(path) != os.path.abspath(cell):
+                out.append(path)
+    out.append(seed_dir(run_root))
+    return out
+
+
+def build_settings(cell, run_root, deny_roots, hooks=None):
+    """The `--settings` JSON of a cell (D103 rev 1): the sandbox, the permission rules."""
+    deny_read = [os.path.join("~", d) for d in [".claude", ".ssh", ".config", "Library", "Projects"]]
+    deny_read += list(deny_roots) + other_cells(run_root, cell)
+    allow = ["Read(./**)", "Glob(./**)", "Grep(./**)", "Write(./**)", "Edit(./**)"]
+    allow += [f"Bash({c}:*)" for c in BASH_ALLOW]
+    deny = list(TOOLS_DENY)
+    deny += [
+        "Read(~/.claude/**)", "Read(**/.agent/**)", "Read(**/CLAUDE*.md)", "Read(**/AGENTS.md)",
+        "Edit(~/**)", "Write(~/**)",
+    ]
+    settings = {
+        "sandbox": {
+            "enabled": True,
+            "autoAllowBashIfSandboxed": False,
+            "filesystem": {"denyRead": deny_read},
+            "network": {"allowedDomains": REGISTRY_DOMAINS, "strictAllowlist": True},
+        },
+        "permissions": {"allow": allow, "deny": deny},
+    }
+    if hooks:
+        settings["hooks"] = hooks
+    return settings
+
+
+# ---- one cell ------------------------------------------------------------------------------
+
+
+class Stop:
+    """Shared flag: set when a cell reports a key source other than `none`."""
+
+    def __init__(self):
+        self.event = threading.Event()
+        self.reason = ""
+
+
+def claude_command(claude, model, prompt, settings, safe_mode=True, extra=()):
+    cmd = [claude, "-p", prompt]
+    if safe_mode:
+        cmd.append("--safe-mode")
+    cmd += [
+        "--model", model,
+        "--no-session-persistence",
+        "--output-format", "stream-json",
+        "--verbose",
+        "--include-hook-events",
+        "--permission-mode", "dontAsk",
+        "--settings", json.dumps(settings),
+    ]
+    cmd += list(extra)
+    return cmd
+
+
+def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None):
+    """Runs `claude -p` in `cell`; returns its record. Stops the run on a billed key."""
+    if stop.event.is_set():
+        raise Abort(stop.reason)
+    settings = build_settings(cell, args.run_root, deny_roots, hooks)
+    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode)
+    transcript = os.path.join(cell, "transcript.jsonl")
+    times = os.path.join(cell, "transcript.times")
+    started = time.time()
+    record = {"cell": name, "init": None, "result": None, "timed_out": False, "key_ok": None}
+    proc = subprocess.Popen(
+        cmd, cwd=cell, env=cell_env(cell), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+    )
+    timer = threading.Timer(timeout or args.timeout, lambda: (record.update(timed_out=True), proc.kill()))
+    timer.start()
+    err_chunks = []
+    t_err = threading.Thread(target=lambda: err_chunks.append(proc.stderr.read()), daemon=True)
+    t_err.start()
+    try:
+        with open(transcript, "w") as tf, open(times, "w") as tt:
+            for line in proc.stdout:
+                tf.write(line)
+                tf.flush()
+                tt.write(f"{time.time() - started:.3f}\n")
+                tt.flush()
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("type") == "system" and msg.get("subtype") == "init":
+                    record["init"] = msg
+                    ok = msg.get("apiKeySource") == "none"
+                    record["key_ok"] = ok
+                    if not ok:
+                        stop.reason = f"cell {name}: apiKeySource is {msg.get('apiKeySource')!r}, not 'none'"
+                        stop.event.set()
+                        proc.kill()
+                elif msg.get("type") == "result":
+                    record["result"] = msg
+        proc.wait()
+    finally:
+        timer.cancel()
+    t_err.join(timeout=2)
+    record["stderr"] = "".join(err_chunks)[-2000:]
+    record["duration_s"] = round(time.time() - started, 1)
+    record["exit"] = proc.returncode
+    if record["key_ok"] is False:
+        raise Abort(stop.reason)
+    return record
+
+
+# ---- reading a transcript ---------------------------------------------------------------
+
+
+def load_transcript(cell):
+    msgs, times = [], []
+    with open(os.path.join(cell, "transcript.jsonl")) as f:
+        for line in f:
+            try:
+                msgs.append(json.loads(line))
+            except ValueError:
+                msgs.append({"type": "unparsed", "raw": line[:200]})
+    try:
+        with open(os.path.join(cell, "transcript.times")) as f:
+            times = [float(x) for x in f.read().split()]
+    except OSError:
+        pass
+    return msgs, times
+
+
+def tool_calls(msgs, times):
+    """Every tool call: name, input, result text, error flag, and the seconds it took."""
+    calls, open_calls = [], {}
+    for i, msg in enumerate(msgs):
+        t = times[i] if i < len(times) else None
+        content = (msg.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if msg.get("type") == "assistant" and block.get("type") == "tool_use":
+                call = {"name": block.get("name"), "input": block.get("input") or {}, "t0": t,
+                        "result": None, "is_error": None, "seconds": None}
+                calls.append(call)
+                open_calls[block.get("id")] = call
+            elif msg.get("type") == "user" and block.get("type") == "tool_result":
+                call = open_calls.get(block.get("tool_use_id"))
+                if call is None:
+                    continue
+                body = block.get("content")
+                if isinstance(body, list):
+                    body = "\n".join(b.get("text", "") for b in body if isinstance(b, dict))
+                call["result"] = body if isinstance(body, str) else str(body)
+                call["is_error"] = bool(block.get("is_error"))
+                if t is not None and call["t0"] is not None:
+                    call["seconds"] = round(t - call["t0"], 1)
+    return calls
+
+
+def hook_events(msgs):
+    return [m for m in msgs if m.get("type") == "system" and "hook" in str(m.get("subtype", ""))]
+
+
+# ---- finishing a round -------------------------------------------------------------------
+
+
+def finish_round(run_root, rnd, dest):
+    """Moves a graded round's trees out of the run root (D107 rev 2), to a directory that is
+    in every later cell's deny list."""
+    src = os.path.join(run_root, f"round-{rnd}")
+    if not os.path.isdir(src):
+        raise Abort(f"{src} does not exist")
+    os.makedirs(dest, exist_ok=True)
+    target = os.path.join(dest, f"round-{rnd}")
+    if os.path.exists(target):
+        raise Abort(f"{target} already exists")
+    shutil.move(src, target)
+    return target
+
+
+# ---- the cold-read cells (steps 4 and 5) ------------------------------------------------
+
+
+def cell_prompt(prompt_file, scenario_file, language):
+    with open(prompt_file) as f:
+        base = f.read()
+    with open(scenario_file) as f:
+        scenario = f.read()
+    return f"{base}\n\n{scenario}\n\nLanguage: {language}\n"
+
+
+def cmd_run(args):
+    stop = Stop()
+    deny_roots = [args.repo, args.artifacts] + list(args.deny or [])
+    cells = []
+    for item in args.cells.split(","):
+        scenario, language = item.split(":")
+        cells.append((f"{scenario}-{language}", scenario, language))
+    tree = tree_hash(args.repo, args.sha)
+    names = [c[0] for c in cells]
+    # Every cell directory of the round exists before any cell starts (D107 rev 2).
+    dirs = {n: make_cell(args.repo, args.sha, args.run_root, args.round, n, print) for n in names}
+    prompt_file = os.path.join(HERE, "prompt.md")
+
+    def one(spec):
+        name, scenario, language = spec
+        prompt = cell_prompt(prompt_file, os.path.join(HERE, "scenarios", f"{scenario}.md"), language)
+        rec = run_cell(args, dirs[name], name, prompt, stop, deny_roots)
+        rec.update(sha=args.sha, tree=tree)
+        save_record(args.out, args.round, name, dirs[name], rec)
+        return rec
+
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.parallel) as pool:
+        for fut in concurrent.futures.as_completed([pool.submit(one, c) for c in cells]):
+            results.append(fut.result())
+    return results
+
+
+def save_record(out, rnd, name, cell, record):
+    """The transcript, the record and the candidate tree go to the private output directory."""
+    dest = os.path.join(out, f"round-{rnd}", name)
+    os.makedirs(dest, exist_ok=True)
+    for f in ("transcript.jsonl", "transcript.times"):
+        if os.path.exists(os.path.join(cell, f)):
+            shutil.copy2(os.path.join(cell, f), dest)
+    init = record.get("init") or {}
+    result = record.get("result") or {}
+    meta = {
+        "cell": name, "sha": record.get("sha"), "tree": record.get("tree"),
+        "apiKeySource": init.get("apiKeySource"), "model": init.get("model"),
+        "duration_s": record.get("duration_s"), "timed_out": record.get("timed_out"),
+        "exit": record.get("exit"), "num_turns": result.get("num_turns"),
+        "total_cost_usd": result.get("total_cost_usd"), "usage": result.get("usage"),
+        "is_error": result.get("is_error"), "permission_denials": result.get("permission_denials"),
+        "stderr_tail": record.get("stderr"),
+    }
+    with open(os.path.join(dest, "meta.json"), "w") as f:
+        json.dump(meta, f, indent=2)
+    skip = {"lunecrypto", "lunecrypto-docs", ".cache", "transcript.jsonl", "transcript.times"}
+    tree_dest = os.path.join(dest, "candidate")
+    os.makedirs(tree_dest, exist_ok=True)
+    for entry in os.listdir(cell):
+        if entry in skip:
+            continue
+        src = os.path.join(cell, entry)
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(tree_dest, entry), symlinks=True, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, tree_dest)
+
+
+# ---- subcommands ----------------------------------------------------------------------
+
+
+def cmd_seed(args):
+    make_seed(args.repo, args.sha, args.run_root, print)
+
+
+def cmd_finish_round(args):
+    print(finish_round(args.run_root, args.round, args.dest))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp, need_out=True):
+        sp.add_argument("--repo", help="the repository checkout (read only; never a cell's cwd)")
+        sp.add_argument("--sha", help="the commit under test")
+        sp.add_argument("--run-root", required=True, help="a directory outside $TMPDIR and ~/.claude")
+        sp.add_argument("--claude", default="claude")
+        sp.add_argument("--model", default="haiku")
+        sp.add_argument("--timeout", type=int, default=1800, help="seconds per cell")
+        sp.add_argument("--parallel", type=int, default=3)
+        if need_out:
+            sp.add_argument("--out", required=True, help="private output dir (transcripts, candidates)")
+            sp.add_argument("--artifacts", required=True, help="the task's artifacts dir (denied to cells)")
+            sp.add_argument("--deny", action="append", help="more directories a cell may not read")
+
+    sp = sub.add_parser("seed")
+    common(sp, need_out=False)
+    sp.set_defaults(fn=cmd_seed)
+    sp = sub.add_parser("run")
+    common(sp)
+    sp.add_argument("--round", type=int, required=True)
+    sp.add_argument("--cells", required=True, help="comma list of <scenario>:<language>")
+    sp.set_defaults(fn=cmd_run)
+    sp = sub.add_parser("finish-round")
+    sp.add_argument("--run-root", required=True)
+    sp.add_argument("--round", type=int, required=True)
+    sp.add_argument("--dest", required=True)
+    sp.set_defaults(fn=cmd_finish_round)
+    try:
+        from probe import add_probe_command  # noqa: PLC0415 (same directory)
+    except ImportError:
+        add_probe_command = None
+    if add_probe_command:
+        add_probe_command(sub, common)
+    args = p.parse_args(argv)
+    try:
+        args.fn(args)
+    except Abort as e:
+        print(f"run.py: ABORT: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, HERE)
+    sys.exit(main())
