@@ -19,6 +19,7 @@
 //! | Sign data with a key pair (ML-DSA-65; Ed25519 in [`sign::ed25519`]) | [`sign`] | [`sign::sign`] / [`sign::verify`] |
 //! | Agree a shared secret with raw X25519 (only where a protocol names it) | [`kex`] | [`kex::x25519`] |
 //! | Keep an end-to-end encrypted conversation going with someone who may be offline (PQXDH, X25519 and ML-KEM-1024, then the Olm Double Ratchet; feature `session`) | `session` | `session::Account` / `session::Session` |
+//! | Keep an end-to-end encrypted group conversation going as members join and leave (MLS, RFC 9420, X25519 and Ed25519, not post-quantum; feature `mls`) | `mls` | `mls::Client` / `mls::Group` |
 //! | Inject randomness in tests | [`rng`] | [`rng::Rng`] |
 //!
 //! # The default signature
@@ -62,6 +63,8 @@ pub mod kdf;
 pub mod kem;
 pub mod kex;
 pub mod mac;
+#[cfg(feature = "mls")]
+pub mod mls;
 pub mod password;
 pub mod rng;
 pub mod sealed;

@@ -6,8 +6,10 @@
 //! `out_struct` and `write_struct` (typed outputs), and `OutBuf` with `with_out`
 //! (library-sized byte outputs, exact under B3 and bounded under D76 B3′). The opaque
 //! handles of D76 have theirs too: `handle_ref` and `handle_mut` (H4), `out_handle` and
-//! `write_handle` (H1), `free_handle` (H2). Each exported function only validates through
-//! them, calls the facade, then writes through them.
+//! `write_handle` (H1), `free_handle` (H2). The MLS family (D92) adds `input_array` (typed
+//! arrays with a count, read by copy), `input_list` (arrays of byte inputs) and
+//! `write_value` (scalar outputs). Each exported function only validates through them,
+//! calls the facade, then writes through them.
 #![allow(unsafe_code)]
 
 use core::ffi::{CStr, c_char};
@@ -22,6 +24,7 @@ pub mod kdf;
 pub mod kem;
 pub mod kex;
 pub mod mac;
+pub mod mls;
 pub mod password;
 pub mod sealed;
 pub mod session;
@@ -367,4 +370,72 @@ pub(crate) fn add_len(a: usize, b: usize) -> Result<usize, Error> {
     a.checked_add(b)
         .filter(|n| isize::try_from(*n).is_ok())
         .ok_or(Error::InvalidParameter)
+}
+
+/// A typed input array `(ptr, count)` (D92: fingerprint lists `const uint8_t (*)[32]`, leaf
+/// index lists `const uint32_t *`), read by copy element by element with `read_unaligned`,
+/// so no borrow of caller memory survives and no alignment is assumed. NULL only with
+/// `count == 0`; a byte size above `isize::MAX` is refused.
+///
+/// # Safety
+///
+/// If `ptr` is not NULL and `count` is not 0, `ptr` must be valid for reads of
+/// `count * size_of::<T>()` bytes, and those bytes must be valid `T`s (true for integers and
+/// byte arrays, the only element types the ABI passes).
+pub(crate) unsafe fn input_array<T: Copy>(ptr: *const T, count: usize) -> Result<Vec<T>, Error> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let bytes = count
+        .checked_mul(size_of::<T>())
+        .ok_or(Error::InvalidParameter)?;
+    if ptr.is_null() || isize::try_from(bytes).is_err() {
+        return Err(Error::InvalidParameter);
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        // SAFETY: `i < count`, and the caller guarantees `count` readable elements from
+        // `ptr`, whose byte size fits `isize` (checked), so `ptr.add(i)` stays inside that
+        // allocation; unaligned read because C promises no alignment we rely on.
+        out.push(unsafe { core::ptr::read_unaligned(ptr.add(i)) });
+    }
+    Ok(out)
+}
+
+/// An array of byte inputs `(ptrs, lens, count)` (D92: the key packages of an add): each
+/// element `(ptrs[i], lens[i])` follows B1 (`input`). The pointer and length arrays are read
+/// by copy (`input_array`); the byte slices borrow caller memory for the call only.
+///
+/// # Safety
+///
+/// `ptrs` and `lens` follow `input_array` for `count` elements; each `(ptrs[i], lens[i])`
+/// follows `input` for `'a`.
+pub(crate) unsafe fn input_list<'a>(
+    ptrs: *const *const u8,
+    lens: *const usize,
+    count: usize,
+) -> Result<Vec<&'a [u8]>, Error> {
+    // SAFETY: the caller guarantees both arrays hold `count` readable elements (or are NULL
+    // with `count == 0`).
+    let ptrs = unsafe { input_array(ptrs, count) }?;
+    // SAFETY: as above.
+    let lens = unsafe { input_array(lens, count) }?;
+    ptrs.into_iter()
+        .zip(lens)
+        // SAFETY: the caller guarantees each `(ptr, len)` pair follows the `input` rules.
+        .map(|(ptr, len)| unsafe { input(ptr, len) })
+        .collect()
+}
+
+/// Writes a scalar or fixed struct output `*p = value` (D60 B4, B5): only on success, by
+/// `write_unaligned`, without forming a reference to caller memory. `p` must come from
+/// `out_struct` (checked non-NULL before any work).
+///
+/// # Safety
+///
+/// `p` must be non-NULL and valid for writes of `size_of::<T>()` bytes.
+pub(crate) unsafe fn write_value<T>(p: *mut T, value: T) {
+    // SAFETY: `p` is non-NULL and writable for one `T` (caller); unaligned because C
+    // promises no more than the caller's own alignment.
+    unsafe { core::ptr::write_unaligned(p, value) };
 }

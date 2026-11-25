@@ -1,4 +1,5 @@
-//! XChaCha20-Poly1305 over the `chacha20poly1305` crate.
+//! XChaCha20-Poly1305, and the IETF ChaCha20-Poly1305 of the MLS provider (D83), over the
+//! `chacha20poly1305` crate.
 //!
 //! Pattern adapter: M2 adapters copy this shape (vendor named only here, typed core key
 //! in, core Error out, vendor errors mapped without detail, no panics).
@@ -6,8 +7,10 @@
 use alloc::vec::Vec;
 
 use chacha20poly1305::XChaCha20Poly1305 as Vendor;
-use chacha20poly1305::{AeadInOut as _, KeyInit as _, XNonce};
-use lunecrypto_core::aead::{Aead, AeadKey as _, XChaCha20Poly1305Key};
+use chacha20poly1305::{
+    AeadInOut as _, ChaCha20Poly1305 as VendorIetf, KeyInit as _, Nonce as IetfNonce, XNonce,
+};
+use lunecrypto_core::aead::{Aead, AeadKey as _, ChaCha20Poly1305Key, XChaCha20Poly1305Key};
 use lunecrypto_core::{Error, SecretVec};
 use zeroize::Zeroize as _;
 
@@ -74,6 +77,83 @@ impl Aead for XChaCha20Poly1305 {
     ) -> Result<SecretVec, Error> {
         let nonce = XNonce::try_from(nonce).map_err(|_| Error::Rejected)?;
         let cipher = Vendor::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
+        let mut buffer = Vec::from(ciphertext);
+        if cipher.decrypt_in_place(&nonce, aad, &mut buffer).is_err() {
+            buffer.zeroize();
+            return Err(Error::Rejected);
+        }
+        Ok(SecretVec::from_vec(buffer))
+    }
+}
+
+/// ChaCha20-Poly1305 (RFC 8439): 32-byte key, 12-byte nonce, 16-byte tag. The AEAD of
+/// MLS suite `0x0003` (D83).
+///
+/// Implements the core [`Aead`] SPI as associated functions, for the MLS provider only:
+/// it has no AEAD box suite id, and `lunecrypto::aead` does not offer it.
+///
+/// # Security
+///
+/// Hazmat: [`Aead::encrypt`] takes a caller-chosen 96-bit nonce, which must never repeat
+/// for a key (MLS derives nonces from its key schedule). Takes key material; vendor
+/// errors are mapped to core errors without detail.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::Error;
+/// use lunecrypto_backend_rustcrypto::ChaCha20Poly1305;
+/// use lunecrypto_core::aead::{Aead, ChaCha20Poly1305Key};
+///
+/// # fn main() -> Result<(), Error> {
+/// // Hazmat: a fixed nonce, for illustration only.
+/// let key = ChaCha20Poly1305Key::from_bytes([7u8; 32]);
+/// let nonce = [1u8; 12];
+/// let sealed = ChaCha20Poly1305::encrypt(&key, &nonce, b"aad", b"hello")?;
+/// assert_eq!(sealed.len(), 5 + 16);
+/// let opened = ChaCha20Poly1305::decrypt(&key, &nonce, b"aad", &sealed)?;
+/// assert_eq!(opened.expose_secret(), b"hello");
+/// assert_eq!(
+///     ChaCha20Poly1305::decrypt(&key, &nonce, b"other", &sealed).map(|_| ()),
+///     Err(Error::Rejected)
+/// );
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct ChaCha20Poly1305;
+
+impl Aead for ChaCha20Poly1305 {
+    type Key = ChaCha20Poly1305Key; // gitleaks:allow (a type name, not a key)
+
+    fn encrypt(
+        key: &Self::Key,
+        nonce: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let nonce = IetfNonce::try_from(nonce).map_err(|_| Error::InvalidParameter)?;
+        let cipher =
+            VendorIetf::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
+        let mut buffer = Vec::with_capacity(plaintext.len().saturating_add(Self::Key::TAG_LEN));
+        buffer.extend_from_slice(plaintext);
+        if cipher.encrypt_in_place(&nonce, aad, &mut buffer).is_err() {
+            // The buffer still holds the plaintext.
+            buffer.zeroize();
+            return Err(Error::InvalidParameter);
+        }
+        Ok(buffer)
+    }
+
+    fn decrypt(
+        key: &Self::Key,
+        nonce: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<SecretVec, Error> {
+        let nonce = IetfNonce::try_from(nonce).map_err(|_| Error::Rejected)?;
+        let cipher =
+            VendorIetf::new_from_slice(key.expose_secret()).map_err(|_| Error::Rejected)?;
         let mut buffer = Vec::from(ciphertext);
         if cipher.decrypt_in_place(&nonce, aad, &mut buffer).is_err() {
             buffer.zeroize();

@@ -1,47 +1,68 @@
-//! HPKE (RFC 9180) with X-Wing, HKDF-SHA256 and ChaCha20-Poly1305 over the `hpke` crate.
-//! The only module that names it.
+//! HPKE (RFC 9180) over the `hpke` crate. The only module that names it.
 //!
-//! Base mode and single-shot only: no PSK and no Auth mode appears here (Auth panics in
-//! the vendor with X-Wing). Every public SPI function checks `info`, parses the public
-//! key (the ML-KEM modulus check) before any randomness is drawn, takes one 32-byte
-//! generator from the Rng bridge per call, and calls a private inner function that is
-//! generic over the vendor's `CryptoRng`. The inner functions hold every vendor call, so
-//! the upstream vector runner at the bottom of this file drives the very code production
-//! runs, with a replay generator in place of the bridge.
+//! Three suites, all base mode and single-shot (no PSK and no Auth mode appears here; Auth
+//! panics in the vendor with X-Wing):
 //!
-//! The decapsulation key is the 32-byte X-Wing seed (D40): the vendor key is rebuilt from
-//! it for every call and dropped (the vendor zeroizes it on drop). Errors: every `open`
-//! failure is `Rejected`; on `seal` and `export_sender` only an invalid public key is a
-//! documented `Rejected`, and every other vendor error is unreachable and also `Rejected`
-//! (never a fabricated value, never a panic) (D57).
+//! - X-Wing / HKDF-SHA256 / ChaCha20-Poly1305, the sealed box and `kex` suite (`0x0003`);
+//! - DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305 and the same with
+//!   AES-128-GCM, the HPKE of MLS suites `0x0003` and `0x0001` (D83). They have no
+//!   lunecrypto suite id and implement `DeriveKeyPair` (RFC 9180 §7.1.3).
+//!
+//! Every public SPI function checks `info`, decodes the public key (the ML-KEM modulus
+//! check for X-Wing; DHKEM(X25519) decodes every 32-byte key) before any randomness is
+//! drawn, takes one 32-byte generator from the Rng bridge per call, and calls a private
+//! inner function that is generic over the vendor's `CryptoRng`, AEAD and KEM. The inner
+//! functions hold every vendor call, so the upstream vector runners at the bottom of this
+//! file drive the very code production runs, with a replay generator in place of the
+//! bridge.
+//!
+//! The decapsulation key is the 32-byte X-Wing seed or the 32-byte X25519 private key
+//! (D40): the vendor key is rebuilt from it for every call and dropped (the vendor
+//! zeroizes it on drop). Errors: every `open` failure is `Rejected`; on `seal` and
+//! `export_sender` an invalid public key is `Rejected` (for DHKEM(X25519), a low-order
+//! key, found by the encapsulation's all-zero check after the draw), and every other
+//! vendor error is unreachable and also `Rejected` (never a fabricated value, never a
+//! panic) (D57).
 
 use alloc::vec::Vec;
 
-use hpke::aead::{AeadCtxR, AeadCtxS, AeadTag, ChaCha20Poly1305 as VendorAead};
+use hpke::aead::{
+    Aead as VendorAeadTrait, AeadCtxR, AeadCtxS, AeadTag, AesGcm128 as VendorAes128,
+    ChaCha20Poly1305 as VendorAead,
+};
 use hpke::inout::InOutBuf;
 use hpke::kdf::HkdfSha256 as VendorKdf;
-use hpke::kem::XWing as VendorKem;
+use hpke::kem::{X25519HkdfSha256 as VendorDhKem, XWing as VendorKem};
 use hpke::rand_core::CryptoRng;
 use hpke::{
     Deserializable as _, Kem as VendorKemTrait, OpModeR, OpModeS, Serializable as _,
     setup_receiver, setup_sender_with_rng,
 };
-use lunecrypto_core::hpke_suite::{HpkeSuite, MAX_INFO_LEN};
+use lunecrypto_core::hpke_suite::{
+    DeriveKeyPair, HpkeSuite, MAX_IKM_LEN, MAX_INFO_LEN, SealedBoxSuite,
+};
 use lunecrypto_core::kem::{Kem as CoreKem, XWingDecapsulationKey, XWingEncapsulationKey};
+use lunecrypto_core::kex::{KeyAgreement as _, X25519PublicKey, X25519SecretKey};
 use lunecrypto_core::wire::SuiteId;
 use lunecrypto_core::{Error, Rng, Secret, SecretVec};
+use zeroize::Zeroize as _;
 
-use crate::XWing;
 use crate::rng::bridge::seeded;
+use crate::{X25519, XWing};
 
 /// The vendor's public key, secret key and encapsulated key types for X-Wing.
 type VendorPublicKey = <VendorKem as VendorKemTrait>::PublicKey;
 type VendorPrivateKey = <VendorKem as VendorKemTrait>::PrivateKey;
 type VendorEnc = <VendorKem as VendorKemTrait>::EncappedKey;
 
-/// The sender's and the receiver's contexts for the one suite.
-type SenderCtx = AeadCtxS<VendorAead, VendorKdf, VendorKem>;
-type ReceiverCtx<K> = AeadCtxR<VendorAead, VendorKdf, K>;
+/// The same three for DHKEM(X25519, HKDF-SHA256).
+type DhPublicKey = <VendorDhKem as VendorKemTrait>::PublicKey;
+type DhPrivateKey = <VendorDhKem as VendorKemTrait>::PrivateKey;
+type DhEnc = <VendorDhKem as VendorKemTrait>::EncappedKey;
+
+/// The sender's and the receiver's contexts, for AEAD `A` and KEM `K` (KDF HKDF-SHA256).
+type SenderCtx<A, K> = AeadCtxS<A, VendorKdf, K>;
+type ReceiverCtx<A, K> = AeadCtxR<A, VendorKdf, K>;
 
 /// The HPKE suite X-Wing (KEM `0x647a`, draft-ietf-hpke-pq), HKDF-SHA256 (KDF `0x0001`),
 /// ChaCha20-Poly1305 (AEAD `0x0003`), base mode, single-shot. Registry id `0x0003`.
@@ -106,50 +127,68 @@ fn vendor_enc(enc: &[u8]) -> Result<VendorEnc, Error> {
     VendorEnc::from_bytes(enc).map_err(|_| Error::Rejected)
 }
 
-/// `SetupBaseS`: the encapsulation draws from `rng` (64 bytes for X-Wing). Returns
-/// `(enc, context)`.
-fn sender_inner<R: CryptoRng>(
-    pk: &VendorPublicKey,
+/// Parses a DHKEM(X25519) public key: every 32-byte string decodes (RFC 9180 §7.1.1).
+fn dh_public(pk: &X25519PublicKey) -> Result<DhPublicKey, Error> {
+    DhPublicKey::from_bytes(pk.as_bytes()).map_err(|_| Error::Rejected)
+}
+
+/// Rebuilds the vendor DHKEM(X25519) secret key (the vendor clamps it, RFC 9180 §7.1.2,
+/// and zeroizes it on drop).
+fn dh_private(sk: &X25519SecretKey) -> Result<DhPrivateKey, Error> {
+    DhPrivateKey::from_bytes(sk.expose_secret()).map_err(|_| Error::Rejected)
+}
+
+/// Parses a DHKEM(X25519) `enc`: a length check only.
+fn dh_enc(enc: &[u8]) -> Result<DhEnc, Error> {
+    DhEnc::from_bytes(enc).map_err(|_| Error::Rejected)
+}
+
+/// `SetupBaseS`: the encapsulation draws from `rng` (64 bytes for X-Wing, 32 for
+/// DHKEM(X25519)). Returns `(enc, context)`.
+fn sender_inner<A: VendorAeadTrait, K: VendorKemTrait, R: CryptoRng>(
+    pk: &K::PublicKey,
     info: &[u8],
     rng: &mut R,
-) -> Result<(Vec<u8>, SenderCtx), Error> {
-    let (enc, ctx) =
-        setup_sender_with_rng::<VendorAead, VendorKdf, VendorKem>(&OpModeS::Base, pk, info, rng)
-            .map_err(|_| Error::Rejected)?;
+) -> Result<(Vec<u8>, SenderCtx<A, K>), Error> {
+    let (enc, ctx) = setup_sender_with_rng::<A, VendorKdf, K>(&OpModeS::Base, pk, info, rng)
+        .map_err(|_| Error::Rejected)?;
     Ok((enc.to_bytes().to_vec(), ctx))
 }
 
-/// `SetupBaseR`, for any KEM (X-Wing in production, DHKEM(X25519) in the RFC test).
-fn receiver_inner<K: VendorKemTrait>(
+/// `SetupBaseR`, for any AEAD and KEM.
+fn receiver_inner<A: VendorAeadTrait, K: VendorKemTrait>(
     sk: &K::PrivateKey,
     enc: &K::EncappedKey,
     info: &[u8],
-) -> Result<ReceiverCtx<K>, Error> {
-    setup_receiver::<VendorAead, VendorKdf, K>(&OpModeR::Base, sk, enc, info)
-        .map_err(|_| Error::Rejected)
+) -> Result<ReceiverCtx<A, K>, Error> {
+    setup_receiver::<A, VendorKdf, K>(&OpModeR::Base, sk, enc, info).map_err(|_| Error::Rejected)
 }
 
 /// `Seal` on a sender context: the ciphertext with its 16-byte tag.
-fn seal_with_ctx(ctx: &mut SenderCtx, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+fn seal_with_ctx<A: VendorAeadTrait, K: VendorKemTrait>(
+    ctx: &mut SenderCtx<A, K>,
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, Error> {
     ctx.seal(plaintext, aad).map_err(|_| Error::Rejected)
 }
 
 /// `Open` on a receiver context. The plaintext is decrypted in place in a buffer that
 /// wipes itself on drop, so a failed tag leaves nothing behind; every failure is
 /// `Rejected`.
-fn open_with_ctx<K: VendorKemTrait>(
-    ctx: &mut ReceiverCtx<K>,
+fn open_with_ctx<A: VendorAeadTrait, K: VendorKemTrait>(
+    ctx: &mut ReceiverCtx<A, K>,
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<SecretVec, Error> {
     let body_len = ciphertext
         .len()
-        .checked_sub(AeadTag::<VendorAead>::size())
+        .checked_sub(AeadTag::<A>::size())
         .ok_or(Error::Rejected)?;
     let (body, tag) = ciphertext
         .split_at_checked(body_len)
         .ok_or(Error::Rejected)?;
-    let tag = AeadTag::<VendorAead>::from_bytes(tag).map_err(|_| Error::Rejected)?;
+    let tag = AeadTag::<A>::from_bytes(tag).map_err(|_| Error::Rejected)?;
     let mut plaintext = SecretVec::from_slice(body);
     ctx.open_inout_detached(InOutBuf::from(plaintext.expose_secret_mut()), aad, &tag)
         .map_err(|_| Error::Rejected)?;
@@ -157,16 +196,19 @@ fn open_with_ctx<K: VendorKemTrait>(
 }
 
 /// `Export(context, 32)` on a sender context.
-fn export_sender_ctx(ctx: &SenderCtx, context: &[u8]) -> Result<Secret<32>, Error> {
+fn export_sender_ctx<A: VendorAeadTrait, K: VendorKemTrait>(
+    ctx: &SenderCtx<A, K>,
+    context: &[u8],
+) -> Result<Secret<32>, Error> {
     let mut secret = Secret::<32>::from_bytes([0u8; 32]);
     ctx.export(context, secret.expose_secret_mut())
         .map_err(|_| Error::Rejected)?;
     Ok(secret)
 }
 
-/// `Export(context, 32)` on a receiver context, for any KEM.
-fn export_receiver_ctx<K: VendorKemTrait>(
-    ctx: &ReceiverCtx<K>,
+/// `Export(context, 32)` on a receiver context.
+fn export_receiver_ctx<A: VendorAeadTrait, K: VendorKemTrait>(
+    ctx: &ReceiverCtx<A, K>,
     context: &[u8],
 ) -> Result<Secret<32>, Error> {
     let mut secret = Secret::<32>::from_bytes([0u8; 32]);
@@ -176,50 +218,50 @@ fn export_receiver_ctx<K: VendorKemTrait>(
 }
 
 /// `SealBase` over any generator: the inner function behind the SPI `seal`.
-fn seal_inner<R: CryptoRng>(
-    pk: &VendorPublicKey,
+fn seal_inner<A: VendorAeadTrait, K: VendorKemTrait, R: CryptoRng>(
+    pk: &K::PublicKey,
     info: &[u8],
     aad: &[u8],
     plaintext: &[u8],
     rng: &mut R,
 ) -> Result<(Vec<u8>, Vec<u8>), Error> {
-    let (enc, mut ctx) = sender_inner(pk, info, rng)?;
+    let (enc, mut ctx) = sender_inner::<A, K, R>(pk, info, rng)?;
     let ciphertext = seal_with_ctx(&mut ctx, aad, plaintext)?;
     Ok((enc, ciphertext))
 }
 
 /// `OpenBase`: the inner function behind the SPI `open`.
-fn open_inner(
-    sk: &VendorPrivateKey,
-    enc: &VendorEnc,
+fn open_inner<A: VendorAeadTrait, K: VendorKemTrait>(
+    sk: &K::PrivateKey,
+    enc: &K::EncappedKey,
     info: &[u8],
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<SecretVec, Error> {
-    let mut ctx = receiver_inner::<VendorKem>(sk, enc, info)?;
+    let mut ctx = receiver_inner::<A, K>(sk, enc, info)?;
     open_with_ctx(&mut ctx, aad, ciphertext)
 }
 
 /// `SetupBaseS` and `Export`: the inner function behind the SPI `export_sender`.
-fn export_sender_inner<R: CryptoRng>(
-    pk: &VendorPublicKey,
+fn export_sender_inner<A: VendorAeadTrait, K: VendorKemTrait, R: CryptoRng>(
+    pk: &K::PublicKey,
     info: &[u8],
     context: &[u8],
     rng: &mut R,
 ) -> Result<(Vec<u8>, Secret<32>), Error> {
-    let (enc, ctx) = sender_inner(pk, info, rng)?;
+    let (enc, ctx) = sender_inner::<A, K, R>(pk, info, rng)?;
     let secret = export_sender_ctx(&ctx, context)?;
     Ok((enc, secret))
 }
 
 /// `SetupBaseR` and `Export`: the inner function behind the SPI `export_receiver`.
-fn export_receiver_inner(
-    sk: &VendorPrivateKey,
-    enc: &VendorEnc,
+fn export_receiver_inner<A: VendorAeadTrait, K: VendorKemTrait>(
+    sk: &K::PrivateKey,
+    enc: &K::EncappedKey,
     info: &[u8],
     context: &[u8],
 ) -> Result<Secret<32>, Error> {
-    let ctx = receiver_inner::<VendorKem>(sk, enc, info)?;
+    let ctx = receiver_inner::<A, K>(sk, enc, info)?;
     export_receiver_ctx(&ctx, context)
 }
 
@@ -227,7 +269,6 @@ impl HpkeSuite for XWingHkdfSha256ChaCha20Poly1305 {
     type DecapsulationKey = XWingDecapsulationKey;
     type EncapsulationKey = XWingEncapsulationKey;
 
-    const SUITE: SuiteId = SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305;
     const ENC_LEN: usize = 1120;
 
     fn encapsulation_key(sk: &Self::DecapsulationKey) -> Self::EncapsulationKey {
@@ -245,7 +286,7 @@ impl HpkeSuite for XWingHkdfSha256ChaCha20Poly1305 {
         // The key check comes first: an invalid key is `Rejected` and draws nothing.
         let pk = vendor_public(pk)?;
         let mut generator = seeded(rng)?;
-        seal_inner(&pk, info, aad, plaintext, &mut generator)
+        seal_inner::<VendorAead, VendorKem, _>(&pk, info, aad, plaintext, &mut generator)
     }
 
     fn open(
@@ -258,7 +299,7 @@ impl HpkeSuite for XWingHkdfSha256ChaCha20Poly1305 {
         check_info(info)?;
         let enc = vendor_enc(enc)?;
         let sk = vendor_private(sk)?;
-        open_inner(&sk, &enc, info, aad, ciphertext)
+        open_inner::<VendorAead, VendorKem>(&sk, &enc, info, aad, ciphertext)
     }
 
     fn export_sender(
@@ -270,7 +311,7 @@ impl HpkeSuite for XWingHkdfSha256ChaCha20Poly1305 {
         check_info(info)?;
         let pk = vendor_public(pk)?;
         let mut generator = seeded(rng)?;
-        export_sender_inner(&pk, info, context, &mut generator)
+        export_sender_inner::<VendorAead, VendorKem, _>(&pk, info, context, &mut generator)
     }
 
     fn export_receiver(
@@ -282,7 +323,256 @@ impl HpkeSuite for XWingHkdfSha256ChaCha20Poly1305 {
         check_info(info)?;
         let enc = vendor_enc(enc)?;
         let sk = vendor_private(sk)?;
-        export_receiver_inner(&sk, &enc, info, context)
+        export_receiver_inner::<VendorAead, VendorKem>(&sk, &enc, info, context)
+    }
+}
+
+impl SealedBoxSuite for XWingHkdfSha256ChaCha20Poly1305 {
+    const SUITE: SuiteId = SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305;
+}
+
+/// `SealBase` for DHKEM(X25519) with AEAD `A`: the info check, the key decoding (every
+/// 32-byte key decodes), then the one bridge draw, then the vendor.
+fn dh_seal<A: VendorAeadTrait>(
+    pk: &X25519PublicKey,
+    info: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+    rng: &mut dyn Rng,
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    check_info(info)?;
+    let pk = dh_public(pk)?;
+    let mut generator = seeded(rng)?;
+    seal_inner::<A, VendorDhKem, _>(&pk, info, aad, plaintext, &mut generator)
+}
+
+/// `OpenBase` for DHKEM(X25519) with AEAD `A`.
+fn dh_open<A: VendorAeadTrait>(
+    sk: &X25519SecretKey,
+    enc: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<SecretVec, Error> {
+    check_info(info)?;
+    let enc = dh_enc(enc)?;
+    let sk = dh_private(sk)?;
+    open_inner::<A, VendorDhKem>(&sk, &enc, info, aad, ciphertext)
+}
+
+/// `SetupBaseS` and `Export` for DHKEM(X25519) with AEAD `A`.
+fn dh_export_sender<A: VendorAeadTrait>(
+    pk: &X25519PublicKey,
+    info: &[u8],
+    context: &[u8],
+    rng: &mut dyn Rng,
+) -> Result<(Vec<u8>, Secret<32>), Error> {
+    check_info(info)?;
+    let pk = dh_public(pk)?;
+    let mut generator = seeded(rng)?;
+    export_sender_inner::<A, VendorDhKem, _>(&pk, info, context, &mut generator)
+}
+
+/// `SetupBaseR` and `Export` for DHKEM(X25519) with AEAD `A`.
+fn dh_export_receiver<A: VendorAeadTrait>(
+    sk: &X25519SecretKey,
+    enc: &[u8],
+    info: &[u8],
+    context: &[u8],
+) -> Result<Secret<32>, Error> {
+    check_info(info)?;
+    let enc = dh_enc(enc)?;
+    let sk = dh_private(sk)?;
+    export_receiver_inner::<A, VendorDhKem>(&sk, &enc, info, context)
+}
+
+/// `DeriveKeyPair(ikm)` for DHKEM(X25519, HKDF-SHA256) (RFC 9180 §7.1.3). The vendor
+/// returns the private key clamped (`SerializePrivateKey`, §7.1.2); the serialized copy is
+/// wiped after it is copied into the core key.
+fn dh_derive_key_pair(ikm: &[u8]) -> Result<X25519SecretKey, Error> {
+    if ikm.len() > MAX_IKM_LEN {
+        return Err(Error::InvalidParameter);
+    }
+    let (sk, _pk) = <VendorDhKem as VendorKemTrait>::derive_keypair(ikm);
+    let mut bytes = sk.to_bytes();
+    let key = X25519SecretKey::try_from_slice(bytes.as_slice());
+    bytes.as_mut_slice().zeroize();
+    key
+}
+
+/// The HPKE suite DHKEM(X25519, HKDF-SHA256) (KEM `0x0020`), HKDF-SHA256 (KDF `0x0001`),
+/// ChaCha20-Poly1305 (AEAD `0x0003`), base mode, single-shot: the HPKE of MLS suite
+/// `0x0003` (D83). No lunecrypto suite id: not a sealed-box suite.
+///
+/// Implements the core [`HpkeSuite`] and [`DeriveKeyPair`] SPI. Keys are the X25519 key
+/// types. `seal` and `export_sender` draw 32 bytes from the `Rng` before any vendor call
+/// (a failed `Rng` is [`Error::Rng`]); a low-order public key is [`Error::Rejected`] after
+/// the draw (RFC 9180's all-zero check needs the encapsulation); every `open` failure is
+/// [`Error::Rejected`]; an `info` longer than [`MAX_INFO_LEN`] is
+/// [`Error::InvalidParameter`] before any other work.
+///
+/// # Security
+///
+/// Hazmat for the MLS provider: raw HPKE, which does not authenticate the sender. Takes key
+/// material and returns secrets. The `hpke` crate has not been independently audited (see
+/// `docs/guide/security.md`).
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::rng::OsRng;
+/// use lunecrypto_backend_rustcrypto::DhKemX25519HkdfSha256ChaCha20Poly1305 as Suite;
+/// use lunecrypto_core::hpke_suite::{DeriveKeyPair, HpkeSuite};
+///
+/// # fn main() -> Result<(), lunecrypto_core::Error> {
+/// let key = Suite::derive_key_pair(&[7u8; 32])?;
+/// let public = Suite::encapsulation_key(&key);
+/// let (enc, ct) = Suite::seal(&public, b"info", b"aad", b"hello", &mut OsRng)?;
+/// assert_eq!(enc.len(), Suite::ENC_LEN);
+/// assert_eq!(Suite::open(&key, &enc, b"info", b"aad", &ct)?.expose_secret(), b"hello");
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct DhKemX25519HkdfSha256ChaCha20Poly1305;
+
+/// The HPKE suite DHKEM(X25519, HKDF-SHA256) (KEM `0x0020`), HKDF-SHA256 (KDF `0x0001`),
+/// AES-128-GCM (AEAD `0x0001`), base mode, single-shot: the HPKE of MLS suite `0x0001`
+/// (D83). No lunecrypto suite id: not a sealed-box suite.
+///
+/// Implements the core [`HpkeSuite`] and [`DeriveKeyPair`] SPI, with the same rules as
+/// [`DhKemX25519HkdfSha256ChaCha20Poly1305`].
+///
+/// # Security
+///
+/// Hazmat for the MLS provider: raw HPKE, which does not authenticate the sender. Takes key
+/// material and returns secrets. The `hpke` crate has not been independently audited (see
+/// `docs/guide/security.md`).
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::rng::OsRng;
+/// use lunecrypto_backend_rustcrypto::DhKemX25519HkdfSha256Aes128Gcm as Suite;
+/// use lunecrypto_core::hpke_suite::{DeriveKeyPair, HpkeSuite};
+///
+/// # fn main() -> Result<(), lunecrypto_core::Error> {
+/// let key = Suite::derive_key_pair(&[7u8; 32])?;
+/// let (enc, secret) = Suite::export_sender(&Suite::encapsulation_key(&key), b"i", b"c", &mut OsRng)?;
+/// assert_eq!(Suite::export_receiver(&key, &enc, b"i", b"c")?, secret);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct DhKemX25519HkdfSha256Aes128Gcm;
+
+impl HpkeSuite for DhKemX25519HkdfSha256ChaCha20Poly1305 {
+    type DecapsulationKey = X25519SecretKey;
+    type EncapsulationKey = X25519PublicKey;
+
+    const ENC_LEN: usize = 32;
+
+    fn encapsulation_key(sk: &Self::DecapsulationKey) -> Self::EncapsulationKey {
+        X25519::public_key(sk)
+    }
+
+    fn seal(
+        pk: &Self::EncapsulationKey,
+        info: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        dh_seal::<VendorAead>(pk, info, aad, plaintext, rng)
+    }
+
+    fn open(
+        sk: &Self::DecapsulationKey,
+        enc: &[u8],
+        info: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<SecretVec, Error> {
+        dh_open::<VendorAead>(sk, enc, info, aad, ciphertext)
+    }
+
+    fn export_sender(
+        pk: &Self::EncapsulationKey,
+        info: &[u8],
+        context: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<(Vec<u8>, Secret<32>), Error> {
+        dh_export_sender::<VendorAead>(pk, info, context, rng)
+    }
+
+    fn export_receiver(
+        sk: &Self::DecapsulationKey,
+        enc: &[u8],
+        info: &[u8],
+        context: &[u8],
+    ) -> Result<Secret<32>, Error> {
+        dh_export_receiver::<VendorAead>(sk, enc, info, context)
+    }
+}
+
+impl DeriveKeyPair for DhKemX25519HkdfSha256ChaCha20Poly1305 {
+    fn derive_key_pair(ikm: &[u8]) -> Result<X25519SecretKey, Error> {
+        dh_derive_key_pair(ikm)
+    }
+}
+
+impl HpkeSuite for DhKemX25519HkdfSha256Aes128Gcm {
+    type DecapsulationKey = X25519SecretKey;
+    type EncapsulationKey = X25519PublicKey;
+
+    const ENC_LEN: usize = 32;
+
+    fn encapsulation_key(sk: &Self::DecapsulationKey) -> Self::EncapsulationKey {
+        X25519::public_key(sk)
+    }
+
+    fn seal(
+        pk: &Self::EncapsulationKey,
+        info: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        dh_seal::<VendorAes128>(pk, info, aad, plaintext, rng)
+    }
+
+    fn open(
+        sk: &Self::DecapsulationKey,
+        enc: &[u8],
+        info: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<SecretVec, Error> {
+        dh_open::<VendorAes128>(sk, enc, info, aad, ciphertext)
+    }
+
+    fn export_sender(
+        pk: &Self::EncapsulationKey,
+        info: &[u8],
+        context: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<(Vec<u8>, Secret<32>), Error> {
+        dh_export_sender::<VendorAes128>(pk, info, context, rng)
+    }
+
+    fn export_receiver(
+        sk: &Self::DecapsulationKey,
+        enc: &[u8],
+        info: &[u8],
+        context: &[u8],
+    ) -> Result<Secret<32>, Error> {
+        dh_export_receiver::<VendorAes128>(sk, enc, info, context)
+    }
+}
+
+impl DeriveKeyPair for DhKemX25519HkdfSha256Aes128Gcm {
+    fn derive_key_pair(ikm: &[u8]) -> Result<X25519SecretKey, Error> {
+        dh_derive_key_pair(ikm)
     }
 }
 
@@ -295,7 +585,6 @@ mod tests {
     use alloc::vec;
     use core::convert::Infallible;
 
-    use hpke::kem::X25519HkdfSha256;
     use hpke::rand_core::{TryCryptoRng, TryRng};
     use lunecrypto_core::sealed_box;
     use lunecrypto_testkit::hpke_vectors::{HpkeVector, hpke_vectors, select};
@@ -305,7 +594,6 @@ mod tests {
     use super::*;
 
     type Suite = XWingHkdfSha256ChaCha20Poly1305;
-    type X = X25519HkdfSha256;
     type TestResult = Result<(), String>;
 
     /// A generator that replays given bytes through `fill_bytes` and records any other
@@ -402,8 +690,14 @@ mod tests {
         // of ikmE in place of the bridge generator. It draws exactly 64 bytes.
         let first = v.encryptions.first().ok_or("no encryption")?;
         let mut replay = Replay::new(&v.ikm_e);
-        let (enc, ct) = seal_inner(&their_public, &v.info, &first.aad, &first.pt, &mut replay)
-            .map_err(|e| e.to_string())?;
+        let (enc, ct) = seal_inner::<VendorAead, VendorKem, _>(
+            &their_public,
+            &v.info,
+            &first.aad,
+            &first.pt,
+            &mut replay,
+        )
+        .map_err(|e| e.to_string())?;
         if replay.used != 64 || replay.bytes.len() != 64 || replay.misused {
             return Err(format!(
                 "the seal drew {} bytes (misused: {})",
@@ -420,7 +714,8 @@ mod tests {
         // A sender context from the same inner setup seals all 10 in order and exports.
         let mut replay = Replay::new(&v.ikm_e);
         let (enc, mut sender) =
-            sender_inner(&their_public, &v.info, &mut replay).map_err(|e| e.to_string())?;
+            sender_inner::<VendorAead, VendorKem, _>(&their_public, &v.info, &mut replay)
+                .map_err(|e| e.to_string())?;
         if enc != v.enc || replay.used != 64 || replay.misused {
             return Err("the sender setup differs from the vector".into());
         }
@@ -442,8 +737,9 @@ mod tests {
 
         // Open direction: the receiver's context opens all 10 in order and exports.
         let their_enc = vendor_enc(&v.enc).map_err(|e| e.to_string())?;
-        let mut receiver = receiver_inner::<VendorKem>(&their_secret, &their_enc, &v.info)
-            .map_err(|e| e.to_string())?;
+        let mut receiver =
+            receiver_inner::<VendorAead, VendorKem>(&their_secret, &their_enc, &v.info)
+                .map_err(|e| e.to_string())?;
         for (index, e) in v.encryptions.iter().enumerate() {
             let opened = open_with_ctx(&mut receiver, &e.aad, &e.ct)
                 .map_err(|err| format!("encryption {index}: open: {err}"))?;
@@ -475,22 +771,129 @@ mod tests {
         Ok(())
     }
 
-    /// The RFC 9180 DHKEM(X25519) / HKDF-SHA256 / ChaCha20-Poly1305 entry exercises the
-    /// KDF and AEAD layer through the adapter's own receiver functions. DHKEM(X25519) is
-    /// named here and nowhere else in the crate.
-    #[test]
-    fn rfc9180_x25519_hkdf_sha256_chacha_mode0() -> TestResult {
+    /// RFC 9180 clamps an X25519 private key on serialization (§7.1.2); the vectors list
+    /// `skRm`/`skEm` unclamped.
+    fn clamped(bytes: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        if let Some(first) = out.first_mut() {
+            *first &= 248;
+        }
+        if let Some(last) = out.last_mut() {
+            *last &= 127;
+            *last |= 64;
+        }
+        out
+    }
+
+    /// `DeriveKeyPair` against an RFC 9180 DHKEM(X25519) entry: returns the derived
+    /// receiver key and the RFC's unclamped `skRm` as a key.
+    fn dhkem_derive_key_pair<S>(
+        v: &HpkeVector,
+    ) -> Result<(X25519SecretKey, X25519SecretKey), String>
+    where
+        S: DeriveKeyPair<DecapsulationKey = X25519SecretKey, EncapsulationKey = X25519PublicKey>,
+    {
+        // DeriveKeyPair(ikmR) gives pkRm. The private key is compared in its clamped form:
+        // the vendor serializes it clamped (RFC 9180 §7.1.2) and the vector lists it
+        // unclamped, so the raw bytes differ by design (step 0(d)); the public key, the
+        // only thing peers exchange, is compared as is.
+        let sk = S::derive_key_pair(&v.ikm_r).map_err(|e| e.to_string())?;
+        if S::encapsulation_key(&sk).as_bytes() != v.pk_rm.as_slice() {
+            return Err("DeriveKeyPair(ikmR): the public key differs from pkRm".into());
+        }
+        if sk.expose_secret().as_slice() != clamped(&v.sk_rm).as_slice() {
+            return Err("DeriveKeyPair(ikmR): the private key is not clamp(skRm)".into());
+        }
+        let eph = S::derive_key_pair(&v.ikm_e).map_err(|e| e.to_string())?;
+        let pk_em = v.pk_em.as_deref().ok_or("no pkEm")?;
+        let sk_em = v.sk_em.as_deref().ok_or("no skEm")?;
+        if S::encapsulation_key(&eph).as_bytes() != pk_em || pk_em != v.enc.as_slice() {
+            return Err("DeriveKeyPair(ikmE): the public key differs from pkEm/enc".into());
+        }
+        if eph.expose_secret().as_slice() != clamped(sk_em).as_slice() {
+            return Err("DeriveKeyPair(ikmE): the private key is not clamp(skEm)".into());
+        }
+        // The vendor's own public key of the RFC's unclamped skRm is pkRm too.
+        let unclamped = X25519SecretKey::try_from_slice(&v.sk_rm).map_err(|e| e.to_string())?;
+        let their_secret = dh_private(&unclamped).map_err(|e| e.to_string())?;
+        if <VendorDhKem as VendorKemTrait>::sk_to_pk(&their_secret)
+            .to_bytes()
+            .as_slice()
+            != v.pk_rm.as_slice()
+            || S::encapsulation_key(&unclamped).as_bytes() != v.pk_rm.as_slice()
+        {
+            return Err("the public key of the unclamped skRm differs from pkRm".into());
+        }
+        Ok((sk, unclamped))
+    }
+
+    /// Runs the RFC 9180 mode-0 entry for DHKEM(X25519) / HKDF-SHA256 / `aead_id` through
+    /// suite `S` (whose vendor AEAD is `A`): DeriveKeyPair, the byte-exact seal of
+    /// encryption 0 from `ikmE`, every encryption in sequence and every export in both
+    /// directions, and the stateless SPI. A failing case is a stop-and-report.
+    fn rfc9180_dhkem_mode0<A: VendorAeadTrait, S>(aead_id: u16) -> TestResult
+    where
+        S: DeriveKeyPair<DecapsulationKey = X25519SecretKey, EncapsulationKey = X25519PublicKey>,
+    {
         let all = hpke_vectors(&vectors::read("hpke-rfc9180/test-vectors.json")?)?;
-        let v = one(&all, (32, 1, 3, 0), 128)?;
-        // The other 127 entries are other suites and modes, counted here and not run.
-        assert_eq!(all.len() - 1, 127);
+        let v = one(&all, (0x0020, 1, aead_id, 0), 128)?;
         assert_eq!((v.encryptions.len(), v.exports.len()), (257, 3));
 
-        let sk = <X as VendorKemTrait>::PrivateKey::from_bytes(&v.sk_rm)
-            .map_err(|e| format!("skRm: {e}"))?;
-        let enc = <X as VendorKemTrait>::EncappedKey::from_bytes(&v.enc)
-            .map_err(|e| format!("enc: {e}"))?;
-        let mut receiver = receiver_inner::<X>(&sk, &enc, &v.info).map_err(|e| e.to_string())?;
+        let (sk, unclamped) = dhkem_derive_key_pair::<S>(v)?;
+        let pk = X25519PublicKey::try_from_slice(&v.pk_rm).map_err(|e| e.to_string())?;
+        let their_public = dh_public(&pk).map_err(|e| e.to_string())?;
+
+        // Seal direction, byte for byte: the inner function behind `seal`, with a replay
+        // of ikmE in place of the bridge generator. It draws exactly 32 bytes.
+        let first = v.encryptions.first().ok_or("no encryption")?;
+        let mut replay = Replay::new(&v.ikm_e);
+        let (enc, ct) = seal_inner::<A, VendorDhKem, _>(
+            &their_public,
+            &v.info,
+            &first.aad,
+            &first.pt,
+            &mut replay,
+        )
+        .map_err(|e| e.to_string())?;
+        if replay.used != 32 || replay.bytes.len() != 32 || replay.misused {
+            return Err(format!(
+                "the seal drew {} bytes (misused: {})",
+                replay.used, replay.misused
+            ));
+        }
+        if enc != v.enc || ct != first.ct {
+            return Err("the seal of encryption 0 differs from the vector".into());
+        }
+
+        // A sender context seals all 257 in order and exports.
+        let mut replay = Replay::new(&v.ikm_e);
+        let (enc, mut sender) =
+            sender_inner::<A, VendorDhKem, _>(&their_public, &v.info, &mut replay)
+                .map_err(|e| e.to_string())?;
+        if enc != v.enc || replay.used != 32 || replay.misused {
+            return Err("the sender setup differs from the vector".into());
+        }
+        for (index, e) in v.encryptions.iter().enumerate() {
+            let sealed = seal_with_ctx(&mut sender, &e.aad, &e.pt).map_err(|e| e.to_string())?;
+            if sealed != e.ct {
+                return Err(format!("encryption {index}: ct differs"));
+            }
+        }
+        for (index, e) in v.exports.iter().enumerate() {
+            if e.length != 32 {
+                return Err(format!("export {index}: L = {}", e.length));
+            }
+            let got = export_sender_ctx(&sender, &e.context).map_err(|e| e.to_string())?;
+            if got.expose_secret().as_slice() != e.value.as_slice() {
+                return Err(format!("export {index}: the sender's value differs"));
+            }
+        }
+
+        // Open direction, with the derived (clamped) key: all 257 in order, and exports.
+        let derived = dh_private(&sk).map_err(|e| e.to_string())?;
+        let their_enc = dh_enc(&v.enc).map_err(|e| e.to_string())?;
+        let mut receiver = receiver_inner::<A, VendorDhKem>(&derived, &their_enc, &v.info)
+            .map_err(|e| e.to_string())?;
         for (index, e) in v.encryptions.iter().enumerate() {
             let opened = open_with_ctx(&mut receiver, &e.aad, &e.ct)
                 .map_err(|err| format!("encryption {index}: open: {err}"))?;
@@ -499,12 +902,54 @@ mod tests {
             }
         }
         for (index, e) in v.exports.iter().enumerate() {
-            if e.length != 32 {
-                return Err(format!("export {index}: L = {}", e.length));
-            }
             let got = export_receiver_ctx(&receiver, &e.context).map_err(|e| e.to_string())?;
             if got.expose_secret().as_slice() != e.value.as_slice() {
-                return Err(format!("export {index}: the value differs"));
+                return Err(format!("export {index}: the receiver's value differs"));
+            }
+        }
+
+        // The stateless SPI agrees, with the derived and with the unclamped key.
+        for key in [&sk, &unclamped] {
+            let opened =
+                S::open(key, &v.enc, &v.info, &first.aad, &first.ct).map_err(|e| e.to_string())?;
+            if opened.expose_secret() != first.pt.as_slice() {
+                return Err("SPI open of encryption 0 differs".into());
+            }
+            for (index, e) in v.exports.iter().enumerate() {
+                let got = S::export_receiver(key, &v.enc, &v.info, &e.context)
+                    .map_err(|e| e.to_string())?;
+                if got.expose_secret().as_slice() != e.value.as_slice() {
+                    return Err(format!("export {index}: the SPI value differs"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rfc9180_dhkem_x25519_hkdf_sha256_chacha_mode0() -> TestResult {
+        rfc9180_dhkem_mode0::<VendorAead, DhKemX25519HkdfSha256ChaCha20Poly1305>(0x0003)
+    }
+
+    #[test]
+    fn rfc9180_dhkem_x25519_hkdf_sha256_aes128gcm_mode0() -> TestResult {
+        rfc9180_dhkem_mode0::<VendorAes128, DhKemX25519HkdfSha256Aes128Gcm>(0x0001)
+    }
+
+    /// `encapsulation_key` of the DHKEM suites is the backend's X25519 derivation; the
+    /// vendor derives the same public key from the same private key.
+    #[test]
+    fn dhkem_encapsulation_key_equals_the_vendors_public_key() -> TestResult {
+        for seed in [[1u8; 32], [2u8; 32], [0xffu8; 32], [0u8; 32]] {
+            let sk = X25519SecretKey::from_bytes(seed);
+            let vendor = dh_private(&sk).map_err(|e| e.to_string())?;
+            let theirs = <VendorDhKem as VendorKemTrait>::sk_to_pk(&vendor).to_bytes();
+            if DhKemX25519HkdfSha256ChaCha20Poly1305::encapsulation_key(&sk).as_bytes()
+                != theirs.as_slice()
+                || DhKemX25519HkdfSha256Aes128Gcm::encapsulation_key(&sk).as_bytes()
+                    != theirs.as_slice()
+            {
+                return Err(format!("seed byte {}: public keys differ", seed[0]));
             }
         }
         Ok(())

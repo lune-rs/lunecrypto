@@ -163,3 +163,41 @@ Versions of the one-time run: Python 3.12.8, `cryptography` 43.0.3, PyNaCl 1.5.0
 The goldens are unpublished until M5 merges (plan D81) and frozen after it. If the reference
 and a golden ever disagree, the format changed or one side is defective: report it, do not
 regenerate either to make them agree (hard rule 9).
+
+# MLS member fingerprints and envelope headers (M6)
+
+`mls_fingerprint_v1.py` is the independent reference for `../goldens/mls_v1.json` (plan D97). It
+was written from the section "MLS state envelopes and member fingerprints" of
+`docs/guide/formats.md` alone, never from the Rust MLS crate, and uses only the Python standard
+library (`hashlib`, `struct`, `json`): no virtual environment.
+
+- First it checks its instruments: SHA-256 of `abc` and of the empty string against the FIPS 180-4
+  values, and that `struct` writes big-endian integers.
+- It recomputes every member fingerprint of the file (`SHA-256("lunecrypto-mls-member-v1" ‖
+  u32be(len identity) ‖ identity ‖ u16be(0x0807) ‖ key)`) and compares it with the golden, checks
+  that every key is 32 bytes, and that the two headers are `01 0005 01` (client) and `01 0005 02`
+  (group).
+- It reads the committed fixture `../goldens/mls_fixture_v1.json` and checks that each of its nine
+  envelopes starts with the header of its kind, and that every negative case of `mls_v1.json` names
+  a fixture field and expects `ERR:1`.
+- Any disagreement exits non-zero with a message and writes nothing. The output is written to a
+  temporary file and moved over `mls_fingerprint_v1.out.json` only when everything agrees.
+
+MLS commits, Welcomes, key packages, messages and envelopes are not reproducible (openmls's clock,
+rayon's scheduling: D95 rev 2), so the reference covers the deterministic producers only; the rest
+is the recorded fixture, which is imported and processed, never compared.
+
+Run (any directory):
+
+```
+python3 -I crates/lunecrypto-testkit/reference/mls_fingerprint_v1.py
+```
+
+The output, `mls_fingerprint_v1.out.json`, is committed and reproduces byte for byte. The Rust
+test `cargo test -p lunecrypto-testkit --test goldens` asserts that the verified fingerprints and
+headers equal the golden's, so the gate needs no Python.
+
+Version of the one-time run: Python 3.12.8.
+
+The goldens are frozen. If the reference and a golden ever disagree, the format changed or one
+side is defective: report it, do not regenerate either to make them agree (hard rule 9).

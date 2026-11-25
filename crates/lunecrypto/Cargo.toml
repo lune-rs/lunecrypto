@@ -14,9 +14,14 @@ subtle.workspace = true
 # The session crate is std and pulls the ratchet crate, so it is behind a feature, off by default
 # (D79). The bindings and the testkit turn it on.
 lunecrypto-session = { workspace = true, optional = true }
+# MLS groups (openmls) are std, rayon and serde_json, so they are behind a feature, off by
+# default (D94). The bindings and the testkit turn it on; `lunecrypto-mls`'s own
+# `upstream-harness` feature is never enabled from here (D100, checked by xtask boundaries).
+lunecrypto-mls = { workspace = true, optional = true }
 
 [features]
 session = ["dep:lunecrypto-session"]
+mls = ["dep:lunecrypto-mls"]
 
 [dev-dependencies]
 lunecrypto-testkit.workspace = true
@@ -102,6 +107,21 @@ required-features = ["session"]
 name = "store-sessions"
 path = "../../examples/store-sessions/rust/main.rs"
 required-features = ["session"]
+
+[[example]]
+name = "create-group"
+path = "../../examples/create-group/rust/main.rs"
+required-features = ["mls"]
+
+[[example]]
+name = "group-messages"
+path = "../../examples/group-messages/rust/main.rs"
+required-features = ["mls"]
+
+[[example]]
+name = "store-groups"
+path = "../../examples/store-groups/rust/main.rs"
+required-features = ["mls"]
 
 [lints]
 workspace = true

@@ -1,7 +1,8 @@
 /* Runs every case of a cross-language vector file through the C ABI: the primitives file
- * (D63) and the session file (D78), with one op table for both.
+ * (D63), the session file (D78) and the MLS file (D97), with one op table for all three.
  *
- *   vectors <path to cross_language_v1.txt or session_cross_language_v1.txt>
+ *   vectors <path to cross_language_v1.txt, session_cross_language_v1.txt or
+ *            mls_cross_language_v1.txt>
  *
  * Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`. The runner fails
  * on an unknown op, a wrong token count, a mismatch, and when the number of cases it ran
@@ -11,6 +12,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -698,6 +700,112 @@ static int op_session_decrypt(Case *c) {
     return rc;
 }
 
+/* ---- MLS (D97) --------------------------------------------------------------------- */
+
+/* Reads output `i` of a client (group NULL) or a group: a size query, then the exact read.
+ * `*out` is malloc'd (caller wipes and frees). Returns 0 on success. */
+static int mls_read(const lc_mls_client_t *client, const lc_mls_group_t *group, size_t i,
+                    uint8_t **out, size_t *out_len) {
+    size_t len = 0;
+    int s = client != NULL ? lc_mls_client_output(client, i, NULL, &len)
+                           : lc_mls_group_output(group, i, NULL, &len);
+    *out = NULL;
+    if (s != LC_ERROR_INVALID_PARAMETER || len == 0) {
+        return 1;
+    }
+    *out = malloc(len);
+    if (*out == NULL) {
+        return 1;
+    }
+    *out_len = len;
+    s = client != NULL ? lc_mls_client_output(client, i, *out, out_len)
+                       : lc_mls_group_output(group, i, *out, out_len);
+    if (s != LC_OK || *out_len != len) {
+        free(*out);
+        *out = NULL;
+        return 1;
+    }
+    return 0;
+}
+
+static int op_mls_member_fingerprint(Case *c) {
+    uint8_t key[32], fp[32], *identity;
+    size_t identity_len;
+    if (want_args(c, 2) || arg_bytes(c, 0, &identity, &identity_len) ||
+        arg_struct(c, 1, key, sizeof key)) {
+        return 1;
+    }
+    memset(fp, CANARY, sizeof fp);
+    return check_bytes(c, lc_mls_member_fingerprint(identity, identity_len,
+                                                    (const uint8_t(*)[32])&key, &fp),
+                       fp, sizeof fp);
+}
+
+static int op_mls_key_package_info(Case *c) {
+    lc_mls_key_package_info_t info;
+    uint8_t *kp;
+    size_t kp_len;
+    if (want_args(c, 1) || arg_bytes(c, 0, &kp, &kp_len)) {
+        return 1;
+    }
+    memset(&info, CANARY, sizeof info);
+    return check_bytes(c, lc_mls_parse_key_package(kp, kp_len, &info), info.fingerprint,
+                       sizeof info.fingerprint);
+}
+
+/* Group import, then process: an application message gives its plaintext, a commit is
+ * merged with no verified fingerprints and gives the new epoch authenticator, a proposal is
+ * a refusal. A store key that is not 32 bytes cannot be a C struct: the line must expect
+ * ERR:1, as aead::Key::try_from_slice refuses it in Rust. */
+static int op_mls_group_process(Case *c) {
+    lc_aead_key_t key;
+    lc_mls_group_t *group = NULL;
+    lc_mls_processed_t kind = 0;
+    uint8_t *env, *raw_key, *msg, *out = NULL, auth[64];
+    size_t env_len, raw_key_len, msg_len, out_len = 0, auth_len = sizeof auth;
+    int status, rc, code;
+    if (want_args(c, 3) || arg_bytes(c, 0, &env, &env_len) ||
+        arg_bytes(c, 1, &raw_key, &raw_key_len) || arg_bytes(c, 2, &msg, &msg_len)) {
+        return 1;
+    }
+    if (raw_key_len != sizeof key.bytes) {
+        if (expects_error(c->expect, &code) && code == LC_ERROR_REJECTED) {
+            return 0;
+        }
+        return fail(c, "a %zu-byte store key cannot be a C struct; expected ERR:1, not %s",
+                    raw_key_len, c->expect);
+    }
+    memcpy(key.bytes, raw_key, sizeof key.bytes);
+    status = lc_mls_group_import(&key, env, env_len, &group);
+    if (status == LC_OK) {
+        status = lc_mls_group_process(group, msg, msg_len, &kind);
+    }
+    if (status != LC_OK) {
+        rc = check_status(c, status);
+    } else if (kind == LC_MLS_PROCESSED_APPLICATION) {
+        if (mls_read(NULL, group, 0, &out, &out_len)) {
+            rc = fail(c, "the plaintext could not be read from the outbox");
+        } else {
+            rc = check_bytes(c, LC_OK, out, out_len);
+        }
+    } else if (kind == LC_MLS_PROCESSED_COMMIT) {
+        status = lc_mls_group_merge_staged(group, NULL, 0);
+        if (status == LC_OK) {
+            status = lc_mls_group_epoch_authenticator(group, auth, &auth_len);
+        }
+        rc = check_bytes(c, status, auth, status == LC_OK ? auth_len : 0);
+    } else {
+        rc = check_status(c, LC_ERROR_REJECTED);
+    }
+    if (out != NULL) {
+        lc_wipe(out, out_len);
+        free(out);
+    }
+    lc_mls_group_free(group);
+    lc_wipe(&key, sizeof key);
+    return rc;
+}
+
 /* ---------------------------------------------------------------------------------------
  * Round trips: keys and randomness come from the library through the ABI
  * ------------------------------------------------------------------------------------- */
@@ -1283,6 +1391,321 @@ done:
     return rc;
 }
 
+/* The MLS round trip of the file's header comment, over the library's own generator. */
+
+/* `sender` encrypts `text`; each receiver refuses a one-bit change first, then reads it. */
+static int mls_send(Case *c, lc_mls_group_t *sender, lc_mls_group_t *r1, lc_mls_group_t *r2,
+                    const uint8_t *text, size_t text_len) {
+    lc_mls_group_t *receivers[2];
+    uint8_t *msg = NULL, *pt = NULL;
+    size_t msg_len = 0, pt_len = 0;
+    lc_mls_processed_t kind;
+    int i, rc = 1;
+    receivers[0] = r1;
+    receivers[1] = r2;
+    if (need_ok(c, lc_mls_group_encrypt(sender, text, text_len), "encrypt")) {
+        return 1;
+    }
+    if (mls_read(NULL, sender, 0, &msg, &msg_len)) {
+        return fail(c, "the message could not be read from the outbox");
+    }
+    for (i = 0; i < 2; i++) {
+        msg[msg_len - 1] ^= 1;
+        if (need_status(c, lc_mls_group_process(receivers[i], msg, msg_len, &kind),
+                        LC_ERROR_REJECTED, "a one-bit change")) {
+            goto done;
+        }
+        msg[msg_len - 1] ^= 1;
+        if (need_ok(c, lc_mls_group_process(receivers[i], msg, msg_len, &kind), "process")) {
+            goto done;
+        }
+        if (kind != LC_MLS_PROCESSED_APPLICATION || mls_read(NULL, receivers[i], 0, &pt, &pt_len) ||
+            pt_len != text_len || !bytes_equal(pt, text, text_len)) {
+            fail(c, "a plaintext differs");
+            goto done;
+        }
+        lc_wipe(pt, pt_len);
+        free(pt);
+        pt = NULL;
+    }
+    rc = 0;
+done:
+    free(msg);
+    free(pt);
+    return rc;
+}
+
+/* `receiver` processes the commit `bytes` and merges it with no fingerprints; `*removes_self`
+ * says whether it removed the receiver. */
+static int mls_commit(Case *c, lc_mls_group_t *receiver, const uint8_t *bytes, size_t len,
+                      bool *removes_self) {
+    lc_mls_processed_t kind = 0;
+    if (need_ok(c, lc_mls_group_process(receiver, bytes, len, &kind), "process a commit")) {
+        return 1;
+    }
+    if (kind != LC_MLS_PROCESSED_COMMIT) {
+        return fail(c, "a commit was processed as kind %u", (unsigned)kind);
+    }
+    if (need_ok(c, lc_mls_group_staged_removes_self(receiver, removes_self), "removes_self") ||
+        need_ok(c, lc_mls_group_merge_staged(receiver, NULL, 0), "merge")) {
+        return 1;
+    }
+    return 0;
+}
+
+static int mls_same_auth(Case *c, const lc_mls_group_t *a, const lc_mls_group_t *b) {
+    uint8_t ea[64], eb[64];
+    size_t la = sizeof ea, lb = sizeof eb;
+    if (need_ok(c, lc_mls_group_epoch_authenticator(a, ea, &la), "authenticator") ||
+        need_ok(c, lc_mls_group_epoch_authenticator(b, eb, &lb), "authenticator")) {
+        return 1;
+    }
+    if (la != lb || !bytes_equal(ea, eb, la)) {
+        return fail(c, "the epoch authenticators differ");
+    }
+    return 0;
+}
+
+/* Exports a client (group NULL) or a group under `key` with a size query; malloc'd. */
+static int mls_export(Case *c, const lc_mls_client_t *client, const lc_mls_group_t *group,
+                      const lc_aead_key_t *key, uint8_t **env, size_t *env_len) {
+    size_t want = 0;
+    int s = client != NULL ? lc_mls_client_export(client, key, NULL, &want)
+                           : lc_mls_group_export(group, key, NULL, &want);
+    *env = NULL;
+    if (need_status(c, s, LC_ERROR_INVALID_PARAMETER, "export size query")) {
+        return 1;
+    }
+    *env = malloc(want);
+    if (*env == NULL) {
+        return fail(c, "out of memory");
+    }
+    *env_len = want;
+    s = client != NULL ? lc_mls_client_export(client, key, *env, env_len)
+                       : lc_mls_group_export(group, key, *env, env_len);
+    if (need_ok(c, s, "export")) {
+        return 1;
+    }
+    if (*env_len != want) {
+        return fail(c, "export wrote %zu bytes, the size query said %zu", *env_len, want);
+    }
+    return 0;
+}
+
+static int op_rt_mls(Case *c) {
+    lc_mls_client_t *alice = NULL, *bob = NULL, *carol = NULL, *alice2 = NULL;
+    lc_mls_group_t *ga = NULL, *gb = NULL, *gc = NULL, *ga2 = NULL, *gb2 = NULL;
+    lc_mls_pending_join_t *pending = NULL;
+    lc_mls_key_package_info_t info;
+    lc_mls_member_t member;
+    lc_aead_key_t key;
+    uint8_t fps[2][32], alice_fp[32], fp[32], *pt, *text = NULL, *kp[2] = {NULL, NULL};
+    uint8_t *welcome = NULL, *commit = NULL, *env = NULL;
+    size_t pt_len, kp_len[2] = {0, 0}, welcome_len = 0, commit_len = 0, env_len = 0, n, i;
+    const uint8_t *kps[2];
+    uint32_t carol_leaf = 0;
+    bool removed = false, active = true;
+    int rc = 1, found;
+    if (want_args(c, 1) || arg_bytes(c, 0, &pt, &pt_len)) {
+        return 1;
+    }
+    if (strcmp(c->expect, "OK") != 0) {
+        return fail(c, "a round trip expects OK, not %s", c->expect);
+    }
+    if (need_ok(c, lc_mls_client_generate((const uint8_t *)"alice", 5, &alice), "alice") ||
+        need_ok(c, lc_mls_client_generate((const uint8_t *)"bob", 3, &bob), "bob") ||
+        need_ok(c, lc_mls_client_generate((const uint8_t *)"carol", 5, &carol), "carol") ||
+        need_ok(c, lc_mls_client_fingerprint(alice, &alice_fp), "fingerprint") ||
+        need_ok(c, lc_mls_client_fingerprint(bob, &fps[0]), "fingerprint") ||
+        need_ok(c, lc_mls_client_fingerprint(carol, &fps[1]), "fingerprint") ||
+        need_ok(c, lc_mls_client_key_packages(bob, 1), "key package") ||
+        need_ok(c, lc_mls_client_key_packages(carol, 1), "key package")) {
+        goto done;
+    }
+    if (mls_read(bob, NULL, 0, &kp[0], &kp_len[0]) || mls_read(carol, NULL, 0, &kp[1], &kp_len[1])) {
+        fail(c, "a key package could not be read from the outbox");
+        goto done;
+    }
+    /* Parse each key package and trust it by its own fingerprint. */
+    for (i = 0; i < 2; i++) {
+        if (need_ok(c, lc_mls_parse_key_package(kp[i], kp_len[i], &info), "parse") ||
+            !bytes_equal(info.fingerprint, fps[i], 32)) {
+            fail(c, "a key package's fingerprint differs");
+            goto done;
+        }
+        kps[i] = kp[i];
+    }
+    if (need_ok(c, lc_mls_group_create(alice, &ga), "create") ||
+        need_ok(c, lc_mls_group_add(ga, kps, kp_len, (const uint8_t(*)[32])fps, 2), "add") ||
+        need_ok(c, lc_mls_group_confirm_commit(ga), "confirm")) {
+        goto done;
+    }
+    if (mls_read(NULL, ga, 1, &welcome, &welcome_len)) {
+        fail(c, "the Welcome could not be read from the outbox");
+        goto done;
+    }
+    if (need_ok(c, lc_mls_client_join(bob, welcome, welcome_len, &pending), "join bob") ||
+        need_ok(c, lc_mls_pending_join_accept(pending, bob, (const uint8_t(*)[32])&alice_fp, &gb),
+                "accept bob")) {
+        goto done;
+    }
+    lc_mls_pending_join_free(pending);
+    pending = NULL;
+    if (need_ok(c, lc_mls_client_join(carol, welcome, welcome_len, &pending), "join carol") ||
+        need_ok(c, lc_mls_pending_join_accept(pending, carol, (const uint8_t(*)[32])&alice_fp,
+                                              &gc),
+                "accept carol") ||
+        mls_same_auth(c, ga, gb) || mls_same_auth(c, ga, gc)) {
+        goto done;
+    }
+    /* Three messages each way, built from the plaintext and a counter. */
+    text = track(c, pt_len + 1);
+    if (text == NULL) {
+        fail(c, "out of memory");
+        goto done;
+    }
+    if (pt_len > 0) {
+        memcpy(text, pt, pt_len);
+    }
+    for (i = 0; i < 3; i++) {
+        text[pt_len] = (uint8_t)i;
+        if (mls_send(c, ga, gb, gc, text, pt_len + 1) || mls_send(c, gb, ga, gc, text, pt_len + 1) ||
+            mls_send(c, gc, ga, gb, text, pt_len + 1)) {
+            goto done;
+        }
+    }
+    /* Alice removes Carol; Bob merges it and Carol learns she is out. */
+    if (need_ok(c, lc_mls_group_leaf_index(gc, &carol_leaf), "leaf index") ||
+        need_ok(c, lc_mls_group_remove(ga, &carol_leaf, 1), "remove")) {
+        goto done;
+    }
+    if (mls_read(NULL, ga, 0, &commit, &commit_len)) {
+        fail(c, "the commit could not be read from the outbox");
+        goto done;
+    }
+    if (mls_commit(c, gb, commit, commit_len, &removed)) {
+        goto done;
+    }
+    if (removed) {
+        fail(c, "Bob was told he is removed");
+        goto done;
+    }
+    if (mls_commit(c, gc, commit, commit_len, &removed) ||
+        need_ok(c, lc_mls_group_is_active(gc, &active), "is_active")) {
+        goto done;
+    }
+    if (!removed || active) {
+        fail(c, "Carol did not learn she is out");
+        goto done;
+    }
+    if (need_ok(c, lc_mls_group_confirm_commit(ga), "confirm") ||
+        need_ok(c, lc_mls_group_member_count(ga, &n), "member count")) {
+        goto done;
+    }
+    if (lc_mls_group_encrypt(gc, (const uint8_t *)"late", 4) == LC_OK || n != 2) {
+        fail(c, "Carol could still send, or Alice has %zu members", n);
+        goto done;
+    }
+    free(commit);
+    commit = NULL;
+    /* Bob updates his key; Alice merges it. */
+    if (need_ok(c, lc_mls_group_self_update(gb), "self update")) {
+        goto done;
+    }
+    if (mls_read(NULL, gb, 0, &commit, &commit_len)) {
+        fail(c, "the commit could not be read from the outbox");
+        goto done;
+    }
+    if (mls_commit(c, ga, commit, commit_len, &removed)) {
+        goto done;
+    }
+    if (removed) {
+        fail(c, "Alice was told she is removed");
+        goto done;
+    }
+    if (need_ok(c, lc_mls_group_confirm_commit(gb), "confirm") || mls_same_auth(c, ga, gb) ||
+        need_ok(c, lc_mls_group_member_count(gb, &n), "member count")) {
+        goto done;
+    }
+    found = 0;
+    for (i = 0; i < n; i++) {
+        if (need_ok(c, lc_mls_group_member(gb, i, &member), "member")) {
+            goto done;
+        }
+        found |= bytes_equal(member.fingerprint, fps[0], 32);
+    }
+    if (!found) {
+        fail(c, "Bob's fingerprint is not among the members");
+        goto done;
+    }
+    /* Export and import everything under a fresh key; the restored groups continue. */
+    if (need_ok(c, lc_aead_generate_key(&key), "generate key") ||
+        mls_export(c, alice, NULL, &key, &env, &env_len) ||
+        need_ok(c, lc_mls_client_import(&key, env, env_len, &alice2), "import client") ||
+        need_ok(c, lc_mls_client_fingerprint(alice2, &fp), "fingerprint")) {
+        goto done;
+    }
+    if (!bytes_equal(fp, alice_fp, 32)) {
+        fail(c, "the restored client has another fingerprint");
+        goto done;
+    }
+    free(env);
+    env = NULL;
+    if (mls_export(c, NULL, ga, &key, &env, &env_len) ||
+        need_ok(c, lc_mls_group_import(&key, env, env_len, &ga2), "import group")) {
+        goto done;
+    }
+    free(env);
+    env = NULL;
+    if (mls_export(c, NULL, gb, &key, &env, &env_len) ||
+        need_ok(c, lc_mls_group_import(&key, env, env_len, &gb2), "import group")) {
+        goto done;
+    }
+    {
+        lc_mls_processed_t kind = 0;
+        uint8_t *msg = NULL, *got = NULL;
+        size_t msg_len = 0, got_len = 0;
+        int ok = need_ok(c, lc_mls_group_encrypt(ga2, (const uint8_t *)"ping", 4), "ping") == 0 &&
+                 mls_read(NULL, ga2, 0, &msg, &msg_len) == 0 &&
+                 need_ok(c, lc_mls_group_process(gb2, msg, msg_len, &kind), "read ping") == 0 &&
+                 kind == LC_MLS_PROCESSED_APPLICATION && mls_read(NULL, gb2, 0, &got, &got_len) == 0 &&
+                 got_len == 4 && bytes_equal(got, "ping", 4);
+        free(msg);
+        free(got);
+        msg = got = NULL;
+        ok = ok && need_ok(c, lc_mls_group_encrypt(gb2, (const uint8_t *)"pong", 4), "pong") == 0 &&
+             mls_read(NULL, gb2, 0, &msg, &msg_len) == 0 &&
+             need_ok(c, lc_mls_group_process(ga2, msg, msg_len, &kind), "read pong") == 0 &&
+             kind == LC_MLS_PROCESSED_APPLICATION && mls_read(NULL, ga2, 0, &got, &got_len) == 0 &&
+             got_len == 4 && bytes_equal(got, "pong", 4);
+        free(msg);
+        free(got);
+        if (!ok) {
+            fail(c, "the restored groups did not continue");
+            goto done;
+        }
+    }
+    rc = 0;
+done:
+    free(kp[0]);
+    free(kp[1]);
+    free(welcome);
+    free(commit);
+    free(env);
+    lc_mls_pending_join_free(pending);
+    lc_mls_group_free(ga);
+    lc_mls_group_free(gb);
+    lc_mls_group_free(gc);
+    lc_mls_group_free(ga2);
+    lc_mls_group_free(gb2);
+    lc_mls_client_free(alice);
+    lc_mls_client_free(bob);
+    lc_mls_client_free(carol);
+    lc_mls_client_free(alice2);
+    lc_wipe(&key, sizeof key);
+    return rc;
+}
+
 /* ---------------------------------------------------------------------------------------
  * The table and the driver
  * ------------------------------------------------------------------------------------- */
@@ -1324,6 +1747,7 @@ static const OpEntry OPS[] = {
     OP(session_bundle_identity), OP(session_identity_fingerprint),
     OP(session_message_session_id), OP(session_account_accept), OP(session_decrypt),
     OP(rt_session),
+    OP(mls_member_fingerprint), OP(mls_key_package_info), OP(mls_group_process), OP(rt_mls),
 };
 
 /* Splits a line in place into the case's tokens. Returns 1 (and reports) when it has fewer

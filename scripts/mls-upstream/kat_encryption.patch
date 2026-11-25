@@ -1,0 +1,30 @@
+--- a/openmls/src/tree/tests_and_kats/kats/kat_encryption.rs
++++ b/openmls/src/tree/tests_and_kats/kats/kat_encryption.rs
+@@ -831,12 +831,27 @@
+     let tests: Vec<EncryptionTestVector> =
+         read_json!("../../../../test_vectors/kat_encryption_openmls.json");
+ 
++    // LUNECRYPTO HARNESS PATCH: skip vectors of ciphersuites the provider does not support
++    // (the same filter every other KAT loop applies); count the vectors that ran.
++    let mut ran = 0usize;
+     for test_vector in tests {
++        let cs = Ciphersuite::try_from(test_vector.cipher_suite).expect("Invalid ciphersuite");
++        if openmls_traits::crypto::OpenMlsCrypto::supports(
++            openmls_traits::OpenMlsProvider::crypto(&provider),
++            cs,
++        )
++        .is_err()
++        {
++            continue;
++        }
++        ran += 1;
+         match run_test_vector(test_vector, &provider) {
+             Ok(_) => {}
+             Err(e) => panic!("Error while checking encryption test vector.\n{e:?}"),
+         }
+     }
++    eprintln!("kat_encryption: {ran} vectors ran");
++    assert!(ran > 0, "no encryption vector ran");
+ 
+     log::trace!("Finished test vector verification");
+ }

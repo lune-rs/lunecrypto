@@ -26,7 +26,7 @@ x25519-dalek = { workspace = true, features = ["static_secrets", "zeroize", "pre
 ml-kem = { workspace = true, features = ["zeroize"] }
 ml-dsa = { workspace = true, features = ["zeroize", "rand_core"] }
 x-wing = { workspace = true, features = ["zeroize"] }
-hpke = { workspace = true, features = ["alloc", "chacha", "mlkem", "hkdfsha2", "x25519"] }
+hpke = { workspace = true, features = ["alloc", "aes", "chacha", "mlkem", "hkdfsha2", "x25519"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }

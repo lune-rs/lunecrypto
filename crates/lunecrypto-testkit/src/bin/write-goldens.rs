@@ -1,6 +1,6 @@
 //! Writes `goldens/aead_box_v1.json` (D37), `goldens/password_phc_v1.json` (D50),
 //! `goldens/sealed_box_v1.json` and `goldens/kex_v1.json` (D56) and
-//! `goldens/session_v1.json` (M5) from the library.
+//! `goldens/session_v1.json` (M5) and `goldens/mls_v1.json` (M6) from the library.
 //!
 //! `cargo run -p lunecrypto-testkit --bin write-goldens`. The output is frozen: running
 //! this must leave `git diff` empty. If it does not, the format changed: bump the version
@@ -10,6 +10,10 @@
 //! nothing else. The fixture holds objects that depend on randomness the ratchet crate draws
 //! from the operating system, so it is recorded once: the flag exits non-zero, writing
 //! nothing, when the file exists. It is never regenerated.
+//!
+//! `--record-mls-fixture` records `goldens/mls_fixture_v1.json` (D97) the same way and nothing
+//! else: openmls's clock and rayon's scheduling make its objects differ on every run, so it is
+//! recorded once and refused when the file exists.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,17 +26,15 @@ fn write(path: &PathBuf, text: Result<String, String>) -> Result<(), String> {
     Ok(())
 }
 
-/// Records the ratchet fixture at `path` unless it exists.
-fn record_ratchet_fixture(path: &Path) -> Result<(), String> {
+/// Writes `text` to `path` only if the file does not exist (a recorded-once fixture).
+fn record_once(path: &Path, what: &str, text: Result<String, String>) -> Result<(), String> {
     if path.exists() {
         return Err(format!(
-            "{} exists: the ratchet fixture is recorded once and never regenerated (hard rule 9)",
+            "{} exists: the {what} is recorded once and never regenerated (hard rule 9)",
             path.display()
         ));
     }
-    let text = goldens::record_ratchet_fixture()
-        .map_err(|e| format!("the library failed: {e}"))
-        .and_then(|file| goldens::ratchet_fixture_to_text(&file))?;
+    let text = text?;
     // `create_new` refuses a file that appeared since the check above.
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -45,23 +47,60 @@ fn record_ratchet_fixture(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Records the ratchet fixture at `path` unless it exists.
+fn record_ratchet_fixture(path: &Path) -> Result<(), String> {
+    record_once(
+        path,
+        "ratchet fixture",
+        goldens::record_ratchet_fixture()
+            .map_err(|e| format!("the library failed: {e}"))
+            .and_then(|file| goldens::ratchet_fixture_to_text(&file)),
+    )
+}
+
+/// Records the MLS fixture at `path` unless it exists.
+fn record_mls_fixture(path: &Path) -> Result<(), String> {
+    record_once(
+        path,
+        "MLS fixture",
+        goldens::record_mls_fixture()
+            .map_err(|e| format!("the library failed: {e}"))
+            .and_then(|file| goldens::mls_fixture_to_text(&file)),
+    )
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--record-ratchet-fixture") {
-        if args.len() != 1 {
-            eprintln!("write-goldens: --record-ratchet-fixture takes no other argument");
-            return ExitCode::FAILURE;
-        }
-        return match record_ratchet_fixture(&goldens::ratchet_fixture_path()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(message) => {
-                eprintln!("write-goldens: {message}");
-                ExitCode::FAILURE
+    for (flag, record) in [
+        (
+            "--record-ratchet-fixture",
+            record_ratchet_fixture as fn(&Path) -> Result<(), String>,
+        ),
+        ("--record-mls-fixture", record_mls_fixture),
+    ] {
+        if args.iter().any(|a| a == flag) {
+            if args.len() != 1 {
+                eprintln!("write-goldens: {flag} takes no other argument");
+                return ExitCode::FAILURE;
             }
-        };
+            let path = if flag == "--record-mls-fixture" {
+                goldens::mls_fixture_path()
+            } else {
+                goldens::ratchet_fixture_path()
+            };
+            return match record(&path) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("write-goldens: {message}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
     }
     if !args.is_empty() {
-        eprintln!("write-goldens: unknown argument (the only one is --record-ratchet-fixture)");
+        eprintln!(
+            "write-goldens: unknown argument (the only ones are --record-ratchet-fixture and --record-mls-fixture)"
+        );
         return ExitCode::FAILURE;
     }
     let aead = goldens::generate()
@@ -79,11 +118,15 @@ fn main() -> ExitCode {
     let session = goldens::generate_session()
         .map_err(|e| format!("the library failed: {e}"))
         .and_then(|file| goldens::session_to_text(&file));
+    let mls = goldens::generate_mls()
+        .map_err(|e| format!("the library failed: {e}"))
+        .and_then(|file| goldens::mls_to_text(&file));
     let outcome = write(&goldens::path(), aead)
         .and_then(|()| write(&goldens::password_path(), password))
         .and_then(|()| write(&goldens::sealed_path(), sealed))
         .and_then(|()| write(&goldens::kex_path(), kex))
-        .and_then(|()| write(&goldens::session_path(), session));
+        .and_then(|()| write(&goldens::session_path(), session))
+        .and_then(|()| write(&goldens::mls_path(), mls));
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

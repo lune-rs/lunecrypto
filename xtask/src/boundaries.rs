@@ -36,7 +36,15 @@
 //! features --target all -i <crate>` for each `[[feature_rule]]` row and checks that only the
 //! row's `allowed` features of the crate are on (`feature_not_allowed`), that each of them is
 //! enabled only through the row's owner crate (`feature_owner`), and that every `required`
-//! feature is present (an absent one is an error, never a pass).
+//! feature is present (an absent one is an error, never a pass). A feature that is on only
+//! because an allowed feature of the same crate implies it (openmls `js` turns its optional
+//! dependency feature `getrandom` on) needs no row of its own; a feature enabled by a crate
+//! that is not a workspace member (a registry crate, such as openmls enabling the `default`
+//! feature of openmls_traits) is the vendor's own business and has no owner to check.
+//!
+//! Denied crates (M6, D14, D84): the table's `denied_crates` names crates that must appear
+//! nowhere in the `packages` of `cargo metadata` (the stock MLS provider and storage crates,
+//! and the HPKE crates the plan rejected), reported as `denied_crate`.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -82,6 +90,9 @@ pub enum Kind {
     FeatureNotAllowed,
     /// An allowed vendor feature that a crate other than the rule's owner enables.
     FeatureOwner,
+    /// A crate in the table's `denied_crates` list that is in the workspace's resolved
+    /// dependency graph.
+    DeniedCrate,
 }
 
 impl Kind {
@@ -105,6 +116,7 @@ impl Kind {
             Self::PathAttribute => "path_attribute",
             Self::FeatureNotAllowed => "feature_not_allowed",
             Self::FeatureOwner => "feature_owner",
+            Self::DeniedCrate => "denied_crate",
         }
     }
 }
@@ -143,6 +155,9 @@ pub struct Table {
     ffi: Option<FfiRow>,
     #[serde(default)]
     feature_rule: Vec<FeatureRow>,
+    /// Package names that must not be in the resolved dependency graph at all.
+    #[serde(default)]
+    denied_crates: Vec<String>,
 }
 
 /// A feature rule: which features of `crate` may be on, and through whom.
@@ -157,6 +172,10 @@ struct FeatureRow {
     /// Features that must appear in the tree (the owner enables them), or the check cannot
     /// have read the right thing.
     required: Vec<String>,
+    /// Features that must never be on, whoever enables them: not even a feature of the crate
+    /// itself (its own `default`) makes one fine (D100, security round 1 S1).
+    #[serde(default)]
+    forbidden: Vec<String>,
 }
 
 /// The D15 exception: which crate may contain `unsafe`, where, and how its lint table
@@ -242,6 +261,12 @@ impl Table {
             if let Some(missing) = rule.required.iter().find(|f| !rule.allowed.contains(f)) {
                 return Err(format!(
                     "boundary table: the feature rule for `{}` requires `{missing}`, which it does not allow",
+                    rule.krate
+                ));
+            }
+            if let Some(both) = rule.forbidden.iter().find(|f| rule.allowed.contains(f)) {
+                return Err(format!(
+                    "boundary table: the feature rule for `{}` both allows and forbids `{both}`",
                     rule.krate
                 ));
             }
@@ -518,9 +543,28 @@ pub fn check(
             &mut violations,
         )?;
     }
+    check_denied(meta, table, &mut violations);
     check_sources(&members, table, sources, &mut violations)?;
     violations.sort();
     Ok(violations)
+}
+
+/// Every package of the resolved graph whose name is in `denied_crates`. The metadata lists
+/// the whole graph (members, dependencies of every kind and target), so a denied crate
+/// pulled in by any feature or dev-dependency of any member is found.
+fn check_denied(meta: &Metadata, table: &Table, violations: &mut Vec<Violation>) {
+    for package in &meta.packages {
+        if table.denied_crates.contains(&package.name) {
+            violations.push(Violation {
+                kind: Kind::DeniedCrate,
+                krate: package.name.clone(),
+                detail: format!(
+                    "{} {} is in the workspace dependency graph (see `denied_crates` in the boundary table)",
+                    package.name, package.version
+                ),
+            });
+        }
+    }
 }
 
 fn check_member(
@@ -931,13 +975,110 @@ fn tree_lines(tree: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
+/// Whether a `cargo tree` node line (`name vX.Y.Z (source)`) names a path source, that is a
+/// workspace member here. A registry crate has no parenthesised source; `(*)` (a repeated
+/// node), `(proc-macro)` and `(command-line)` are not sources.
+fn is_path_source(text: &str) -> bool {
+    text.split(" (").skip(1).any(|part| {
+        let inner = part.split(')').next().unwrap_or_default();
+        !matches!(inner, "*" | "proc-macro" | "command-line")
+    })
+}
+
+/// Whether a depth-1 line is a plain dependency node (`name vX.Y.Z ...`): a crate that
+/// depends on the inspected one without enabling any feature of it.
+fn is_dependent_node(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    let name = words.next().unwrap_or_default();
+    let version = words.next().unwrap_or_default();
+    !name.is_empty()
+        && !name.starts_with('[')
+        && version
+            .strip_prefix('v')
+            .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The feature name of a node line `<krate> feature "<name>"[ ...]`.
+fn feature_of<'a>(text: &'a str, feature_node: &str) -> Option<&'a str> {
+    text.strip_prefix(feature_node)
+        .and_then(|rest| rest.split('"').next())
+}
+
+/// The feature nodes of a crate in its inverted `cargo tree` output: every
+/// `<krate> feature "<f>"` node at any depth, with the node lines directly below it.
+///
+/// # Errors
+///
+/// A message if the output is empty, does not start at the crate, or has a depth-1 line that
+/// is neither a feature of the crate nor a dependent node.
+fn feature_nodes<'t>(krate: &str, tree: &'t str) -> Result<Vec<(String, Vec<&'t str>)>, String> {
+    let lines = tree_lines(tree);
+    if lines.first().is_none_or(|(depth, _)| *depth != 0) {
+        return Err(format!(
+            "the feature tree of `{krate}` is empty or does not start at the crate"
+        ));
+    }
+    let root = format!("{krate} v");
+    let feature_node = format!("{krate} feature \"");
+    // Every feature node of the crate, at any depth, with the node lines directly below it.
+    let mut nodes: Vec<(String, Vec<&str>)> = Vec::new();
+    // The index in `nodes` of the latest feature node seen at each depth (None: another node).
+    let mut open: Vec<Option<usize>> = Vec::new();
+    for (depth, text) in lines {
+        // `[dev-dependencies]` and `[build-dependencies]` headers sit at their parent's depth
+        // and carry no node.
+        if text.starts_with('[') {
+            continue;
+        }
+        if depth == 0 {
+            if !text.starts_with(&root) {
+                return Err(format!(
+                    "the feature tree of `{krate}` has an unexpected root line `{text}`"
+                ));
+            }
+            open = vec![None];
+            continue;
+        }
+        let feature = feature_of(text, &feature_node);
+        if depth == 1 && feature.is_none() && !is_dependent_node(text) {
+            return Err(format!(
+                "the feature tree of `{krate}` has an unexpected line `{text}`"
+            ));
+        }
+        open.resize(depth, None);
+        if let Some(Some(parent)) = open.get(depth - 1).copied()
+            && let Some((_, children)) = nodes.get_mut(parent)
+        {
+            children.push(text);
+        }
+        let this = feature.map(|name| {
+            nodes.push((name.to_string(), Vec::new()));
+            nodes.len() - 1
+        });
+        open.push(this);
+    }
+    Ok(nodes)
+}
+
 /// Checks the feature rule of `krate` against the output of `cargo tree --workspace --locked
 /// -e features --target all -i <krate>` (see [`run_cargo_tree_features`]).
 ///
-/// Depth 0 is the crate, depth 1 each feature that is on, depth 2 whoever enables it. A
-/// feature that the rule does not allow is a `feature_not_allowed`; an allowed feature
-/// enabled through a crate other than the rule's owner is a `feature_owner`. A feature of the
-/// crate itself that implies another one is not an owner (it is reported on its own line).
+/// `-i` inverts the tree: the children of a node are the nodes that depend on it or enable
+/// it. Depth 0 is the crate; depth 1 is each feature of it that is on (`<krate> feature
+/// "<f>"`) and each crate that depends on it without enabling a feature. Every occurrence
+/// of a feature node, at any depth, contributes its children (`cargo tree` prints a repeated
+/// node once and marks the others `(*)`).
+///
+/// - A feature that the rule does not allow is a `feature_not_allowed`, unless every node
+///   that enables it is a feature of the crate itself that is fine in this sense (an allowed
+///   feature, or one implied only by fine ones: openmls `js` turns its optional dependency's
+///   implicit `getrandom` feature on).
+/// - A feature in the rule's `forbidden` list is a `feature_not_allowed` whenever it is on,
+///   whatever enables it: the fixed point above never makes it fine.
+/// - An allowed feature enabled by a workspace crate (a node with a path source) other than
+///   the rule's owner is a `feature_owner`. A registry crate enabling a feature is the
+///   vendor's own choice (openmls enabling openmls_traits's `default`) and has no owner to
+///   check.
 ///
 /// # Errors
 ///
@@ -949,71 +1090,78 @@ pub fn check_features(table: &Table, krate: &str, tree: &str) -> Result<Vec<Viol
         .iter()
         .find(|r| r.krate == krate)
         .ok_or_else(|| format!("no [[feature_rule]] row for `{krate}`"))?;
-    let lines = tree_lines(tree);
-    if lines.first().is_none_or(|(depth, _)| *depth != 0) {
-        return Err(format!(
-            "the feature tree of `{krate}` is empty or does not start at the crate"
-        ));
-    }
-    let root = format!("{krate} v");
+    let nodes = feature_nodes(krate, tree)?;
     let feature_node = format!("{krate} feature \"");
-    let mut present: BTreeSet<String> = BTreeSet::new();
+    let present: BTreeSet<&str> = nodes.iter().map(|(name, _)| name.as_str()).collect();
+    let children_of = |feature: &str| -> Vec<&str> {
+        nodes
+            .iter()
+            .filter(|(name, _)| name == feature)
+            .flat_map(|(_, children)| children.iter().copied())
+            .collect()
+    };
     let mut violations: BTreeSet<Violation> = BTreeSet::new();
-    let mut current: Option<String> = None;
-    for (depth, text) in lines {
-        match depth {
-            0 => {
-                if !text.starts_with(&root) {
-                    return Err(format!(
-                        "the feature tree of `{krate}` has an unexpected root line `{text}`"
-                    ));
-                }
-                current = None;
+    let mut fine: BTreeSet<&str> = present
+        .iter()
+        .copied()
+        .filter(|f| rule.allowed.iter().any(|a| a == f))
+        .collect();
+    for feature in &fine {
+        for text in children_of(feature) {
+            let dependent = text.split_whitespace().next().unwrap_or_default();
+            if dependent == rule.owner || dependent == krate || !is_path_source(text) {
+                continue;
             }
-            1 => {
-                let feature = text
-                    .strip_prefix(&feature_node)
-                    .and_then(|rest| rest.split('"').next())
-                    .ok_or_else(|| {
-                        format!("the feature tree of `{krate}` has an unexpected line `{text}`")
-                    })?;
-                present.insert(feature.to_string());
-                if !rule.allowed.iter().any(|a| a == feature) {
-                    violations.insert(Violation {
-                        kind: Kind::FeatureNotAllowed,
-                        krate: krate.to_string(),
-                        detail: format!(
-                            "feature `{feature}` is on (allowed: {})",
-                            rule.allowed.join(", ")
-                        ),
-                    });
-                }
-                current = Some(feature.to_string());
+            violations.insert(Violation {
+                kind: Kind::FeatureOwner,
+                krate: dependent.to_string(),
+                detail: format!(
+                    "{krate} feature `{feature}` is enabled through it; only {} may",
+                    rule.owner
+                ),
+            });
+        }
+    }
+    // Grow `fine` by the features enabled only by fine ones, to a fixed point.
+    loop {
+        let mut grew = false;
+        for feature in &present {
+            let enablers = children_of(feature);
+            if !fine.contains(feature)
+                && !rule.forbidden.iter().any(|f| f == feature)
+                && !enablers.is_empty()
+                && enablers.iter().all(|text| {
+                    feature_of(text, &feature_node).is_some_and(|name| fine.contains(name))
+                })
+            {
+                fine.insert(feature);
+                grew = true;
             }
-            2 => {
-                // A feature of the crate itself that implies this one is reported as its own
-                // line (it is not allowed either), so only other crates are owners here.
-                let dependent = text.split_whitespace().next().unwrap_or_default();
-                if let Some(feature) = &current
-                    && rule.allowed.contains(feature)
-                    && dependent != rule.owner
-                    && dependent != krate
-                {
-                    violations.insert(Violation {
-                        kind: Kind::FeatureOwner,
-                        krate: dependent.to_string(),
-                        detail: format!(
-                            "{krate} feature `{feature}` is enabled through it; only {} may",
-                            rule.owner
-                        ),
-                    });
-                }
-            }
-            _ => {}
+        }
+        if !grew {
+            break;
+        }
+    }
+    for feature in &present {
+        if rule.forbidden.iter().any(|f| f == feature) {
+            violations.insert(Violation {
+                kind: Kind::FeatureNotAllowed,
+                krate: krate.to_string(),
+                detail: format!("feature `{feature}` is on; it is forbidden in every graph"),
+            });
+        } else if !fine.contains(feature) {
+            violations.insert(Violation {
+                kind: Kind::FeatureNotAllowed,
+                krate: krate.to_string(),
+                detail: format!(
+                    "feature `{feature}` is on (allowed: {})",
+                    rule.allowed.join(", ")
+                ),
+            });
         }
     }
     for required in &rule.required {
-        if !present.contains(required) {
+        if !present.contains(required.as_str()) {
             return Err(format!(
                 "the feature tree of `{krate}` has no `{required}` feature: it is not the workspace's tree (the check read nothing)"
             ));

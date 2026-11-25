@@ -875,3 +875,267 @@ fn the_session_hazmat_guard_refuses_a_vodozemac_path_in_a_public_signature() -> 
     assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
     Ok(())
 }
+
+const MLS_LIB: &str = "crates/lunecrypto-mls/src/lib.rs";
+const MLS_OPENMLS: &str = "crates/lunecrypto-mls/src/openmls/mod.rs";
+const MLS_PROVIDER: &str = "crates/lunecrypto-mls/src/openmls/provider.rs";
+const MLS_HARNESS: &str = "crates/lunecrypto-mls/src/openmls/upstream_harness.rs";
+const HARNESS_CFG: &str = "#[cfg(feature = \"upstream-harness\")]\n";
+
+#[test]
+fn the_mls_hazmat_guard_passes_on_the_real_tree_and_the_clean_fixture() -> TestResult {
+    // The guard reads source, so one run covers the tree with and without
+    // `--features upstream-harness` (the gate's clippy and tests build both).
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    assert_eq!(
+        xtask::docs::mls_hazmat_problems(&root)?,
+        Vec::<String>::new()
+    );
+    let repo = Repo::new("mls-hazmat-clean")?;
+    assert_eq!(
+        xtask::docs::mls_hazmat_problems(&repo.root)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn the_mls_hazmat_guard_refuses_a_public_openmls_module() -> TestResult {
+    let repo = Repo::new("mls-hazmat-pub-openmls")?;
+    repo.edit(MLS_LIB, "mod openmls;", "pub mod openmls;")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{MLS_OPENMLS}: `pub mod openmls`: the engine adapter must stay private (it names openmls)"
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_mls_hazmat_guard_refuses_a_plain_pub_item_in_openmls() -> TestResult {
+    // A plain `pub` item, an unmarked one next to the marked one, and a plain `pub` impl member.
+    for (name, code, item) in [
+        ("struct", "pub struct Wrapped(pub(crate) u8);", "Wrapped"),
+        (
+            "member",
+            "impl Core { pub fn leak(&self) -> u8 { 0 } }",
+            "Core::leak",
+        ),
+    ] {
+        let repo = Repo::new(&format!("mls-hazmat-pub-{name}"))?;
+        repo.write(
+            MLS_PROVIDER,
+            &format!("{}\n{code}\n", repo.read(MLS_PROVIDER)?),
+        )?;
+        assert_eq!(
+            repo.generate_then_check()?,
+            [format!(
+                "{MLS_PROVIDER}: `pub` item `{item}` in the openmls module: use `pub(crate)` (it could be re-exported)"
+            )],
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_mls_hazmat_guard_refuses_an_allow_marked_item() -> TestResult {
+    // The harness-only marker is `expect(unreachable_pub)`, which rustc turns into an error when
+    // the item becomes reachable; `allow(unreachable_pub)` has no such backstop and does not
+    // exempt a plain `pub` item.
+    let repo = Repo::new("mls-hazmat-allow-marker")?;
+    repo.write(
+        MLS_PROVIDER,
+        &format!(
+            "{}\n#[cfg_attr(not(feature = \"upstream-harness\"), allow(unreachable_pub))]\npub struct Allowed(pub(crate) u8);\n",
+            repo.read(MLS_PROVIDER)?
+        ),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{MLS_PROVIDER}: `pub` item `Allowed` in the openmls module: use `pub(crate)` (it could be re-exported)"
+        )]
+    );
+    // The same item with `expect` is the marked form and is accepted.
+    let repo = Repo::new("mls-hazmat-expect-marker")?;
+    repo.write(
+        MLS_PROVIDER,
+        &format!(
+            "{}\n#[cfg_attr(not(feature = \"upstream-harness\"), expect(unreachable_pub))]\npub struct Marked(pub(crate) u8);\n",
+            repo.read(MLS_PROVIDER)?
+        ),
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn the_mls_hazmat_guard_refuses_the_reexport_chain() -> TestResult {
+    // The M5 F4 shape: the adapter re-exports an engine type with a plain `pub use`, and the
+    // crate root re-exports it from the private module.
+    let repo = Repo::new("mls-hazmat-reexport")?;
+    repo.write(
+        MLS_PROVIDER,
+        &format!(
+            "{}\npub use openmls::group::MlsGroup;\n",
+            repo.read(MLS_PROVIDER)?
+        ),
+    )?;
+    repo.write(
+        MLS_LIB,
+        &format!(
+            "{}\npub use crate::openmls::provider::MlsGroup;\n",
+            repo.read(MLS_LIB)?
+        ),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            format!(
+                "{MLS_LIB}: `pub use` names the private `openmls` module: only the cfg-gated re-export of `HarnessProvider` at the crate root may"
+            ),
+            format!(
+                "{MLS_PROVIDER}: `pub` item `pub use` in the openmls module: use `pub(crate)` (it could be re-exported)"
+            ),
+        ]
+    );
+    // A marked item (public only for the harness provider) must not be re-exported either.
+    let repo = Repo::new("mls-hazmat-reexport-marked")?;
+    repo.write(
+        MLS_LIB,
+        &format!(
+            "{}\npub use crate::openmls::provider::Crypto;\n",
+            repo.read(MLS_LIB)?
+        ),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [
+            format!(
+                "{MLS_LIB}: `pub use` names the private `openmls` module: only the cfg-gated re-export of `HarnessProvider` at the crate root may"
+            ),
+            format!(
+                "{MLS_PROVIDER}: `pub` item `Crypto` in the openmls module is re-exported from the crate"
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_mls_hazmat_guard_refuses_the_harness_without_its_cfg() -> TestResult {
+    // D100 must-fail 1: the module without the cfg.
+    let repo = Repo::new("mls-hazmat-module-no-cfg")?;
+    repo.edit(MLS_OPENMLS, HARNESS_CFG, "")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{MLS_HARNESS}: module `openmls::upstream_harness` must carry `#[cfg(feature = \"upstream-harness\")]`: its public items would exist in every build"
+        )]
+    );
+    // D100 must-fail 2: a second public module naming `openmls`.
+    let repo = Repo::new("mls-hazmat-second-module")?;
+    repo.write(
+        MLS_LIB,
+        &format!(
+            "{}\n{HARNESS_CFG}pub mod harness_two {{\n    pub use crate::openmls::upstream_harness::HarnessProvider;\n}}\n",
+            repo.read(MLS_LIB)?
+        ),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{MLS_LIB}: `pub use` names the private `openmls` module: only the cfg-gated re-export of `HarnessProvider` at the crate root may"
+        )]
+    );
+    // D100 must-fail 3: the root re-export without the cfg.
+    let repo = Repo::new("mls-hazmat-reexport-no-cfg")?;
+    repo.edit(MLS_LIB, HARNESS_CFG, "")?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{MLS_LIB}: `pub use` of the upstream harness provider must carry `#[cfg(feature = \"upstream-harness\")]`"
+        )]
+    );
+    // A cfg of another feature does not count.
+    let repo = Repo::new("mls-hazmat-other-cfg")?;
+    repo.edit(MLS_OPENMLS, HARNESS_CFG, "#[cfg(feature = \"std\")]\n")?;
+    assert_eq!(repo.generate_then_check()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn the_mls_hazmat_guard_refuses_an_openmls_path_in_a_public_signature() -> TestResult {
+    let leaks = [
+        ("fn", "pub fn leak(_: openmls::group::MlsGroup) {}"),
+        (
+            "return",
+            "pub fn leak() -> Option<openmls_traits::types::Ciphersuite> { None }",
+        ),
+        (
+            "field",
+            "pub struct Leak { pub inner: openmls::group::MlsGroup }",
+        ),
+        (
+            "trait impl",
+            "impl From<openmls::group::MlsGroup> for Client { fn from(_: openmls::group::MlsGroup) -> Self { loop {} } }",
+        ),
+    ];
+    for (name, code) in leaks {
+        for (file, label) in [(MLS_LIB, "lunecrypto-mls"), (FACADE_LIB, "lunecrypto")] {
+            let repo = Repo::new(&format!("mls-hazmat-{name}-{label}"))?;
+            repo.write(file, &format!("{}\n{code}\n", repo.read(file)?))?;
+            let problems = repo.generate_then_check()?;
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with(&format!("{file}: public item"))
+                        && p.ends_with(&format!("of {label} names an `openmls` path"))),
+                "{name} in {label}: {problems:?}"
+            );
+        }
+    }
+    // A `pub(crate)` signature and a body that name openmls are not public surface.
+    let repo = Repo::new("mls-hazmat-private")?;
+    repo.write(
+        MLS_LIB,
+        &format!(
+            "{}\npub(crate) fn inner(_: openmls::group::MlsGroup) {{}}\n/// Body only.\npub fn body() {{ let _ = openmls::group::MlsGroup::default; }}\n",
+            repo.read(MLS_LIB)?
+        ),
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn the_facade_does_not_accept_the_harness_provider() -> TestResult {
+    // `docs --check` takes the facade's items only: the harness provider is no missing index
+    // item (the clean fixture passes with it in the mls crate), and a facade that re-exports it
+    // fails twice: the guard, and the index (it is in no task).
+    let repo = Repo::new("mls-hazmat-facade-harness")?;
+    repo.write(
+        FACADE_LIB,
+        &format!(
+            "{}\npub use lunecrypto_mls::HarnessProvider;\n",
+            repo.read(FACADE_LIB)?
+        ),
+    )?;
+    let problems = repo.generate_then_check()?;
+    assert!(
+        problems.contains(&format!(
+            "{FACADE_LIB}: the facade re-exports the upstream harness provider (`pub use` of `HarnessProvider`)"
+        )),
+        "{problems:?}"
+    );
+    assert!(
+        problems.contains(&format!(
+            "{FACADE_LIB}: public item `HarnessProvider` is in no task and not under [advanced]"
+        )),
+        "{problems:?}"
+    );
+    Ok(())
+}

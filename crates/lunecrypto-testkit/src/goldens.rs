@@ -23,7 +23,15 @@
 //!   cannot be reproduced: [`record_ratchet_fixture`] records those objects once into
 //!   `goldens/session_ratchet_fixture_v1.json` (D80), which is only ever decrypted.
 //!
-//! `cargo run -p lunecrypto-testkit --bin write-goldens` writes the first five files. They are
+//! - MLS v1 (M6, D95 rev 2, D97): `goldens/mls_v1.json` holds only what a deterministic producer
+//!   writes: member fingerprints, the envelope headers, and negative parser cases that name a
+//!   mutation of recorded bytes. [`generate_mls`] writes it; `reference/mls_fingerprint_v1.py`
+//!   recomputes every fingerprint. Every other MLS object (key packages, commits, Welcomes,
+//!   messages, envelopes) depends on openmls's clock and on rayon's scheduling, so none is
+//!   compared byte for byte: [`record_mls_fixture`] records them once into
+//!   `goldens/mls_fixture_v1.json`, which is only ever imported and processed.
+//!
+//! `cargo run -p lunecrypto-testkit --bin write-goldens` writes the first six files. They are
 //! **frozen**: a test failure against one means the format changed, which needs a version
 //! bump (hard rule 9), never a regeneration (before M5 merges, D81 applies to the two
 //! session files).
@@ -35,6 +43,7 @@
 use std::path::PathBuf;
 
 use lunecrypto::aead::{aes256gcm, xchacha20poly1305};
+use lunecrypto::mls::{self, Processed, TrustedKeyPackage};
 use lunecrypto::password;
 use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity, identity_fingerprint};
 use lunecrypto::{kex, sealed};
@@ -1192,4 +1201,632 @@ pub fn ratchet_fixture_to_text(file: &RatchetFixture) -> Result<String, String> 
         json(&file.next_plaintext)?,
         json(&file.bob_envelope)?,
     ))
+}
+
+// ---- MLS (M6): fingerprints, headers, negative parser cases (D97) ------------------------
+
+/// The `FixedRng` seed index of the MLS clients, and the one of the store key.
+const MLS_SEED_BASE: usize = 0xd0;
+const MLS_STORE_SEED: usize = 0xcf;
+
+/// Where the MLS goldens file lives.
+#[must_use]
+pub fn mls_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/mls_v1.json")
+}
+
+/// Where the MLS fixture lives.
+#[must_use]
+pub fn mls_fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/mls_fixture_v1.json")
+}
+
+/// The store key of the MLS fixture: every envelope in it is sealed under this key.
+///
+/// # Errors
+///
+/// [`Error`] if the library fails (it must not under [`FixedRng`]).
+pub fn mls_store_key() -> Result<lunecrypto::aead::Key, Error> {
+    lunecrypto::aead::generate_key_with_rng(&mut FixedRng::new(seed_for(MLS_STORE_SEED)))
+}
+
+/// One fingerprint case: the member fingerprint of `identity` and `signature_key`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MlsFingerprintCase {
+    /// A name.
+    pub id: String,
+    /// Where the key came from: `formula` (a fixed byte pattern) or `client` (the signing key
+    /// of an MLS client generated under the `FixedRng` seed `seed`).
+    pub source: String,
+    /// The `FixedRng` seed of a `client` case; empty for a `formula` case.
+    pub seed: String,
+    /// The application identity (hex).
+    pub identity: String,
+    /// The Ed25519 public key (32 bytes, hex).
+    pub signature_key: String,
+    /// The fingerprint the library computes (32 bytes, hex).
+    pub fingerprint: String,
+}
+
+/// The envelope header of one kind: `0x01 ‖ 0x0005 ‖ kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MlsHeaderCase {
+    /// `client` or `group`.
+    pub kind: String,
+    /// The four header bytes (hex).
+    pub header: String,
+}
+
+/// A parser case that names a mutation of recorded fixture bytes: the mutated bytes are never
+/// stored, so the file stays small and holds nothing a run produced.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MlsNegativeCase {
+    /// A name.
+    pub id: String,
+    /// The fixture field whose bytes are mutated (`alice_client_envelope`, ...).
+    pub source: String,
+    /// The mutation, by [`mls_mutation`]'s names.
+    pub mutation: String,
+    /// The importer the mutated bytes go to: `client` or `group`.
+    pub import_as: String,
+    /// `ERR:1` (Rejected).
+    pub expect: String,
+}
+
+/// The MLS goldens file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MlsFile {
+    /// Always `mls_v1`.
+    pub format: String,
+    /// The fingerprint cases.
+    pub fingerprints: Vec<MlsFingerprintCase>,
+    /// The envelope headers.
+    pub headers: Vec<MlsHeaderCase>,
+    /// The negative parser cases.
+    pub negatives: Vec<MlsNegativeCase>,
+}
+
+/// The mutation names of the negative parser cases, in file order.
+pub const MLS_MUTATIONS: &[&str] = &[
+    "flip-format",
+    "flip-suite-high",
+    "flip-suite-low",
+    "flip-kind",
+    "flip-body-first",
+    "flip-middle",
+    "flip-last",
+    "truncate-1",
+    "truncate-3",
+    "truncate-header",
+    "empty",
+    "trailing-byte",
+];
+
+/// `bytes` mutated as `name` says (see [`MLS_MUTATIONS`]).
+///
+/// # Errors
+///
+/// A message if `name` is not a mutation.
+pub fn mls_mutation(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    let flip = |index: usize| {
+        let mut out = bytes.to_vec();
+        if let Some(byte) = out.get_mut(index) {
+            *byte ^= 1;
+        }
+        out
+    };
+    let truncate = |len: usize| bytes.iter().take(len).copied().collect::<Vec<u8>>();
+    let last = bytes.len().saturating_sub(1);
+    Ok(match name {
+        "flip-format" => flip(0),
+        "flip-suite-high" => flip(1),
+        "flip-suite-low" => flip(2),
+        "flip-kind" => flip(3),
+        "flip-body-first" => flip(4),
+        "flip-middle" => flip(bytes.len() / 2),
+        "flip-last" => flip(last),
+        "truncate-1" => truncate(last),
+        "truncate-3" => truncate(3),
+        "truncate-header" => truncate(4),
+        "empty" => Vec::new(),
+        "trailing-byte" => {
+            let mut out = bytes.to_vec();
+            out.push(0);
+            out
+        }
+        other => return Err(format!("`{other}` is not an MLS mutation")),
+    })
+}
+
+/// A byte pattern of `len` bytes: byte `i` is `(i * 5 + salt) mod 256`.
+fn mls_pattern(len: usize, salt: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| u8::try_from((i * 5 + salt) % 256).unwrap_or(0))
+        .collect()
+}
+
+/// The fixture fields the negative cases mutate, with the importer each goes to.
+const MLS_NEGATIVE_SOURCES: &[(&str, &str)] = &[
+    ("alice_client_envelope", "client"),
+    ("alice_group_envelope", "group"),
+];
+
+/// Generates the MLS goldens with the library. The negative cases only name fixture fields,
+/// so the committed fixture is not read here.
+///
+/// # Errors
+///
+/// [`Error`] if the library fails (it must not under [`FixedRng`]).
+pub fn generate_mls() -> Result<MlsFile, Error> {
+    let mut fingerprints = Vec::new();
+    for (id, identity, key) in [
+        ("one-byte-identity-zero-key", vec![0x61], vec![0u8; 32]),
+        ("alice-ff-key", b"alice".to_vec(), vec![0xffu8; 32]),
+        ("empty-identity", Vec::new(), mls_pattern(32, 1)),
+        ("bob-pattern-key", b"bob".to_vec(), mls_pattern(32, 7)),
+        ("max-identity", mls_pattern(1024, 3), mls_pattern(32, 9)),
+        (
+            "non-ascii-identity",
+            "carol \u{e9}\u{4e2d}".as_bytes().to_vec(),
+            mls_pattern(32, 200),
+        ),
+    ] {
+        let key32: [u8; 32] = key.as_slice().try_into().map_err(|_| Error::Rejected)?;
+        let fingerprint = mls::member_fingerprint(&identity, &key32)?;
+        fingerprints.push(MlsFingerprintCase {
+            id: id.to_string(),
+            source: "formula".to_string(),
+            seed: String::new(),
+            identity: hex::encode(&identity),
+            signature_key: hex::encode(key),
+            fingerprint: hex::encode(fingerprint),
+        });
+    }
+    for (n, identity) in [
+        (0usize, &b"alice"[..]),
+        (1, &b"bob"[..]),
+        (2, &b"a\x00b"[..]),
+    ] {
+        let seed = seed_for(MLS_SEED_BASE + 8 + n);
+        let mut rng = FixedRng::new(seed);
+        let client = mls::Client::generate_with_rng(&mut rng, identity)?;
+        let group = mls::Group::create_with_rng(&mut rng, &client)?;
+        let member = group.members()?.into_iter().next().ok_or(Error::Rejected)?;
+        // The two ways to the fingerprint agree, whatever the key is.
+        let fingerprint = client.fingerprint()?;
+        if fingerprint != mls::member_fingerprint(identity, member.signature_key())?
+            || fingerprint != member.fingerprint()
+        {
+            return Err(Error::Rejected);
+        }
+        fingerprints.push(MlsFingerprintCase {
+            id: format!("client-{n}"),
+            source: "client".to_string(),
+            seed: hex::encode(seed),
+            identity: hex::encode(identity),
+            signature_key: hex::encode(member.signature_key()),
+            fingerprint: hex::encode(fingerprint),
+        });
+    }
+
+    // The header of each kind, read from a real export of a client and of a group.
+    let key = mls_store_key()?;
+    let mut rng = FixedRng::new(seed_for(MLS_SEED_BASE + 11));
+    let client = mls::Client::generate_with_rng(&mut rng, b"header")?;
+    let group = mls::Group::create_with_rng(&mut rng, &client)?;
+    let mut headers = Vec::new();
+    for (kind, envelope) in [
+        ("client", client.export_with_rng(&mut rng, &key)?),
+        ("group", group.export_with_rng(&mut rng, &key)?),
+    ] {
+        let header = envelope.get(..4).ok_or(Error::Rejected)?;
+        headers.push(MlsHeaderCase {
+            kind: kind.to_string(),
+            header: hex::encode(header),
+        });
+    }
+
+    // Every mutation of a recorded envelope is refused by its importer; so is each envelope
+    // given to the importer of the other kind.
+    let mut negatives = Vec::new();
+    for (source, import_as) in MLS_NEGATIVE_SOURCES {
+        for mutation in MLS_MUTATIONS {
+            negatives.push(MlsNegativeCase {
+                id: format!("{source}-{mutation}"),
+                source: (*source).to_string(),
+                mutation: (*mutation).to_string(),
+                import_as: (*import_as).to_string(),
+                expect: "ERR:1".to_string(),
+            });
+        }
+        let other = if *import_as == "client" {
+            "group"
+        } else {
+            "client"
+        };
+        negatives.push(MlsNegativeCase {
+            id: format!("{source}-as-{other}"),
+            source: (*source).to_string(),
+            mutation: "none".to_string(),
+            import_as: other.to_string(),
+            expect: "ERR:1".to_string(),
+        });
+    }
+    Ok(MlsFile {
+        format: "mls_v1".to_string(),
+        fingerprints,
+        headers,
+        negatives,
+    })
+}
+
+/// The MLS goldens file text: JSON, one member per line, the public-key lines carrying the
+/// note that marks them for the secret scanner. Byte-stable for equal input.
+///
+/// # Errors
+///
+/// A message if a string cannot be serialized.
+pub fn mls_to_text(file: &MlsFile) -> Result<String, String> {
+    let note = json("public Ed25519 key of a test client, not a secret; gitleaks:allow")?;
+    let mut fingerprints = Vec::new();
+    for c in &file.fingerprints {
+        fingerprints.push(format!(
+            "    {{\n      \"id\": {},\n      \"source\": {},\n      \"seed\": {},\n      \"identity\": {},\n      \"signature_key\": {}, \"signature_key_note\": {note},\n      \"fingerprint\": {}\n    }}",
+            json(&c.id)?,
+            json(&c.source)?,
+            json(&c.seed)?,
+            json(&c.identity)?,
+            json(&c.signature_key)?,
+            json(&c.fingerprint)?,
+        ));
+    }
+    let mut headers = Vec::new();
+    for h in &file.headers {
+        headers.push(format!(
+            "    {{ \"kind\": {}, \"header\": {} }}",
+            json(&h.kind)?,
+            json(&h.header)?,
+        ));
+    }
+    let mut negatives = Vec::new();
+    for n in &file.negatives {
+        negatives.push(format!(
+            "    {{ \"id\": {}, \"source\": {}, \"mutation\": {}, \"import_as\": {}, \"expect\": {} }}",
+            json(&n.id)?,
+            json(&n.source)?,
+            json(&n.mutation)?,
+            json(&n.import_as)?,
+            json(&n.expect)?,
+        ));
+    }
+    Ok(format!(
+        "{{\n  \"format\": {},\n  \"fingerprints\": [\n{}\n  ],\n  \"headers\": [\n{}\n  ],\n  \"negatives\": [\n{}\n  ]\n}}\n",
+        json(&file.format)?,
+        fingerprints.join(",\n"),
+        headers.join(",\n"),
+        negatives.join(",\n"),
+    ))
+}
+
+// ---- The MLS fixture (D95 rev 2, D97) ----------------------------------------------------
+
+/// The recorded-once objects of a three-member group: key packages' clock, rayon's update-path
+/// order and the group state's `added_at` make every run's bytes differ, so these are checked
+/// by importing and processing, never by comparing with a fresh run.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MlsFixture {
+    /// Always `mls_fixture_v1`.
+    pub format: String,
+    /// The key every envelope below is sealed under.
+    pub store_key: String,
+    /// The suite id of the group (3).
+    pub suite: u16,
+    /// The group id (hex).
+    pub group_id: String,
+    /// The three application identities (hex).
+    pub alice_identity: String,
+    /// See `alice_identity`.
+    pub bob_identity: String,
+    /// See `alice_identity`.
+    pub carol_identity: String,
+    /// The three member fingerprints (hex).
+    pub alice_fingerprint: String,
+    /// See `alice_fingerprint`.
+    pub bob_fingerprint: String,
+    /// See `alice_fingerprint`.
+    pub carol_fingerprint: String,
+    /// Carol's leaf index in the group.
+    pub carol_leaf_index: u32,
+    /// The unused key packages left in Bob's and Carol's clients after they joined.
+    pub bob_key_packages_left: usize,
+    /// See `bob_key_packages_left`.
+    pub carol_key_packages_left: usize,
+    /// The key package Bob left unused (hex): its lifetime is 84 days from the recording, so no
+    /// test or vector line expects it to parse; only its mutations, which never do.
+    pub bob_key_package: String,
+    /// The three client envelopes after the joins.
+    pub alice_client_envelope: String,
+    /// See `alice_client_envelope`.
+    pub bob_client_envelope: String,
+    /// See `alice_client_envelope`.
+    pub carol_client_envelope: String,
+    /// The three group envelopes at epoch 1, taken before anyone sent a message.
+    pub alice_group_envelope: String,
+    /// See `alice_group_envelope`.
+    pub bob_group_envelope: String,
+    /// See `alice_group_envelope`.
+    pub carol_group_envelope: String,
+    /// The epoch authenticator of epoch 1 (hex).
+    pub epoch1_authenticator: String,
+    /// Alice's application message at epoch 1 and its plaintext.
+    pub alice_message: String,
+    /// See `alice_message`.
+    pub alice_message_plaintext: String,
+    /// Carol's application message at epoch 1 and its plaintext.
+    pub carol_message: String,
+    /// See `carol_message`.
+    pub carol_message_plaintext: String,
+    /// Carol's self-update commit made from epoch 1, with her group envelope while it is
+    /// pending, and the epoch authenticator every member reaches by merging it.
+    pub update_commit: String,
+    /// See `update_commit`.
+    pub carol_group_envelope_pending_update: String,
+    /// See `update_commit`.
+    pub update_authenticator: String,
+    /// Alice's commit removing Carol, made from epoch 1, with her group envelope while it is
+    /// pending, Bob's envelope after he merged it, and the epoch authenticator of epoch 2.
+    pub remove_commit: String,
+    /// See `remove_commit`.
+    pub alice_group_envelope_pending_removal: String,
+    /// See `remove_commit`.
+    pub bob_group_envelope_after_removal: String,
+    /// See `remove_commit`.
+    pub removal_authenticator: String,
+}
+
+fn hx(bytes: impl AsRef<[u8]>) -> String {
+    hex::encode(bytes)
+}
+
+fn mls_application(group: &mut mls::Group, message: &[u8]) -> Result<Vec<u8>, Error> {
+    match group.process(message)? {
+        Processed::Application { plaintext, .. } => Ok(plaintext.expose_secret().to_vec()),
+        Processed::Proposal { .. } | Processed::Commit(_) => Err(Error::Rejected),
+    }
+}
+
+/// Processes `commit` and merges it; no fingerprint list is needed for an update or a removal.
+fn mls_apply(group: &mut mls::Group, commit: &[u8]) -> Result<(), Error> {
+    match group.process(commit)? {
+        Processed::Commit(_) => group.merge_staged(&[]),
+        Processed::Application { .. } | Processed::Proposal { .. } => Err(Error::Rejected),
+    }
+}
+
+/// Records the MLS fixture through the facade: three members, an application message from two
+/// of them, and two competing commits from epoch 1 (an update and a removal).
+///
+/// Everything the library draws comes from `FixedRng`, but openmls reads the clock and draws
+/// update-path nodes in rayon's order, so two runs differ: that is the point of the fixture.
+///
+/// # Errors
+///
+/// [`Error`] if the library fails.
+#[allow(clippy::too_many_lines)] // one flat recording, by design
+pub fn record_mls_fixture() -> Result<MlsFixture, Error> {
+    let key = mls_store_key()?;
+    let mut rng_a = FixedRng::new(seed_for(MLS_SEED_BASE));
+    let mut rng_b = FixedRng::new(seed_for(MLS_SEED_BASE + 1));
+    let mut rng_c = FixedRng::new(seed_for(MLS_SEED_BASE + 2));
+    let mut env = FixedRng::new(seed_for(MLS_SEED_BASE + 3));
+    let alice = mls::Client::generate_with_rng(&mut rng_a, b"alice")?;
+    let mut bob = mls::Client::generate_with_rng(&mut rng_b, b"bob")?;
+    let mut carol = mls::Client::generate_with_rng(&mut rng_c, b"carol")?;
+    // In an application these come from a directory; the fixture reads them off the clients.
+    let (alice_fp, bob_fp, carol_fp) = (
+        alice.fingerprint()?,
+        bob.fingerprint()?,
+        carol.fingerprint()?,
+    );
+    // Bob keeps one key package unused, so his client envelope holds a store that is not empty.
+    let bob_packages = bob.key_packages_with_rng(&mut rng_b, 2)?;
+    let carol_packages = carol.key_packages_with_rng(&mut rng_c, 1)?;
+    let trusted = |package: Option<&Vec<u8>>, fingerprint: &[u8; 32]| {
+        let bytes = package.ok_or(Error::Rejected)?;
+        TrustedKeyPackage::verify(mls::parse_key_package(bytes)?, fingerprint)
+    };
+    let mut alice_group = mls::Group::create_with_rng(&mut rng_a, &alice)?;
+    let out = alice_group.add_with_rng(
+        &mut rng_a,
+        &[
+            trusted(bob_packages.first(), &bob_fp)?,
+            trusted(carol_packages.first(), &carol_fp)?,
+        ],
+    )?;
+    alice_group.confirm_commit()?;
+    let welcome = out.welcome().ok_or(Error::Rejected)?.to_vec();
+    let mut bob_group = bob
+        .join_with_rng(&mut rng_b, &welcome)?
+        .accept(&mut bob, &alice_fp)?;
+    let mut carol_group = carol
+        .join_with_rng(&mut rng_c, &welcome)?
+        .accept(&mut carol, &alice_fp)?;
+    let epoch1_authenticator = alice_group.epoch_authenticator();
+    if bob_group.epoch_authenticator() != epoch1_authenticator
+        || carol_group.epoch_authenticator() != epoch1_authenticator
+    {
+        return Err(Error::Rejected);
+    }
+    let carol_leaf_index = carol_group.leaf_index();
+
+    // Everything below is exported at epoch 1, before anyone sends: the envelopes are the
+    // states the messages and commits are processed from.
+    let alice_client_envelope = alice.export_with_rng(&mut env, &key)?;
+    let bob_client_envelope = bob.export_with_rng(&mut env, &key)?;
+    let carol_client_envelope = carol.export_with_rng(&mut env, &key)?;
+    let alice_group_envelope = alice_group.export_with_rng(&mut env, &key)?;
+    let bob_group_envelope = bob_group.export_with_rng(&mut env, &key)?;
+    let carol_group_envelope = carol_group.export_with_rng(&mut env, &key)?;
+
+    let alice_plain = b"hello bob and carol, this is alice at epoch 1".to_vec();
+    let alice_message = alice_group.encrypt_with_rng(&mut rng_a, &alice_plain)?;
+    let carol_plain = b"hello alice and bob, this is carol at epoch 1".to_vec();
+    let carol_message = carol_group.encrypt_with_rng(&mut rng_c, &carol_plain)?;
+    if mls_application(&mut bob_group, &alice_message)? != alice_plain
+        || mls_application(&mut carol_group, &alice_message)? != alice_plain
+        || mls_application(&mut alice_group, &carol_message)? != carol_plain
+        || mls_application(&mut bob_group, &carol_message)? != carol_plain
+    {
+        return Err(Error::Rejected);
+    }
+
+    // Branch A: Carol updates her leaf key; her envelope is taken while the commit is pending.
+    let update = carol_group.self_update_with_rng(&mut rng_c)?;
+    let carol_group_envelope_pending_update = carol_group.export_with_rng(&mut env, &key)?;
+    carol_group.confirm_commit()?;
+    // Branch B: Alice removes Carol from the same epoch; Bob merges it.
+    let removal = alice_group.remove_with_rng(&mut rng_a, &[carol_leaf_index])?;
+    let alice_group_envelope_pending_removal = alice_group.export_with_rng(&mut env, &key)?;
+    // The epoch-1 states the branches continue from are the envelopes above, not the live
+    // groups (which already sent messages and committed): import them for the authenticators.
+    let imported = |envelope: &[u8]| mls::Group::import(&key, envelope);
+    let mut bob_a = imported(&bob_group_envelope)?;
+    mls_apply(&mut bob_a, update.commit())?;
+    let update_authenticator = bob_a.epoch_authenticator();
+    let mut bob_b = imported(&bob_group_envelope)?;
+    mls_apply(&mut bob_b, removal.commit())?;
+    let removal_authenticator = bob_b.epoch_authenticator();
+    let bob_group_envelope_after_removal = bob_b.export_with_rng(&mut env, &key)?;
+    if update_authenticator == removal_authenticator {
+        return Err(Error::Rejected);
+    }
+
+    Ok(MlsFixture {
+        format: "mls_fixture_v1".to_string(),
+        store_key: hx(key.expose_secret()),
+        suite: 3,
+        group_id: hx(alice_group.group_id()),
+        alice_identity: hx(b"alice"),
+        bob_identity: hx(b"bob"),
+        carol_identity: hx(b"carol"),
+        alice_fingerprint: hx(alice_fp),
+        bob_fingerprint: hx(bob_fp),
+        carol_fingerprint: hx(carol_fp),
+        carol_leaf_index,
+        bob_key_packages_left: bob.key_package_count(),
+        bob_key_package: hx(bob_packages.get(1).ok_or(Error::Rejected)?),
+        carol_key_packages_left: carol.key_package_count(),
+        alice_client_envelope: hx(alice_client_envelope),
+        bob_client_envelope: hx(bob_client_envelope),
+        carol_client_envelope: hx(carol_client_envelope),
+        alice_group_envelope: hx(alice_group_envelope),
+        bob_group_envelope: hx(bob_group_envelope),
+        carol_group_envelope: hx(carol_group_envelope),
+        epoch1_authenticator: hx(epoch1_authenticator),
+        alice_message: hx(alice_message),
+        alice_message_plaintext: hx(alice_plain),
+        carol_message: hx(carol_message),
+        carol_message_plaintext: hx(carol_plain),
+        update_commit: hx(update.commit()),
+        carol_group_envelope_pending_update: hx(carol_group_envelope_pending_update),
+        update_authenticator: hx(update_authenticator),
+        remove_commit: hx(removal.commit()),
+        alice_group_envelope_pending_removal: hx(alice_group_envelope_pending_removal),
+        bob_group_envelope_after_removal: hx(bob_group_envelope_after_removal),
+        removal_authenticator: hx(removal_authenticator),
+    })
+}
+
+/// Reads the committed MLS fixture (the producers of the MLS goldens and of the MLS
+/// cross-language file take it as an input: its objects cannot be regenerated).
+///
+/// # Errors
+///
+/// A message if the file is missing or malformed.
+pub fn load_mls_fixture() -> Result<MlsFixture, String> {
+    let path = mls_fixture_path();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The MLS fixture file text (one member per line; the key and key-like lines carry the note
+/// that marks them for the secret scanner).
+///
+/// # Errors
+///
+/// A message if a string cannot be serialized.
+pub fn mls_fixture_to_text(f: &MlsFixture) -> Result<String, String> {
+    let note = json(KEY_NOTE)?;
+    let mut lines = vec![
+        format!("  \"format\": {}", json(&f.format)?),
+        format!(
+            "  \"store_key\": {}, \"store_key_note\": {note}",
+            json(&f.store_key)?
+        ),
+        format!("  \"suite\": {}", f.suite),
+    ];
+    let texts: [(&str, &str); 26] = [
+        ("group_id", &f.group_id),
+        ("bob_key_package", &f.bob_key_package),
+        ("alice_identity", &f.alice_identity),
+        ("bob_identity", &f.bob_identity),
+        ("carol_identity", &f.carol_identity),
+        ("alice_fingerprint", &f.alice_fingerprint),
+        ("bob_fingerprint", &f.bob_fingerprint),
+        ("carol_fingerprint", &f.carol_fingerprint),
+        ("alice_client_envelope", &f.alice_client_envelope),
+        ("bob_client_envelope", &f.bob_client_envelope),
+        ("carol_client_envelope", &f.carol_client_envelope),
+        ("alice_group_envelope", &f.alice_group_envelope),
+        ("bob_group_envelope", &f.bob_group_envelope),
+        ("carol_group_envelope", &f.carol_group_envelope),
+        ("epoch1_authenticator", &f.epoch1_authenticator),
+        ("alice_message", &f.alice_message),
+        ("alice_message_plaintext", &f.alice_message_plaintext),
+        ("carol_message", &f.carol_message),
+        ("carol_message_plaintext", &f.carol_message_plaintext),
+        ("update_commit", &f.update_commit),
+        (
+            "carol_group_envelope_pending_update",
+            &f.carol_group_envelope_pending_update,
+        ),
+        ("update_authenticator", &f.update_authenticator),
+        ("remove_commit", &f.remove_commit),
+        (
+            "alice_group_envelope_pending_removal",
+            &f.alice_group_envelope_pending_removal,
+        ),
+        (
+            "bob_group_envelope_after_removal",
+            &f.bob_group_envelope_after_removal,
+        ),
+        ("removal_authenticator", &f.removal_authenticator),
+    ];
+    // The epoch authenticators are public values for an out-of-band comparison; the name makes
+    // the secret scanner mistake them for keys, so their lines carry the marker.
+    let authenticator_note = json("public epoch authenticator, not a secret; gitleaks:allow")?;
+    for (name, value) in texts {
+        if name.ends_with("_authenticator") {
+            lines.push(format!(
+                "  {}: {}, \"{name}_note\": {authenticator_note}",
+                json(name)?,
+                json(value)?
+            ));
+        } else {
+            lines.push(format!("  {}: {}", json(name)?, json(value)?));
+        }
+    }
+    lines.insert(3, format!("  \"carol_leaf_index\": {}", f.carol_leaf_index));
+    lines.insert(
+        4,
+        format!("  \"bob_key_packages_left\": {}", f.bob_key_packages_left),
+    );
+    lines.insert(
+        5,
+        format!(
+            "  \"carol_key_packages_left\": {}",
+            f.carol_key_packages_left
+        ),
+    );
+    Ok(format!("{{\n{}\n}}\n", lines.join(",\n")))
 }

@@ -14,6 +14,20 @@
 # are checked against the `[ffi]` section below (D15).
 lint_exceptions = ["lunecrypto-ffi"]
 
+# ---- Denied crates (M6, D14, D84) ----------------------------------------------------------
+# Never in the workspace's resolved graph (the packages of `cargo metadata`), whatever enables
+# them: the stock openmls providers (D14: advisories and MPL-2.0 under `cargo deny`; lunecrypto
+# builds its own provider over core), the libcrux provider, the HPKE crate the stock providers
+# use (`hpke-rs`; lunecrypto's HPKE is `hpke`) and `fpe`.
+denied_crates = [
+    "openmls_rust_crypto",
+    "openmls_basic_credential",
+    "openmls_memory_storage",
+    "openmls_libcrux_crypto",
+    "hpke-rs",
+    "fpe",
+]
+
 # ---- The D15 exception: the one crate that may contain `unsafe` -----------------------
 # Three facts, all checked by `cargo xtask boundaries`: (1) every other member inherits the
 # workspace lints; (2) the excepted crate's `[lints]` table equals `[workspace.lints]` with
@@ -58,7 +72,7 @@ dev_deps = ["lunecrypto-testkit", "lunecrypto-backend-rustcrypto"]
 [[member]]
 name = "lunecrypto-mls"
 deps = ["lunecrypto-core"]
-dev_deps = ["lunecrypto-testkit"]
+dev_deps = ["lunecrypto-testkit", "lunecrypto-backend-rustcrypto"]
 
 [[member]]
 name = "lunecrypto"
@@ -174,8 +188,8 @@ crate = "hpke"
 owner = "lunecrypto-backend-rustcrypto"
 module = "sealed::hpke_xwing"
 
-# Rows for crates that do not exist yet (M6): vacuous until the owner appears. The vodozemac
-# row is live since M5 step 1 (`lunecrypto-session` exists; its `olm` module is the only place).
+# The vodozemac row is live since M5 step 1 (`lunecrypto-session` exists; its `olm` module is the
+# only place). The openmls rows are live since M6 step 2 (`lunecrypto-mls`).
 
 [[vendor]]
 crate = "vodozemac"
@@ -210,6 +224,39 @@ owner = "lunecrypto-session"
 allowed = ["low-level-api", "wasm_js"]
 required = ["low-level-api", "wasm_js"]
 
+# M6 (D84). openmls: only `js` (getrandom's browser backend plus web-time, wasm32 only, from
+# lunecrypto-mls); its implicit `getrandom` feature is on only because `js` implies it, which the
+# checker allows without a row. Off by omission, and failing if enabled: `virtual-clients-draft`,
+# `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`, `test-utils`,
+# `libcrux-provider`, `sqlite-provider`, `fork-resolution`, `crypto-debug`, `content-debug`.
+[[feature_rule]]
+crate = "openmls"
+owner = "lunecrypto-mls"
+allowed = ["js"]
+required = ["js"]
+
+# openmls_traits: no feature of ours. `default` (an empty feature, `default = []` in 0.6.0) is on
+# because openmls itself depends on it with default features; a registry crate's choice has no
+# owner to check. Any other feature (`test-utils`, `crypto-debug`, the draft features) fails.
+[[feature_rule]]
+crate = "openmls_traits"
+owner = "lunecrypto-mls"
+allowed = ["default"]
+required = []
+
+# D100: `lunecrypto-mls`'s `upstream-harness` feature makes the private provider reachable for
+# `scripts/mls-upstream-check.sh`, outside the gate. No workspace graph may enable it: only the
+# member's own `default` (switched on by the facade's dependency) is allowed, so any other
+# feature of the crate that is on, `upstream-harness` first of all, fails. `forbidden` makes
+# `upstream-harness` fail even when the crate's own `default` implies it (security round 1,
+# S1). The facade is the owner because only it may depend on lunecrypto-mls.
+[[feature_rule]]
+crate = "lunecrypto-mls"
+owner = "lunecrypto"
+allowed = ["default"]
+required = ["default"]
+forbidden = ["upstream-harness"]
+
 # ---- Support crates (not cryptographic algorithms; used by the cores and the facade) -----
 
 [[support]]
@@ -230,12 +277,13 @@ crate = "js-sys"
 owners = ["lunecrypto-wasm"]
 
 # JSON for the session pickle (M5, D74): vodozemac's `SessionPickle` is serde, and the session
-# crate stores it as length-prefixed serde_json bytes. Not a cryptographic algorithm. xtask and
+# crate stores it as length-prefixed serde_json bytes; the MLS crate (M6, D86) holds openmls's
+# serde_json storage values the same way. Not a cryptographic algorithm. xtask and
 # the testkit read JSON files too; a crate in this table is not also in `[[tooling]]` (the
 # checker looks a dependency up in `[[support]]` first), so their owners are listed here.
 [[support]]
 crate = "serde_json"
-owners = ["lunecrypto-session", "xtask", "lunecrypto-testkit"]
+owners = ["lunecrypto-session", "lunecrypto-mls", "xtask", "lunecrypto-testkit"]
 
 # ---- Tooling crates (non-cryptographic; xtask and the testkit only) ---------------------
 

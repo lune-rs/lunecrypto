@@ -894,6 +894,8 @@ fn the_real_table_keeps_its_shape() -> TestResult {
         "getrandom",
         "vodozemac",
         "openmls_traits",
+        "denied_crates",
+        "openmls_rust_crypto",
         "lunecrypto-session",
         "lunecrypto-mls",
         "lunecrypto-ffi",
@@ -1047,5 +1049,267 @@ fn a_table_without_feature_rules_makes_the_check_refuse() -> TestResult {
         "allowed = [\"wasm_js\"]",
     );
     assert!(Table::parse(&bad).is_err());
+    // A rule that both allows and forbids a feature.
+    let both = text.replace(
+        "forbidden = [\"upstream-harness\"]",
+        "forbidden = [\"default\"]",
+    );
+    assert_ne!(both, text, "the table no longer forbids upstream-harness");
+    match Table::parse(&both) {
+        Err(message) if message.contains("both allows and forbids") => {}
+        other => {
+            return Err(format!(
+                "expected a both-allowed-and-forbidden error, got {:?}",
+                other.map(|_| ())
+            ));
+        }
+    }
+    Ok(())
+}
+
+// ---- Feature rules of the MLS crates (M6 step 2, D84, D100) -----------------------------
+//
+// The trees are the real output of `cargo tree --workspace -e features --target all -i
+// <crate>` for this workspace with `lunecrypto-mls` in it (`*-clean.txt`) and for the same
+// workspace with one manifest line changed per case, the checkout path replaced by
+// `/fixture`. The `-on` cases enable the feature in `lunecrypto-mls` (or, for
+// `upstream-harness`, in the facade's dependency on it).
+
+fn tree_violations(krate: &str, name: &str) -> Result<Vec<Violation>, String> {
+    check_features(&table()?, krate, &tree(name)?)
+}
+
+/// The `feature_not_allowed` details of `violations`, which must be all of them.
+fn not_allowed(violations: &[Violation]) -> Result<Vec<String>, String> {
+    if let Some(other) = violations
+        .iter()
+        .find(|v| v.kind != Kind::FeatureNotAllowed)
+    {
+        return Err(format!("expected only feature_not_allowed, got {other}"));
+    }
+    Ok(violations.iter().map(|v| v.detail.clone()).collect())
+}
+
+#[test]
+fn the_clean_mls_feature_trees_have_no_violations() -> TestResult {
+    // openmls: `js` on (wasm32 only), its implicit `getrandom` feature on because `js`
+    // implies it; openmls_traits: `default`, enabled by openmls itself; lunecrypto-mls:
+    // `default`, from the facade.
+    for (krate, name) in [
+        ("openmls", "openmls-clean"),
+        ("openmls_traits", "openmls_traits-clean"),
+        ("lunecrypto-mls", "lunecrypto-mls-clean"),
+    ] {
+        let violations = tree_violations(krate, name)?;
+        assert!(violations.is_empty(), "{krate}: {violations:?}");
+    }
+    let clean = tree("openmls-clean")?;
+    assert!(
+        clean.contains("openmls feature \"getrandom\""),
+        "the clean openmls tree no longer shows the implied feature the test is about"
+    );
+    assert!(
+        !clean.contains("upstream-harness")
+            && !tree("lunecrypto-mls-clean")?.contains("upstream-harness"),
+        "the workspace enables upstream-harness"
+    );
+    Ok(())
+}
+
+#[test]
+fn openmls_virtual_clients_draft_on() -> TestResult {
+    // The draft feature, and `extensions-draft`, which it turns on.
+    let found = not_allowed(&tree_violations(
+        "openmls",
+        "openmls-virtual-clients-draft-on",
+    )?)?;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().any(|f| f.contains("`virtual-clients-draft`")));
+    assert!(found.iter().any(|f| f.contains("`extensions-draft`")));
+    // And in openmls_traits, where the same features arrive.
+    let found = not_allowed(&tree_violations(
+        "openmls_traits",
+        "openmls_traits-virtual-clients-draft-on",
+    )?)?;
+    assert!(found.iter().any(|f| f.contains("`virtual-clients-draft`")));
+    Ok(())
+}
+
+#[test]
+fn openmls_pq_ciphersuites_draft_on() -> TestResult {
+    let found = not_allowed(&tree_violations("openmls", "openmls-pq-ciphersuites-on")?)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|f| f.contains("`draft-ietf-mls-pq-ciphersuites`"))
+    );
+    let found = not_allowed(&tree_violations(
+        "openmls_traits",
+        "openmls_traits-pq-ciphersuites-on",
+    )?)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|f| f.contains("`draft-ietf-mls-pq-ciphersuites`"))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_upstream_harness_feature_enabled_by_the_facade() -> TestResult {
+    let violations = tree_violations("lunecrypto-mls", "lunecrypto-mls-upstream-harness-on")?;
+    expect_one(
+        &violations,
+        Kind::FeatureNotAllowed,
+        "lunecrypto-mls",
+        "`upstream-harness`",
+    )
+}
+
+#[test]
+fn the_upstream_harness_feature_implied_by_the_crates_own_default() -> TestResult {
+    // Security round 1, S1: `default = ["upstream-harness"]` in lunecrypto-mls's manifest.
+    // The fixed point would make the feature fine (its only enabler is the allowed
+    // `default`); `forbidden` refuses it anyway.
+    let tree_text = tree("lunecrypto-mls-default-implies-harness")?;
+    assert!(
+        tree_text.contains("lunecrypto-mls feature \"upstream-harness\"\n    └── lunecrypto-mls feature \"default\""),
+        "the fixture no longer shows the feature enabled only by the crate's own default"
+    );
+    let violations = tree_violations("lunecrypto-mls", "lunecrypto-mls-default-implies-harness")?;
+    expect_one(
+        &violations,
+        Kind::FeatureNotAllowed,
+        "lunecrypto-mls",
+        "`upstream-harness`",
+    )
+}
+
+#[test]
+fn openmls_js_enabled_by_a_crate_other_than_the_owner() -> TestResult {
+    expect_one(
+        &tree_violations("openmls", "openmls-js-from-facade")?,
+        Kind::FeatureOwner,
+        "lunecrypto",
+        "`js`",
+    )
+}
+
+#[test]
+fn an_implied_feature_needs_every_enabler_to_be_a_fine_feature() -> TestResult {
+    let table = table()?;
+    let check = |tree: &str| check_features(&table, "openmls", tree);
+    // `getrandom` enabled only by the allowed `js`: nothing to report.
+    let implied = "openmls v0.9.2\n├── openmls feature \"getrandom\"\n│   └── openmls feature \"js\"\n│       └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n└── openmls feature \"js\" (*)\n";
+    assert!(check(implied)?.is_empty());
+    // The same feature also enabled by a workspace crate of its own: not implied.
+    let direct = "openmls v0.9.2\n├── openmls feature \"getrandom\"\n│   ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto)\n│   └── openmls feature \"js\"\n│       └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n└── openmls feature \"js\" (*)\n";
+    let found = not_allowed(&check(direct)?)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found.iter().all(|f| f.contains("`getrandom`")));
+    // Enabled only by a feature that is not allowed: both are reported.
+    let chained = "openmls v0.9.2\n├── openmls feature \"extensions-draft\"\n│   └── openmls feature \"virtual-clients-draft\"\n│       └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n└── openmls feature \"js\"\n    └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n";
+    assert_eq!(not_allowed(&check(chained)?)?.len(), 2);
+    // A registry crate enabling an allowed feature has no owner to check; a workspace
+    // crate that is not the owner does.
+    let by_registry = "openmls v0.9.2\n├── openmls feature \"js\"\n│   ├── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n│   └── some-dependency v1.0.0\n";
+    assert!(check(by_registry)?.is_empty());
+    let by_other = "openmls v0.9.2\n└── openmls feature \"js\"\n    └── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi)\n";
+    expect_one(
+        &check(by_other)?,
+        Kind::FeatureOwner,
+        "lunecrypto-ffi",
+        "`js`",
+    )
+}
+
+#[test]
+fn an_unusable_mls_feature_tree_is_an_error_not_a_pass() -> TestResult {
+    let table = table()?;
+    // The right crate, but nothing enabled: the check read the wrong workspace.
+    expect_error(
+        check_features(&table, "openmls", "openmls v0.9.2\n"),
+        "no `js` feature",
+    )?;
+    expect_error(
+        check_features(&table, "lunecrypto-mls", "lunecrypto-mls v0.0.0\n"),
+        "no `default` feature",
+    )?;
+    // A depth-1 line that is neither one of the crate's features nor a dependent node.
+    expect_error(
+        check_features(&table, "openmls", "openmls v0.9.2\n├── something else\n"),
+        "unexpected line",
+    )?;
+    // A tree of another crate.
+    expect_error(
+        check_features(&table, "openmls", &tree("lunecrypto-mls-clean")?),
+        "unexpected root line",
+    )
+}
+
+// ---- Denied crates ----------------------------------------------------------------------
+
+#[test]
+fn the_mls_crate_naming_openmls_only_in_its_module_is_clean() -> TestResult {
+    let violations = run_fixture("mls-clean")?;
+    assert!(violations.is_empty(), "{violations:?}");
+    Ok(())
+}
+
+#[test]
+fn openmls_named_outside_its_module() -> TestResult {
+    let violations = run_fixture("mls-names-openmls-outside-module")?;
+    expect_one(
+        &violations,
+        Kind::VendorOutsideModule,
+        "lunecrypto-mls",
+        "openmls in src/lib.rs",
+    )
+}
+
+#[test]
+fn the_stock_openmls_provider_in_the_graph() -> TestResult {
+    let violations = run_fixture("mls-stock-provider-in-graph")?;
+    expect_one(
+        &violations,
+        Kind::DeniedCrate,
+        "openmls_rust_crypto",
+        "openmls_rust_crypto 0.6.0",
+    )
+}
+
+#[test]
+fn every_denied_crate_is_found_wherever_it_sits_in_the_graph() -> TestResult {
+    let denied = [
+        "openmls_rust_crypto",
+        "openmls_basic_credential",
+        "openmls_memory_storage",
+        "openmls_libcrux_crypto",
+        "hpke-rs",
+        "fpe",
+    ];
+    for name in denied {
+        // A package that is not a member and that no member lists as a dependency: only the
+        // resolved graph shows it.
+        let packages = [package("lunecrypto-core", ""), package(name, "")];
+        let found = violations_of(&packages, &["lunecrypto-core"], &mem(&["lunecrypto-core"]))?;
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert!(
+            found
+                .iter()
+                .all(|f| f.starts_with(&format!("denied_crate: {name}: {name} 0.0.0"))),
+            "{found:?}"
+        );
+    }
+    // The crates the plan allows are not on the list.
+    let packages = [
+        package("lunecrypto-core", ""),
+        package("openmls", ""),
+        package("openmls_traits", ""),
+        package("hpke", ""),
+    ];
+    assert!(violations_of(&packages, &["lunecrypto-core"], &mem(&["lunecrypto-core"]))?.is_empty());
     Ok(())
 }

@@ -12,7 +12,7 @@ use xtask::boundaries::{self, FsSources, Metadata, Table};
 use xtask::docs::{self, Mode};
 use xtask::{doc_contract, examples};
 
-const USAGE: &str = "usage: cargo xtask <subcommand>\n\n  vectors fetch    download the vendored test vectors (network only, not in the gate)\n  vectors verify   check the vendored vectors against vectors/manifest.toml (offline)\n  boundaries       check vendor and dependency boundaries against xtask/boundaries.toml\n  doc-contract     check the rustdoc contract of core, backend, the facade and session\n  docs [--check]   generate llms.txt, llms-full.txt, choose.md and errors.md; --check writes nothing\n  examples         run the example of every task in docs/api-index.toml";
+const USAGE: &str = "usage: cargo xtask <subcommand>\n\n  vectors fetch    download the vendored test vectors (network only, not in the gate)\n  vectors verify   check the vendored vectors against vectors/manifest.toml (offline)\n  boundaries       check vendor and dependency boundaries against xtask/boundaries.toml\n  doc-contract     check the rustdoc contract of core, backend, the facade, session and mls\n  docs [--check]   generate llms.txt, llms-full.txt, choose.md and errors.md; --check writes nothing\n  examples         run the example of every task in docs/api-index.toml";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -91,7 +91,7 @@ fn workspace_root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// `cargo xtask doc-contract`: the rustdoc contract over core, backend, the facade and session.
+/// `cargo xtask doc-contract`: the rustdoc contract over core, backend, the facade, session and mls.
 fn run_doc_contract() -> ExitCode {
     let root = workspace_root();
     let mut findings = Vec::new();
@@ -100,6 +100,7 @@ fn run_doc_contract() -> ExitCode {
         "lunecrypto-backend-rustcrypto",
         "lunecrypto",
         "lunecrypto-session",
+        "lunecrypto-mls",
     ] {
         let lib_rs = root.join("crates").join(krate).join("src/lib.rs");
         match doc_contract::check_crate(&lib_rs, &root) {

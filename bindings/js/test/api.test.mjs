@@ -431,3 +431,392 @@ test('sessions: objects do not print their contents', () => {
   }
   freeAll(alice, bob, bundle, trusted, as, bs, peer);
 });
+
+// ---------------------------------------------------------------------------------------
+// Groups (MLS)
+// ---------------------------------------------------------------------------------------
+
+const hexBytes = (text) => Uint8Array.from(text.match(/../g) ?? [], (h) => parseInt(h, 16));
+const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** Alice (with a group of three after one commit), Bob and Carol, in the given suite (1 or 3). */
+function mlsTrio(suite = 3) {
+  const clients = ['alice', 'bob', 'carol'].map((name) => lc.MlsClient.generate(enc.encode(name)));
+  const fps = clients.map((client) => client.fingerprint());
+  const ga = lc.MlsGroup.createForSuite(clients[0], suite);
+  const packages = [1, 2].map((i) => clients[i].keyPackagesForSuite(suite, 1)[0]);
+  const out = ga.add(packages, [fps[1], fps[2]]);
+  ga.confirmCommit();
+  const groups = [ga];
+  for (const i of [1, 2]) {
+    const pending = clients[i].join(out.welcome);
+    groups.push(pending.accept(clients[i], fps[0]));
+    pending.free();
+  }
+  return { clients, fps, groups };
+}
+
+function mlsFree({ clients, groups }) {
+  for (const o of [...clients, ...groups]) o.free();
+}
+
+test('mls: three members exchange messages, in both suites', () => {
+  for (const suite of [3, 1]) {
+    const t = mlsTrio(suite);
+    const [a, b, c] = t.groups;
+    assert.deepEqual(a.epochAuthenticator(), b.epochAuthenticator());
+    assert.deepEqual(a.epochAuthenticator(), c.epochAuthenticator());
+    for (const g of t.groups) {
+      assert.equal(g.suite(), suite);
+      assert.equal(g.epoch(), 1n);
+      assert.equal(g.members().length, 3);
+      assert.equal(g.isActive(), true);
+      assert.equal(g.hasPendingCommit(), false);
+      assert.equal(g.hasStagedCommit(), false);
+    }
+    assert.deepEqual(a.groupId(), b.groupId());
+    const message = a.encrypt(enc.encode('hello group'));
+    for (const r of [b, c]) {
+      const p = r.process(message);
+      assert.equal(p.kind, 'application');
+      assert.deepEqual(p.plaintext, enc.encode('hello group'));
+      assert.equal(p.sender.leafIndex, a.leafIndex());
+      assert.deepEqual(p.sender.identity, enc.encode('alice'));
+      assert.deepEqual(p.sender.fingerprint, t.fps[0]);
+      assert.equal(p.sender.signatureKey.length, 32);
+    }
+    // The sender cannot read its own message; an empty plaintext is a message like any other.
+    assert.throws(() => a.process(message), (e) => isLunecryptoError(e, 1));
+    const empty = b.process(c.encrypt(new Uint8Array()));
+    assert.equal(empty.plaintext.length, 0);
+    mlsFree(t);
+  }
+});
+
+test('mls: two commits made from one epoch: the loser discards and processes the winner', () => {
+  const t = mlsTrio();
+  const [a, b, c] = t.groups;
+  const ua = a.selfUpdate();
+  const ub = b.selfUpdate();
+  assert.equal(a.hasPendingCommit() && b.hasPendingCommit(), true);
+  // Neither can read the other's commit or send meanwhile; a refused call changes nothing.
+  assert.throws(() => b.process(ua.commit), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => a.encrypt(enc.encode('x')), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => a.selfUpdate(), (e) => isLunecryptoError(e, 3));
+  a.confirmCommit();
+  b.discardCommit();
+  assert.throws(() => b.discardCommit(), (e) => isLunecryptoError(e, 3));
+  for (const g of [b, c]) {
+    const p = g.process(ua.commit);
+    assert.equal(p.kind, 'commit');
+    assert.deepEqual(p.commit.sender.fingerprint, t.fps[0]);
+    assert.deepEqual([p.commit.added, p.commit.changed, p.commit.removed], [[], [], []]);
+    assert.equal(p.commit.removesSelf, false);
+    assert.equal(g.hasStagedCommit(), true);
+    g.mergeStaged([]);
+  }
+  assert.deepEqual(a.epochAuthenticator(), b.epochAuthenticator());
+  assert.deepEqual(a.epochAuthenticator(), c.epochAuthenticator());
+  assert.equal(c.epoch(), 2n);
+  // The loser's commit is from a past epoch.
+  assert.throws(() => c.process(ub.commit), (e) => isLunecryptoError(e, 1));
+  assert.deepEqual(a.process(c.encrypt(enc.encode('after the race'))).plaintext, enc.encode('after the race'));
+  mlsFree(t);
+});
+
+test('mls: trust gates compare out-of-band fingerprints and refuse without changing anything', () => {
+  const alice = lc.MlsClient.generate(enc.encode('alice'));
+  const bob = lc.MlsClient.generate(enc.encode('bob'));
+  const carol = lc.MlsClient.generate(enc.encode('carol'));
+  const [aliceFp, bobFp, carolFp] = [alice, bob, carol].map((c) => c.fingerprint());
+  const [kp1, kp2] = bob.keyPackages(2);
+  const info = lc.mlsParseKeyPackage(kp1);
+  assert.deepEqual(info.fingerprint, bobFp);
+  assert.deepEqual(info.identity, enc.encode('bob'));
+  assert.equal(info.suite, 3);
+  assert.deepEqual(lc.mlsMemberFingerprint(enc.encode('bob'), info.signatureKey), bobFp);
+  assert.notDeepEqual(lc.mlsMemberFingerprint(enc.encode('bob2'), info.signatureKey), bobFp);
+
+  const ga = lc.MlsGroup.create(alice);
+  // A key package with another member's fingerprint, a fingerprint of the wrong length, and
+  // arguments of the wrong shape are all refused, and the group stays usable.
+  assert.throws(() => ga.add([kp1], [carolFp]), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => ga.add([kp1], [new Uint8Array(31)]), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => ga.add([kp1], [new Uint8Array(32)]), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => ga.add([], []), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => ga.add([kp1], []), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => ga.add(kp1, [bobFp]), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => ga.add(['x'], [bobFp]), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => ga.add([flipLastByte(kp1)], [bobFp]), (e) => isLunecryptoError(e, 1));
+  assert.equal(ga.hasPendingCommit(), false);
+  const out = ga.add([kp1], [bobFp]);
+  assert.ok(out.welcome.length > 0 && out.commit.length > 0);
+  assert.throws(() => ga.selfUpdate(), (e) => isLunecryptoError(e, 3));
+  ga.confirmCommit();
+  assert.throws(() => ga.confirmCommit(), (e) => isLunecryptoError(e, 3));
+
+  // Join: the inviter's fingerprint is compared; a wrong one leaves the pending join usable.
+  const pending = bob.join(out.welcome);
+  assert.deepEqual(pending.inviter().fingerprint, aliceFp);
+  assert.deepEqual(pending.inviter().identity, enc.encode('alice'));
+  assert.equal(pending.members().length, 2);
+  assert.throws(() => pending.accept(bob, carolFp), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => pending.accept(bob, new Uint8Array(3)), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => pending.accept(carol, aliceFp), (e) => isLunecryptoError(e, 3));
+  const gb = pending.accept(bob, aliceFp);
+  assert.throws(() => pending.accept(bob, aliceFp), (e) => isLunecryptoError(e, 3));
+  assert.equal(bob.keyPackageCount(), 1);
+
+  // A commit that adds Carol is merged only with Carol's fingerprint.
+  const add = ga.add([carol.keyPackages(1)[0]], [carolFp]);
+  const p = gb.process(add.commit);
+  assert.equal(p.kind, 'commit');
+  assert.equal(p.commit.added.length, 1);
+  assert.deepEqual(p.commit.added[0].fingerprint, carolFp);
+  assert.deepEqual(p.commit.added[0].identity, enc.encode('carol'));
+  assert.throws(() => gb.mergeStaged([]), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => gb.mergeStaged([aliceFp]), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => gb.mergeStaged([new Uint8Array(5)]), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => gb.mergeStaged('x'), (e) => isLunecryptoError(e, 3));
+  assert.equal(gb.hasStagedCommit(), true);
+  assert.equal(gb.epoch(), 1n);
+  // A staged commit is not stored, and nothing else is processed meanwhile.
+  const key = lc.aeadGenerateKey();
+  assert.throws(() => gb.export(key), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => gb.process(add.commit), (e) => isLunecryptoError(e, 3));
+  gb.mergeStaged([carolFp]);
+  assert.throws(() => gb.mergeStaged([]), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => gb.discardStaged(), (e) => isLunecryptoError(e, 3));
+  ga.confirmCommit();
+  assert.equal(gb.epoch(), 2n);
+  assert.equal(kp2.length > 0, true);
+  freeAll(alice, bob, carol, ga, gb, pending, key);
+});
+
+test('mls: a group exported with its own commit pending comes back with it pending', () => {
+  const t = mlsTrio();
+  const [a, b] = t.groups;
+  const key = lc.aeadGenerateKey();
+  const up = a.selfUpdate();
+  const env = a.export(key); // allowed while the group's own commit is pending
+  a.free(); // the crash
+  const a2 = lc.MlsGroup.import(key, env);
+  assert.equal(a2.hasPendingCommit(), true);
+  a2.confirmCommit();
+  assert.equal(b.process(up.commit).kind, 'commit');
+  b.mergeStaged([]);
+  assert.deepEqual(a2.epochAuthenticator(), b.epochAuthenticator());
+  assert.deepEqual(b.process(a2.encrypt(enc.encode('recovered'))).plaintext, enc.encode('recovered'));
+  // Or another commit won: discard, then process the winner.
+  const bUp = b.selfUpdate();
+  const pendingEnv = b.export(key);
+  const aUp = a2.selfUpdate();
+  a2.confirmCommit();
+  const b2 = lc.MlsGroup.import(key, pendingEnv);
+  b2.discardCommit();
+  assert.equal(b2.process(aUp.commit).kind, 'commit');
+  b2.mergeStaged([]);
+  assert.deepEqual(a2.epochAuthenticator(), b2.epochAuthenticator());
+  assert.ok(bUp.commit.length > 0);
+  freeAll(...t.clients, ...t.groups.slice(1), a2, b2, key);
+});
+
+test('mls: clients and groups export and import; the wrong key or a damaged envelope is code 1', () => {
+  const bob = lc.MlsClient.generate(enc.encode('bob'));
+  const key = lc.aeadGenerateKey();
+  const other = lc.aeadGenerateKey();
+  const kps = bob.keyPackages(3);
+  assert.equal(kps.length, 3);
+  const env = bob.export(key);
+  const restored = lc.MlsClient.import(key, env);
+  assert.equal(restored.keyPackageCount(), 3);
+  assert.deepEqual(restored.identity(), enc.encode('bob'));
+  assert.deepEqual(restored.fingerprint(), bob.fingerprint());
+  const alice = lc.MlsClient.generate(enc.encode('alice'));
+  const ga = lc.MlsGroup.create(alice);
+  const out = ga.add([kps[1]], [bob.fingerprint()]);
+  ga.confirmCommit();
+  const pending = restored.join(out.welcome);
+  const gb = pending.accept(restored, alice.fingerprint());
+  assert.equal(restored.keyPackageCount(), 2);
+  const genv = gb.export(key);
+  for (const f of [
+    () => lc.MlsClient.import(other, env),
+    () => lc.MlsClient.import(key, flipLastByte(env)),
+    () => lc.MlsClient.import(key, genv),
+    () => lc.MlsClient.import(key, new Uint8Array()),
+    () => lc.MlsGroup.import(key, env),
+    () => lc.MlsGroup.import(other, genv),
+    () => lc.MlsGroup.import(key, new Uint8Array(5)),
+  ]) assert.throws(f, (e) => isLunecryptoError(e, 1));
+  // Forgetting: the largest time deletes all.
+  assert.equal(restored.forgetKeyPackagesBefore(2n ** 64n - 1n), 2);
+  assert.equal(restored.keyPackageCount(), 0);
+  assert.throws(() => restored.forgetKeyPackagesBefore(1), (e) => e instanceof TypeError); // a bigint is required
+  freeAll(bob, key, other, restored, alice, ga, pending, gb);
+});
+
+test('mls: bytes from a peer give code 1, a wrong argument gives code 3, and a failed call returns nothing', () => {
+  const t = mlsTrio();
+  const [a, b] = t.groups;
+  const message = a.encrypt(enc.encode('secret one'));
+  assert.equal(b.process(message).kind, 'application');
+  const two = a.encrypt(enc.encode('secret two'));
+  for (const bad of [flipLastByte(two), two.slice(0, two.length >> 1), new Uint8Array(), enc.encode('not an MLS message')]) {
+    let result;
+    assert.throws(() => { result = b.process(bad); }, (e) => isLunecryptoError(e, 1));
+    assert.equal(result, undefined);
+  }
+  for (const f of [
+    () => lc.mlsParseKeyPackage(new Uint8Array()),
+    () => lc.mlsParseKeyPackage(flipLastByte(t.clients[1].keyPackages(1)[0])),
+    () => t.clients[0].join(enc.encode('not a welcome')),
+    () => lc.MlsGroup.import(lc.aeadGenerateKey(), new Uint8Array(40)),
+  ]) assert.throws(f, (e) => isLunecryptoError(e, 1));
+  for (const f of [
+    () => lc.MlsClient.generate(new Uint8Array()),
+    () => lc.MlsClient.generate(new Uint8Array(1025)),
+    () => t.clients[1].keyPackages(0),
+    () => t.clients[1].keyPackages(-1),
+    () => t.clients[1].keyPackages(1.5),
+    () => t.clients[1].keyPackages(NaN),
+    () => t.clients[1].keyPackagesForSuite(2, 1),
+    () => lc.MlsGroup.createForSuite(t.clients[1], 4),
+    () => lc.MlsGroup.createForSuite(t.clients[1], 65539),
+    () => a.remove([]),
+    () => a.remove([a.leafIndex()]),
+    () => a.remove([1.5]),
+    () => a.remove(['x']),
+    () => a.remove(5),
+    () => a.remove([99]),
+    () => lc.mlsMemberFingerprint(enc.encode('x'), new Uint8Array(5)) && a.discardStaged(),
+  ]) assert.throws(f, (e) => isLunecryptoError(e));
+  assert.throws(() => lc.mlsMemberFingerprint(enc.encode('x'), new Uint8Array(5)), (e) => isLunecryptoError(e, 1));
+  assert.throws(() => a.encrypt('text'), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => a.process([1, 2, 3]), (e) => isLunecryptoError(e, 3));
+  assert.throws(() => lc.MlsClient.generate('alice'), (e) => isLunecryptoError(e, 3));
+  // The original message still opens afterwards: no refused call changed the state.
+  assert.deepEqual(b.process(two).plaintext, enc.encode('secret two'));
+  mlsFree(t);
+});
+
+test('mls: inputs are copied and outputs are copies', () => {
+  const t = mlsTrio();
+  const [a, b] = t.groups;
+  const plaintext = enc.encode('copy me');
+  const message = a.encrypt(plaintext);
+  plaintext.fill(0xee);
+  const copy = message.slice();
+  const p = b.process(message);
+  message.fill(0xee);
+  assert.deepEqual(p.plaintext, enc.encode('copy me'));
+  p.plaintext.fill(0);
+  assert.deepEqual(b.process(a.encrypt(enc.encode('copy me'))).plaintext, enc.encode('copy me'));
+  assert.equal(copy.length > 0, true);
+  const id = a.groupId();
+  id.fill(0);
+  assert.notDeepEqual(a.groupId(), id);
+  const input = enc.encode('abc');
+  const fp = lc.mlsMemberFingerprint(input, new Uint8Array(32));
+  input.fill(0xee);
+  assert.deepEqual(lc.mlsMemberFingerprint(enc.encode('abc'), new Uint8Array(32)), fp);
+  mlsFree(t);
+});
+
+test('mls: a freed object throws on use and does not crash the process', () => {
+  const t = mlsTrio();
+  const [ga, gb] = t.groups;
+  const [alice, bob] = t.clients;
+  const key = lc.aeadGenerateKey();
+  const dave = lc.MlsClient.generate(enc.encode('dave'));
+  const out = ga.add([dave.keyPackages(1)[0]], [dave.fingerprint()]);
+  ga.confirmCommit();
+  const pending = dave.join(out.welcome);
+  ga.free();
+  bob.free();
+  pending.free();
+  // wasm-bindgen refuses a freed object with its own error (a null pointer), not a
+  // LunecryptoError; what matters is that every use throws and the process goes on.
+  const nullPointer = (e) => e instanceof Error && e.name === 'Error' && /null pointer/.test(e.message);
+  for (const f of [
+    () => ga.encrypt(enc.encode('x')),
+    () => ga.process(enc.encode('x')),
+    () => ga.members(),
+    () => ga.epoch(),
+    () => ga.groupId(),
+    () => ga.epochAuthenticator(),
+    () => ga.selfUpdate(),
+    () => ga.hasPendingCommit(),
+    () => ga.export(key),
+    () => ga.mergeStaged([]),
+    () => bob.identity(),
+    () => bob.fingerprint(),
+    () => bob.keyPackages(1),
+    () => bob.keyPackageCount(),
+    () => bob.join(enc.encode('x')),
+    () => bob.export(key),
+    () => lc.MlsGroup.create(bob),
+    () => pending.inviter(),
+    () => pending.members(),
+    () => pending.accept(dave, alice.fingerprint()),
+  ]) assert.throws(f, nullPointer);
+  for (const o of [ga, bob, pending]) assert.throws(() => o.free()); // a second free is refused, nothing worse
+  // The package still works afterwards.
+  assert.equal(gb.encrypt(enc.encode('still works')).length > 0, true);
+  freeAll(alice, key, dave, gb, t.clients[2], t.groups[2]);
+});
+
+test('mls: objects do not print their contents', () => {
+  const t = mlsTrio();
+  for (const o of [t.clients[0], t.groups[0]]) {
+    assert.deepEqual(Object.keys(o), ['__wbg_ptr']);
+    for (const text of [String(o), JSON.stringify(o), `${o}`]) assert.ok(!text.includes('alice'), text);
+  }
+  mlsFree(t);
+});
+
+/** A copy of `bytes` with the last byte's low bit flipped. */
+function flipLastByte(bytes) {
+  const out = bytes.slice();
+  out[out.length - 1] ^= 1;
+  return out;
+}
+
+test('mls: the recorded fixture imports, processes and continues (D97)', () => {
+  const f = JSON.parse(readFileSync(new URL('../../../crates/lunecrypto-testkit/goldens/mls_fixture_v1.json', import.meta.url), 'utf8'));
+  assert.equal(f.format, 'mls_fixture_v1');
+  assert.equal(f.suite, 3);
+  const key = lc.XChaCha20Poly1305Key.fromBytes(hexBytes(f.store_key));
+  const load = (name) => lc.MlsGroup.import(key, hexBytes(f[name]));
+  const bobClient = lc.MlsClient.import(key, hexBytes(f.bob_client_envelope));
+  assert.equal(hexOf(bobClient.fingerprint()), f.bob_fingerprint);
+  assert.equal(bobClient.keyPackageCount(), f.bob_key_packages_left);
+  const [alice, bob, carol] = ['alice_group_envelope', 'bob_group_envelope', 'carol_group_envelope'].map(load);
+  for (const g of [alice, bob, carol]) {
+    assert.equal(hexOf(g.groupId()), f.group_id);
+    assert.equal(hexOf(g.epochAuthenticator()), f.epoch1_authenticator);
+    assert.deepEqual([g.epoch(), g.suite(), g.isActive(), g.hasPendingCommit()], [1n, 3, true, false]);
+    assert.equal(g.members().length, 3);
+  }
+  assert.equal(carol.leafIndex(), f.carol_leaf_index);
+  const aliceMessage = hexBytes(f.alice_message);
+  const carolMessage = hexBytes(f.carol_message);
+  assert.equal(hexOf(bob.process(aliceMessage).plaintext), f.alice_message_plaintext);
+  assert.equal(hexOf(carol.process(aliceMessage).plaintext), f.alice_message_plaintext);
+  assert.equal(hexOf(alice.process(carolMessage).plaintext), f.carol_message_plaintext);
+  assert.throws(() => load('alice_group_envelope').process(aliceMessage), (e) => isLunecryptoError(e, 1));
+  // Carol's update: Alice and Bob merge it; Carol, restored with it pending, confirms it.
+  const update = hexBytes(f.update_commit);
+  for (const g of [load('alice_group_envelope'), load('bob_group_envelope')]) {
+    assert.equal(g.process(update).kind, 'commit');
+    g.mergeStaged([]);
+    assert.equal(hexOf(g.epochAuthenticator()), f.update_authenticator);
+    assert.equal(g.epoch(), 2n);
+    g.free();
+  }
+  const pendingCarol = load('carol_group_envelope_pending_update');
+  assert.equal(pendingCarol.hasPendingCommit(), true);
+  pendingCarol.confirmCommit();
+  assert.equal(hexOf(pendingCarol.epochAuthenticator()), f.update_authenticator);
+  freeAll(key, bobClient, alice, bob, carol, pendingCarol);
+});

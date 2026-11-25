@@ -6,10 +6,10 @@
 //! ```
 //!
 //! The header is the first 3 bytes; `enc` is the suite's encapsulated key
-//! ([`HpkeSuite::ENC_LEN`] bytes, 1120 for X-Wing); the HPKE ciphertext is the plaintext
+//! ([`HpkeSuite::ENC_LEN`](crate::hpke_suite::HpkeSuite::ENC_LEN) bytes, 1120 for X-Wing); the HPKE ciphertext is the plaintext
 //! plus a 16-byte tag. The header is authenticated as part of the AAD, so a version or
 //! suite swap fails the tag. The `info` label is fixed. The box is generic over
-//! [`HpkeSuite`], so a crate that sees only core can use it with an injected backend.
+//! [`SealedBoxSuite`], so a crate that sees only core can use it with an injected backend.
 //!
 //! Properties: anyone with the public key can seal, so a box does not authenticate its
 //! sender and is not a signature; the plaintext length is visible (the box is
@@ -18,7 +18,7 @@
 //! # When to use
 //!
 //! In a crate that sees only core and needs the sealed box with an injected
-//! [`HpkeSuite`] backend.
+//! [`SealedBoxSuite`] backend.
 //!
 //! # When not to use
 //!
@@ -36,7 +36,7 @@
 
 use alloc::vec::Vec;
 
-use crate::hpke_suite::HpkeSuite;
+use crate::hpke_suite::SealedBoxSuite;
 use crate::wire::FORMAT_V1;
 use crate::{Error, Rng, SecretVec};
 
@@ -77,12 +77,12 @@ const TAG_LEN: usize = 16;
 /// ```
 /// use lunecrypto_core::wire::{FORMAT_V1, SuiteId};
 ///
-/// // The header of the one suite (X-Wing, HKDF-SHA256, ChaCha20-Poly1305) is these bytes.
+/// // The header of the one sealed-box suite (X-Wing, HKDF-SHA256, ChaCha20-Poly1305).
 /// let [hi, lo] = SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305.to_be_bytes();
 /// assert_eq!([FORMAT_V1, hi, lo], [0x01, 0x00, 0x03]);
 /// ```
 #[must_use]
-pub const fn header<H: HpkeSuite>() -> [u8; HEADER_LEN] {
+pub const fn header<H: SealedBoxSuite>() -> [u8; HEADER_LEN] {
     let [hi, lo] = H::SUITE.to_be_bytes();
     [FORMAT_V1, hi, lo]
 }
@@ -100,7 +100,7 @@ pub const fn header<H: HpkeSuite>() -> [u8; HEADER_LEN] {
 /// assert_eq!(HEADER_LEN + XWingDecapsulationKey::CIPHERTEXT_LEN + 16, 1139);
 /// ```
 #[must_use]
-pub const fn overhead<H: HpkeSuite>() -> usize {
+pub const fn overhead<H: SealedBoxSuite>() -> usize {
     HEADER_LEN
         .saturating_add(H::ENC_LEN)
         .saturating_add(TAG_LEN)
@@ -149,7 +149,7 @@ fn box_aad(header: [u8; HEADER_LEN], aad: &[u8]) -> Vec<u8> {
 /// # Ok(())
 /// # }
 /// ```
-pub fn seal<H: HpkeSuite>(
+pub fn seal<H: SealedBoxSuite>(
     pk: &H::EncapsulationKey,
     plaintext: &[u8],
     aad: &[u8],
@@ -203,7 +203,7 @@ pub fn seal<H: HpkeSuite>(
 /// # Ok(())
 /// # }
 /// ```
-pub fn open<H: HpkeSuite>(
+pub fn open<H: SealedBoxSuite>(
     sk: &H::DecapsulationKey,
     sealed: &[u8],
     aad: &[u8],
@@ -229,10 +229,10 @@ mod tests {
     use core::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{HEADER_LEN, INFO_V1, header, open, overhead, seal};
-    use crate::hpke_suite::HpkeSuite;
     use crate::hpke_suite::fake::{
         DRAW_LEN, FailRng, Fake, Hooks, SeqRng, enc_of, key, public_of, seq_draw, tag,
     };
+    use crate::hpke_suite::{HpkeSuite, SealedBoxSuite};
     use crate::kex::KEX_INFO_V1;
     use crate::wire::SuiteId;
     use crate::{Error, PublicKeyBytes};
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(header::<F>(), [0x01, 0x00, 0x03]);
         assert_eq!(overhead::<F>(), 3 + 1120 + 16);
         assert_eq!(
-            <F as HpkeSuite>::SUITE,
+            <F as SealedBoxSuite>::SUITE,
             SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305
         );
     }

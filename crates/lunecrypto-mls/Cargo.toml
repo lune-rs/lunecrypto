@@ -1,0 +1,43 @@
+[package]
+name = "lunecrypto-mls"
+version = "0.0.0"
+description = "lunecrypto MLS: RFC 9420 groups through openmls over a provider built on lunecrypto's own primitives (M6, D14, D85)."
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+license.workspace = true
+
+# Depends on lunecrypto-core only (C1): a backend arrives as core-trait implementations from the
+# caller (`lunecrypto_core::MlsPrimitives`), and the facade alone picks one. openmls and
+# openmls_traits are named only in the private `openmls` module (boundaries.toml); the
+# features that may be on are checked against the `[[feature_rule]]` rows (D84): openmls
+# `js` on wasm32 only, openmls_traits none.
+[dependencies]
+lunecrypto-core.workspace = true
+openmls.workspace = true
+openmls_traits.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+subtle.workspace = true
+serde_json.workspace = true
+
+# openmls draws its randomness through getrandom, which on wasm32-unknown-unknown needs the
+# `js` feature (getrandom's browser backend, plus web-time for the clock). Same target gate as
+# the backend and the session crate.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+openmls = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+lunecrypto-testkit.workspace = true
+# The provider tests run over the real backend (`RustCryptoMls`); dev-only, so the library
+# still depends on core alone (as lunecrypto-session).
+lunecrypto-backend-rustcrypto.workspace = true
+
+# `upstream-harness` (D100): a non-default feature that makes the provider reachable for
+# `scripts/mls-upstream-check.sh`, outside the gate. It adds no dependency. No workspace crate
+# may enable it: `cargo xtask boundaries` fails if any workspace graph does. It gates the
+# module `openmls::upstream_harness` and its one root re-export, `HarnessProvider`.
+[features]
+upstream-harness = []
+
+[lints]
+workspace = true

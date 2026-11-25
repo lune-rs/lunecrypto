@@ -87,6 +87,34 @@ cover the rest.
 - **Check the sender after `accept`.** `Accepted::peer` is the identity key the initial message
   carried; compare its fingerprint with the identity you expect before you act on the plaintext.
 
+- **Never add, join or merge without fingerprints from your directory.** In `mls`, every trust
+  decision takes the out-of-band member fingerprint and the library compares it:
+  `TrustedKeyPackage::verify` (before `Group::add`), `PendingJoin::accept` (the inviter) and
+  `Group::merge_staged` (every member a commit adds or whose key it changes). Take the
+  fingerprints from a directory the delivery service cannot change, never from the key package,
+  Welcome or commit in front of you. A key package that parsed proves only that it is well
+  formed and signed by the key inside it.
+- **A joiner verifies the inviter, not the roster: check `members()` against your directory if
+  your app needs the whole roster verified.** `PendingJoin::members` lists every member before
+  `accept` and `Group::members` after it. The other members are on the inviter's word (the inviter
+  added them through its own `verify`); compare the fingerprints with your directory before
+  `accept` when that is not enough. The `create-group` examples do it in all four languages.
+- **Persist the Client after a join and the Group after every state change (a pending commit
+  included), before sending or using output.** That is every `add`, `remove`, `self_update`,
+  `confirm_commit`, `discard_commit`, `encrypt`, `process` and `merge_staged`, and a Client after
+  `key_packages` and after the join that spent a key package. Replace the stored envelope
+  atomically. An older export repeats message keys and brings back spent key packages.
+- **After a restart with a pending commit, ask your delivery service, then confirm or discard.**
+  `Group::has_pending_commit` says the commit made before the crash is unresolved. If the
+  delivery service accepted it for that epoch, `confirm_commit`; if another commit won, or nothing
+  was sent, `discard_commit` and process the winner. A staged incoming commit is not stored
+  (`export` refuses): process the same message again from the previous export.
+- **Have the delivery service order commits, and send a commit and its Welcome together.** Two
+  commits from one epoch conflict: the loser discards its own and processes the winner. If a
+  Welcome is lost, remove and re-add that member; the commit alone does not let anyone join.
+- **Keep one `Client` per device.** Each device has its own signing key and key packages; copying
+  one Client's export to a second device makes two members that spend the same key packages.
+
 - **Use each binding's own form of every rule, and read [bindings](bindings.md) first.** C, Go and
   TypeScript expose the same functions as Rust under their own names (`lc_aead_seal`, `aead.Seal`,
   `aeadSeal`); the do and never lists here hold in all of them. Import the header
@@ -118,7 +146,7 @@ cover the rest.
   The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
   the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
   proof of anything. For one message to a public key use `sealed`; `session` (PQXDH and the Double
-  Ratchet) gives an authenticated conversation, and MLS (M6) will add groups.
+  Ratchet) gives an authenticated conversation, and `mls` (RFC 9420) runs groups.
 - **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
   protocol name and version in it; the same context for two uses gives the same key derivation
   inputs.
@@ -159,6 +187,16 @@ cover the rest.
   crate checks its MAC over the fields it re-encodes, so two different byte strings can carry the
   same message. Use your own message ids, and `message_session_id` only to route an initial
   message to its session.
+- **Never reuse an export after a later change to a group or client.** An older group export
+  repeats message keys and an older client export resurrects spent key packages; keep the newest
+  envelope only, and never run two copies of one member's group side by side.
+- **Never compare MLS bytes, and never read an MLS message as an identifier.** Key packages,
+  commits, Welcomes, messages and envelopes depend on the clock and, on native targets, on thread
+  scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
+  fingerprints), not bytes. MLS here is X25519 and Ed25519 and is not post-quantum.
+- **Never discard a staged commit the delivery service ordered.** A member that discards a commit
+  the others merged falls out of step and can rejoin only through a new Welcome. A removed member
+  keeps everything it already had: removal protects later epochs only.
 - **Never branch on, print or retry on the cause of a `Rejected`, in any language.** A C status, a
   Go `*lunecrypto.Error` and a JavaScript `LunecryptoError` with `code` 1 carry no cause; do not
   look for one in the message or in timing, and do not retry with other inputs.

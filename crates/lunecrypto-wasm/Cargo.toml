@@ -11,7 +11,7 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-lunecrypto = { workspace = true, features = ["session"] }
+lunecrypto = { workspace = true, features = ["session", "mls"] }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 

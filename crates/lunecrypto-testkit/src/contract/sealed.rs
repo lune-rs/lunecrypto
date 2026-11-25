@@ -1,6 +1,7 @@
-//! The HPKE contract suite: the SPI (`HpkeSuite`) and the sealed box v1 over it.
+//! The HPKE contract suite: the SPI (`HpkeSuite`) and the sealed box v1 over it, for a
+//! sealed-box suite (`SealedBoxSuite`).
 
-use lunecrypto_core::hpke_suite::{HpkeSuite, MAX_INFO_LEN};
+use lunecrypto_core::hpke_suite::{MAX_INFO_LEN, SealedBoxSuite};
 use lunecrypto_core::kem::KemKey;
 use lunecrypto_core::sealed_box::{self, HEADER_LEN};
 use lunecrypto_core::{Error, PublicKeyBytes};
@@ -32,7 +33,7 @@ const INFO: &[u8] = b"contract suite info";
 /// # Errors
 ///
 /// A message naming the first failed check.
-pub fn sealed<H: HpkeSuite>(make_key: fn(u8) -> H::DecapsulationKey) -> Result<(), String> {
+pub fn sealed<H: SealedBoxSuite>(make_key: fn(u8) -> H::DecapsulationKey) -> Result<(), String> {
     let key = make_key(1);
     let other = make_key(2);
     let pk = H::encapsulation_key(&key);
@@ -53,7 +54,7 @@ pub fn sealed<H: HpkeSuite>(make_key: fn(u8) -> H::DecapsulationKey) -> Result<(
     Ok(())
 }
 
-fn round_trips<H: HpkeSuite>(
+fn round_trips<H: SealedBoxSuite>(
     key: &H::DecapsulationKey,
     pk: &H::EncapsulationKey,
 ) -> Result<(), String> {
@@ -79,7 +80,7 @@ fn round_trips<H: HpkeSuite>(
     Ok(())
 }
 
-fn box_rejections<H: HpkeSuite>(
+fn box_rejections<H: SealedBoxSuite>(
     key: &H::DecapsulationKey,
     other: &H::DecapsulationKey,
     pk: &H::EncapsulationKey,
@@ -165,7 +166,7 @@ fn box_rejections<H: HpkeSuite>(
     Ok(())
 }
 
-fn invalid_key_and_rng<H: HpkeSuite>(
+fn invalid_key_and_rng<H: SealedBoxSuite>(
     pk: &H::EncapsulationKey,
     invalid: &H::EncapsulationKey,
 ) -> Result<(), String> {
@@ -211,7 +212,7 @@ fn invalid_key_and_rng<H: HpkeSuite>(
     Ok(())
 }
 
-fn determinism<H: HpkeSuite>(pk: &H::EncapsulationKey) -> Result<(), String> {
+fn determinism<H: SealedBoxSuite>(pk: &H::EncapsulationKey) -> Result<(), String> {
     let seal_with = |seed: u8| {
         sealed_box::seal::<H>(pk, b"same message", b"aad", &mut FixedRng::new([seed; 32]))
             .map_err(|e| e.to_string())
@@ -228,7 +229,7 @@ fn determinism<H: HpkeSuite>(pk: &H::EncapsulationKey) -> Result<(), String> {
     Ok(())
 }
 
-fn exports<H: HpkeSuite>(
+fn exports<H: SealedBoxSuite>(
     key: &H::DecapsulationKey,
     other: &H::DecapsulationKey,
     pk: &H::EncapsulationKey,
@@ -281,7 +282,7 @@ fn exports<H: HpkeSuite>(
     Ok(())
 }
 
-fn info_limits<H: HpkeSuite>(
+fn info_limits<H: SealedBoxSuite>(
     key: &H::DecapsulationKey,
     pk: &H::EncapsulationKey,
 ) -> Result<(), String> {

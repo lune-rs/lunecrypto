@@ -33,6 +33,8 @@
 #![no_std]
 extern crate alloc;
 
+use lunecrypto_core::MlsPrimitives;
+
 mod aead;
 mod hash;
 mod kdf;
@@ -44,8 +46,8 @@ mod rng;
 mod sealed;
 mod sign;
 
-pub use aead::aes256gcm::Aes256Gcm;
-pub use aead::xchacha20poly1305::XChaCha20Poly1305;
+pub use aead::aes256gcm::{Aes128Gcm, Aes256Gcm};
+pub use aead::xchacha20poly1305::{ChaCha20Poly1305, XChaCha20Poly1305};
 pub use hash::blake3_256::Blake3;
 pub use hash::sha2_family::{Sha256, Sha512};
 pub use hash::sha3_256::Sha3_256;
@@ -56,6 +58,46 @@ pub use kex::x25519::X25519;
 pub use mac::hmac_sha256::HmacSha256;
 pub use password::argon2id::Argon2id;
 pub use rng::os::OsRng;
-pub use sealed::hpke_xwing::XWingHkdfSha256ChaCha20Poly1305;
+pub use sealed::hpke_xwing::{
+    DhKemX25519HkdfSha256Aes128Gcm, DhKemX25519HkdfSha256ChaCha20Poly1305,
+    XWingHkdfSha256ChaCha20Poly1305,
+};
 pub use sign::ed25519::Ed25519;
 pub use sign::mldsa::{MlDsa65, MlDsa87};
+
+/// The MLS primitive bundle of this backend (D100): the core [`MlsPrimitives`] over this
+/// crate's own types, for MLS cipher suites `0x0001` and `0x0003`.
+///
+/// Names no vendor crate, only the adapters above. The facade's `mls` module and the
+/// upstream conformance harness instantiate the MLS provider with it.
+///
+/// # Security
+///
+/// Every primitive in the bundle is hazmat (caller nonces, raw HPKE). Applications use
+/// `lunecrypto::mls`, which picks this bundle.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_backend_rustcrypto::RustCryptoMls;
+/// use lunecrypto_core::MlsPrimitives;
+/// use lunecrypto_core::hash::Hash;
+///
+/// fn digest<P: MlsPrimitives>(data: &[u8]) -> [u8; 32] {
+///     P::Sha256::digest(data)
+/// }
+/// assert_eq!(digest::<RustCryptoMls>(b"abc"), lunecrypto::hash::digest(b"abc"));
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct RustCryptoMls;
+
+impl MlsPrimitives for RustCryptoMls {
+    type Sha256 = Sha256;
+    type HmacSha256 = HmacSha256;
+    type HkdfSha256 = HkdfSha256;
+    type ChaCha20Poly1305 = ChaCha20Poly1305;
+    type Aes128Gcm = Aes128Gcm;
+    type HpkeX25519ChaCha20Poly1305 = DhKemX25519HkdfSha256ChaCha20Poly1305;
+    type HpkeX25519Aes128Gcm = DhKemX25519HkdfSha256Aes128Gcm;
+    type Ed25519 = Ed25519;
+}

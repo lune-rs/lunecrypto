@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import init, * as lc from 'lunecrypto';
 
-import { caseLines, isSessionOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
+import { caseLines, isMlsOp, isSessionOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
 
 await init();
 
@@ -28,7 +28,7 @@ test('every case of the vector file passes, and every case ran', () => {
 });
 
 test('every op of the file has a handler and every handler has a case', () => {
-  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op));
+  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op) && !isMlsOp(op));
   const seen = new Set(lines.map((line) => line.split(' ', 1)[0]));
   assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
   assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
@@ -95,6 +95,8 @@ test('every op of the session file has a handler and every session handler has a
   // The primitives file has no session op and the session file has no primitive op.
   assert.deepEqual(lines.filter((line) => isSessionOp(line.split(' ', 1)[0])), []);
   assert.deepEqual(sessionLines.filter((line) => !isSessionOp(line.split(' ', 1)[0])), []);
+  assert.deepEqual(lines.filter((line) => isMlsOp(line.split(' ', 1)[0])), []);
+  assert.deepEqual(sessionLines.filter((line) => isMlsOp(line.split(' ', 1)[0])), []);
 });
 
 test('the runner refuses a corrupted expectation of each kind of session op', () => {
@@ -113,6 +115,62 @@ test('the runner refuses a corrupted expectation of each kind of session op', ()
     assert.throws(() => runLine(ops, [...tokens.slice(0, -1), '00', tokens.at(-1)].join(' ')), undefined, `${prefix}: an extra argument was accepted`);
   }
   const refused = sessionLines.find((l) => l.startsWith('session_decrypt ') && l.endsWith(' ERR:1'));
+  assert.ok(refused);
+  const tokens = refused.split(' ');
+  tokens[tokens.length - 1] = '00';
+  assert.throws(() => runLine(ops, tokens.join(' ')), undefined, 'a refused message was accepted as a success');
+});
+
+// ---------------------------------------------------------------------------------------
+// The MLS vector file (D97)
+// ---------------------------------------------------------------------------------------
+
+const mlsFile = new URL('../../../crates/lunecrypto-testkit/goldens/mls_cross_language_v1.txt', import.meta.url);
+const mlsText = readFileSync(mlsFile, 'utf8');
+const mlsLines = caseLines(mlsText);
+
+test('every case of the MLS vector file passes, and every case ran', () => {
+  assert.ok(mlsLines.length > 0);
+  const { ran, total, failures } = runVectors(lc, mlsText);
+  assert.deepEqual(failures, []);
+  assert.equal(total, mlsLines.length);
+  assert.equal(ran, mlsLines.length);
+  console.log(`mls cases: ${ran}`);
+});
+
+test('every op of the MLS file has a handler and every MLS handler has a case', () => {
+  const ops = Object.keys(operations(lc)).filter(isMlsOp);
+  const seen = new Set(mlsLines.map((line) => line.split(' ', 1)[0]));
+  assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
+  assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
+  assert.equal(ops.length, 4);
+  assert.deepEqual(mlsLines.filter((line) => !isMlsOp(line.split(' ', 1)[0])), []);
+});
+
+test('the runner refuses a corrupted expectation of each kind of MLS op', () => {
+  const ops = operations(lc);
+  // The key package lines of the file are refused mutations (the fixture's own key package
+  // expires 84 days after it was recorded), so a refusal is the good case there.
+  const refusing = new Set(['mls_key_package_info ']);
+  for (const prefix of ['mls_member_fingerprint ', 'mls_key_package_info ', 'mls_group_process ', 'rt_mls ']) {
+    const good = mlsLines.find((l) => l.startsWith(prefix) && / ERR:\d+$/.test(l) === refusing.has(prefix));
+    assert.ok(good, prefix);
+    runLine(ops, good);
+    const tokens = good.split(' ');
+    const withLast = (last) => [...tokens.slice(0, -1), last].join(' ');
+    assert.throws(() => runLine(ops, good.replace(prefix.trim(), `${prefix.trim()}x`)), undefined, `${prefix}: an unknown op was accepted`);
+    assert.throws(() => runLine(ops, prefix.trim()), undefined, `${prefix}: a short line was accepted`);
+    assert.throws(() => runLine(ops, [...tokens.slice(0, -1), '00', tokens.at(-1)].join(' ')), undefined, `${prefix}: an extra argument was accepted`);
+    if (refusing.has(prefix)) {
+      assert.throws(() => runLine(ops, withLast('aa'.repeat(32))), undefined, `${prefix}: a refusal was accepted as a success`);
+    } else if (prefix === 'rt_mls ') {
+      assert.throws(() => runLine(ops, withLast('ERR:1')), undefined, `${prefix}: a round trip was accepted as an error`);
+    } else {
+      assert.throws(() => runLine(ops, withLast('aa')), undefined, `${prefix}: a wrong expectation was accepted`);
+      assert.throws(() => runLine(ops, withLast('ERR:1')), undefined, `${prefix}: a success was accepted as an error`);
+    }
+  }
+  const refused = mlsLines.find((l) => l.startsWith('mls_group_process ') && l.endsWith(' ERR:1'));
   assert.ok(refused);
   const tokens = refused.split(' ');
   tokens[tokens.length - 1] = '00';

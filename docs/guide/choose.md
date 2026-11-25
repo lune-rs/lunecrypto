@@ -376,6 +376,68 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/store-sessions/go/main.go`](../../examples/store-sessions/go/main.go)
 - **Example (TypeScript):** [`examples/store-sessions/ts/main.ts`](../../examples/store-sessions/ts/main.ts)
 
+<a id="create-group"></a>
+
+## Create an end-to-end encrypted group and add members
+
+- **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519 and is not post-quantum), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Items:**
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
+  - `lunecrypto::mls::PendingJoin`
+  - `lunecrypto::mls::KeyPackageInfo`
+  - `lunecrypto::mls::TrustedKeyPackage`
+  - `lunecrypto::mls::Member`
+  - `lunecrypto::mls::Outgoing`
+  - `lunecrypto::mls::Suite`
+  - `lunecrypto::mls::member_fingerprint`
+  - `lunecrypto::mls::parse_key_package`
+- **C:** `LC_MLS_FINGERPRINT_LEN`, `LC_MLS_SIGNATURE_KEY_LEN`, `LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519`, `LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519`, `lc_mls_client_fingerprint`, `lc_mls_client_forget_key_packages_before`, `lc_mls_client_free`, `lc_mls_client_generate`, `lc_mls_client_identity`, `lc_mls_client_join`, `lc_mls_client_key_package_count`, `lc_mls_client_key_packages`, `lc_mls_client_key_packages_for_suite`, `lc_mls_client_output`, `lc_mls_client_output_count`, `lc_mls_client_t`, `lc_mls_group_add`, `lc_mls_group_confirm_commit`, `lc_mls_group_create`, `lc_mls_group_create_for_suite`, `lc_mls_group_free`, `lc_mls_group_output`, `lc_mls_group_output_count`, `lc_mls_group_t`, `lc_mls_key_package_identity`, `lc_mls_key_package_info_t`, `lc_mls_member_fingerprint`, `lc_mls_member_t`, `lc_mls_parse_key_package`, `lc_mls_pending_join_accept`, `lc_mls_pending_join_free`, `lc_mls_pending_join_inviter`, `lc_mls_pending_join_inviter_identity`, `lc_mls_pending_join_member`, `lc_mls_pending_join_member_count`, `lc_mls_pending_join_member_identity`, `lc_mls_pending_join_t`, `lc_mls_suite_t`
+- **Go:** `mls.Client`, `mls.CreateGroup`, `mls.CreateGroupForSuite`, `mls.FingerprintLen`, `mls.GenerateClient`, `mls.Group`, `mls.KeyPackageInfo`, `mls.Member`, `mls.MemberFingerprint`, `mls.Outgoing`, `mls.ParseKeyPackage`, `mls.PendingJoin`, `mls.SignatureKeyLen`, `mls.Suite`, `mls.SuiteAES128GCM`, `mls.SuiteChaCha20Poly1305`, `mls.TrustedKeyPackage`, `mls.VerifyKeyPackage`
+- **TypeScript:** `MlsClient`, `MlsGroup`, `MlsKeyPackageInfo`, `MlsMember`, `MlsOutgoing`, `MlsPendingJoin`, `mlsMemberFingerprint`, `mlsParseKeyPackage`
+- **Example:** [`examples/create-group/rust/main.rs`](../../examples/create-group/rust/main.rs)
+- **Example (C):** [`examples/create-group/c/main.c`](../../examples/create-group/c/main.c)
+- **Example (Go):** [`examples/create-group/go/main.go`](../../examples/create-group/go/main.go)
+- **Example (TypeScript):** [`examples/create-group/ts/main.ts`](../../examples/create-group/ts/main.ts)
+
+<a id="group-messages"></a>
+
+## Send, receive and change an end-to-end encrypted group
+
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`.
+- **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
+- **Items:**
+  - `lunecrypto::mls::Group`
+  - `lunecrypto::mls::Processed`
+  - `lunecrypto::mls::CommitView`
+  - `lunecrypto::mls::Member`
+  - `lunecrypto::mls::Outgoing`
+- **C:** `LC_MLS_PROCESSED_APPLICATION`, `LC_MLS_PROCESSED_COMMIT`, `LC_MLS_PROCESSED_PROPOSAL`, `LC_MLS_STAGED_ADDED`, `LC_MLS_STAGED_CHANGED`, `LC_MLS_STAGED_REMOVED`, `lc_mls_group_add`, `lc_mls_group_confirm_commit`, `lc_mls_group_discard_commit`, `lc_mls_group_discard_staged`, `lc_mls_group_encrypt`, `lc_mls_group_epoch`, `lc_mls_group_epoch_authenticator`, `lc_mls_group_group_id`, `lc_mls_group_has_pending_commit`, `lc_mls_group_has_staged_commit`, `lc_mls_group_is_active`, `lc_mls_group_leaf_index`, `lc_mls_group_member`, `lc_mls_group_member_count`, `lc_mls_group_member_identity`, `lc_mls_group_merge_staged`, `lc_mls_group_output`, `lc_mls_group_output_count`, `lc_mls_group_process`, `lc_mls_group_remove`, `lc_mls_group_self_update`, `lc_mls_group_sender`, `lc_mls_group_sender_identity`, `lc_mls_group_staged_count`, `lc_mls_group_staged_member`, `lc_mls_group_staged_member_identity`, `lc_mls_group_staged_removes_self`, `lc_mls_group_suite`, `lc_mls_group_t`, `lc_mls_member_t`, `lc_mls_processed_t`
+- **Go:** `mls.CommitView`, `mls.Group`, `mls.Member`, `mls.Outgoing`, `mls.Processed`, `mls.ProcessedApplication`, `mls.ProcessedCommit`, `mls.ProcessedKind`, `mls.ProcessedProposal`
+- **TypeScript:** `MlsCommitView`, `MlsGroup`, `MlsMember`, `MlsOutgoing`, `MlsProcessed`
+- **Example:** [`examples/group-messages/rust/main.rs`](../../examples/group-messages/rust/main.rs)
+- **Example (C):** [`examples/group-messages/c/main.c`](../../examples/group-messages/c/main.c)
+- **Example (Go):** [`examples/group-messages/go/main.go`](../../examples/group-messages/go/main.go)
+- **Example (TypeScript):** [`examples/group-messages/ts/main.ts`](../../examples/group-messages/ts/main.ts)
+
+<a id="store-groups"></a>
+
+## Store clients and groups between runs, and recover from a crash
+
+- **Use when:** A process restarts and must continue its groups: export the client and each group as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically after every call that changes state, before acting on its output, and store a commit's state before sending the commit; on reload `has_pending_commit` says the commit is unresolved. Feature `mls`.
+- **Do not use when:** You want the envelope readable by anyone but the key holder, or you would keep several copies of one member's group: restoring an older copy repeats message keys and resurrects spent key packages. The storage key is not managed here. An incoming commit that is staged is not stored: export refuses until it is merged or discarded.
+- **Items:**
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
+- **C:** `lc_mls_client_export`, `lc_mls_client_import`, `lc_mls_client_t`, `lc_mls_group_export`, `lc_mls_group_has_pending_commit`, `lc_mls_group_import`, `lc_mls_group_t`
+- **Go:** `mls.Client`, `mls.Group`, `mls.ImportClient`, `mls.ImportGroup`
+- **TypeScript:** `MlsClient`, `MlsGroup`
+- **Example:** [`examples/store-groups/rust/main.rs`](../../examples/store-groups/rust/main.rs)
+- **Example (C):** [`examples/store-groups/c/main.c`](../../examples/store-groups/c/main.c)
+- **Example (Go):** [`examples/store-groups/go/main.go`](../../examples/store-groups/go/main.go)
+- **Example (TypeScript):** [`examples/store-groups/ts/main.ts`](../../examples/store-groups/ts/main.ts)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -417,6 +479,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>

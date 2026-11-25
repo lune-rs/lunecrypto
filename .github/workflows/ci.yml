@@ -31,3 +31,21 @@ jobs:
         working-directory: bindings/js
       - uses: Swatinem/rust-cache@v2
       - run: scripts/gate.sh
+  # openmls's whole test suite and a two-provider interop run against lunecrypto's MLS provider
+  # (D96). It needs the network (a GitHub clone and crates.io), so it is a job of its own and the
+  # gate above stays offline.
+  mls-upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90   # an assumption until M6 step 11 records the real duration
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install   # the toolchain rust-toolchain.toml names: the script calls `cargo +<channel>` from a cache dir outside the repo
+      - name: scripts/mls-upstream-check.sh
+        run: |
+          rc=0
+          scripts/mls-upstream-check.sh --cache "${{ runner.temp }}/mls-upstream" || rc=$?
+          case "$rc" in
+            0) ;;
+            2) echo "::error::mls-upstream: UPSTREAM-RED (exit 2): openmls's own tests fail against its stock provider too"; exit 2 ;;
+            *) echo "::error::mls-upstream: FAILED (exit $rc): lunecrypto's provider or the harness"; exit "$rc" ;;
+          esac

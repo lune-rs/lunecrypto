@@ -3,8 +3,12 @@
  * every output that must stay untouched, the two-output shape, the caller-sized shape and
  * the PHC shape. For sessions: the handle rules (D76 H1-H4: the out-pointer untouched on
  * failure, NULL frees), the bounded outputs (B3'), and accept leaving the account unchanged
- * on failure (equal account exports, opened with lc_aead_open). The Rust-side tests cover every function; this file covers a
- * representative set from the language the ABI is for.
+ * on failure (equal account exports, opened with lc_aead_open). For MLS (D92): the outbox
+ * (exact B3 reads, a retry returns the same bytes, replaced by the next producing call, kept
+ * by a failed one), the member and staged-commit views, the trust gates leaving state
+ * unchanged on refusal, and the crash-recovery path (export with a pending commit, free,
+ * import, has_pending_commit, confirm). The Rust-side tests cover every function; this file
+ * covers a representative set from the language the ABI is for.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -731,6 +735,325 @@ static void test_session(void) {
     lc_session_account_free(bob);
 }
 
+/* ---- MLS (D92) ----------------------------------------------------------------------- */
+
+#define SENTINEL_MLS_CLIENT ((lc_mls_client_t *)(void *)&sentinel_target)
+#define SENTINEL_MLS_GROUP ((lc_mls_group_t *)(void *)&sentinel_target)
+#define SENTINEL_MLS_PENDING ((lc_mls_pending_join_t *)(void *)&sentinel_target)
+
+/* The inner state of an MLS envelope (header(4) || AEAD box with aad = header), opened with
+ * the store key. `client` or `group` names the handle (the other is NULL). Returns a
+ * malloc'd buffer (caller frees) or NULL. */
+static uint8_t *mls_state(const lc_mls_client_t *client, const lc_mls_group_t *group,
+                          size_t *state_len) {
+    lc_aead_key_t key;
+    uint8_t *env, *state;
+    size_t env_len = 0, cap;
+    int s;
+    memcpy(key.bytes, store_key_bytes, sizeof key.bytes);
+    s = client != NULL ? lc_mls_client_export(client, &key, NULL, &env_len)
+                       : lc_mls_group_export(group, &key, NULL, &env_len);
+    if (st(s) != LC_ERROR_INVALID_PARAMETER || env_len < 4 + LC_AEAD_OVERHEAD) {
+        CHECK(0);
+        return NULL;
+    }
+    cap = env_len;
+    env = malloc(cap);
+    state = malloc(cap);
+    if (env == NULL || state == NULL) {
+        free(env);
+        free(state);
+        CHECK(0);
+        return NULL;
+    }
+    s = client != NULL ? lc_mls_client_export(client, &key, env, &env_len)
+                       : lc_mls_group_export(group, &key, env, &env_len);
+    CHECK(st(s) == LC_OK && env_len == cap);
+    *state_len = cap;
+    CHECK(st(lc_aead_open(&key, env + 4, env_len - 4, env, 4, state, state_len)) == LC_OK);
+    free(env);
+    return state;
+}
+
+static int mls_same_state(const lc_mls_client_t *client, const lc_mls_group_t *group,
+                          const uint8_t *state, size_t state_len) {
+    size_t now_len = 0;
+    uint8_t *now = mls_state(client, group, &now_len);
+    int same = now != NULL && now_len == state_len && memcmp(now, state, state_len) == 0;
+    free(now);
+    return same;
+}
+
+/* Reads output `i` of a client (group NULL) or a group through the full B3 protocol: a size
+ * query, a short buffer that stays untouched, the exact buffer, then a second read that must
+ * return the same bytes. Returns a malloc'd copy (caller frees) or NULL. */
+static uint8_t *mls_output(const lc_mls_client_t *client, const lc_mls_group_t *group, size_t i,
+                           size_t *out_len) {
+    size_t len = 0, again_len;
+    uint8_t *out, *again;
+    int s = client != NULL ? lc_mls_client_output(client, i, NULL, &len)
+                           : lc_mls_group_output(group, i, NULL, &len);
+    if (st(s) != LC_ERROR_INVALID_PARAMETER || len == 0) {
+        CHECK(0);
+        return NULL;
+    }
+    out = malloc(len);
+    again = malloc(len);
+    if (out == NULL || again == NULL) {
+        free(out);
+        free(again);
+        CHECK(0);
+        return NULL;
+    }
+    memset(out, CANARY, len);
+    *out_len = len - 1;
+    s = client != NULL ? lc_mls_client_output(client, i, out, out_len)
+                       : lc_mls_group_output(group, i, out, out_len);
+    CHECK(st(s) == LC_ERROR_INVALID_PARAMETER && *out_len == len && all_canary(out, len));
+    *out_len = len;
+    s = client != NULL ? lc_mls_client_output(client, i, out, out_len)
+                       : lc_mls_group_output(group, i, out, out_len);
+    CHECK(st(s) == LC_OK && *out_len == len);
+    again_len = len;
+    s = client != NULL ? lc_mls_client_output(client, i, again, &again_len)
+                       : lc_mls_group_output(group, i, again, &again_len);
+    CHECK(st(s) == LC_OK && again_len == len && memcmp(out, again, len) == 0);
+    free(again);
+    return out;
+}
+
+static size_t mls_count(const lc_mls_client_t *client, const lc_mls_group_t *group) {
+    size_t n = 99;
+    int s = client != NULL ? lc_mls_client_output_count(client, &n)
+                           : lc_mls_group_output_count(group, &n);
+    CHECK(st(s) == LC_OK);
+    return n;
+}
+
+static void test_mls(void) {
+    lc_mls_client_t *alice = NULL, *bob = NULL, *carol = NULL, *slot = SENTINEL_MLS_CLIENT;
+    lc_mls_group_t *ga = NULL, *gb = NULL, *gslot = SENTINEL_MLS_GROUP, *restored = NULL;
+    lc_mls_pending_join_t *pending = SENTINEL_MLS_PENDING;
+    lc_mls_key_package_info_t info;
+    lc_mls_member_t member;
+    lc_mls_processed_t kind = 0xA5A5;
+    lc_aead_key_t key;
+    uint8_t alice_fp[32], bob_fp[32], carol_fp[32], wrong[1][32], ident[16];
+    uint8_t *bob_kp = NULL, *carol_kp = NULL, *commit = NULL, *welcome = NULL, *msg = NULL;
+    uint8_t *pt = NULL, *state = NULL, *env = NULL;
+    size_t bob_kp_len = 0, carol_kp_len = 0, commit_len = 0, welcome_len = 0, msg_len = 0;
+    size_t pt_len = 0, state_len = 0, env_len = 0, n = 0, len;
+    const uint8_t *kps[1];
+    size_t kp_lens[1];
+    uint64_t epoch = 0;
+    bool flag = false;
+
+    memcpy(key.bytes, store_key_bytes, sizeof key.bytes);
+    memset(wrong, 7, sizeof wrong);
+    /* H2 and H1. */
+    lc_mls_client_free(NULL);
+    lc_mls_group_free(NULL);
+    lc_mls_pending_join_free(NULL);
+    CHECK(st(lc_mls_client_generate((const uint8_t *)"a", 1, NULL)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(st(lc_mls_client_generate(NULL, 0, &slot)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(slot == SENTINEL_MLS_CLIENT);
+    CHECK(st(lc_mls_client_generate((const uint8_t *)"alice", 5, &alice)) == LC_OK);
+    CHECK(st(lc_mls_client_generate((const uint8_t *)"bob", 3, &bob)) == LC_OK);
+    CHECK(st(lc_mls_client_generate((const uint8_t *)"carol", 5, &carol)) == LC_OK);
+    if (alice == NULL || bob == NULL || carol == NULL) {
+        CHECK(0);
+        goto done;
+    }
+    CHECK(st(lc_mls_client_fingerprint(alice, &alice_fp)) == LC_OK);
+    CHECK(st(lc_mls_client_fingerprint(bob, &bob_fp)) == LC_OK);
+    CHECK(st(lc_mls_client_fingerprint(carol, &carol_fp)) == LC_OK);
+    len = sizeof ident;
+    CHECK(st(lc_mls_client_identity(alice, ident, &len)) == LC_OK && len == 5 &&
+          memcmp(ident, "alice", 5) == 0);
+
+    /* Key packages land in the outbox; a failed call keeps it; the next one replaces it. */
+    CHECK(mls_count(bob, NULL) == 0);
+    CHECK(st(lc_mls_client_key_packages(bob, 1)) == LC_OK && mls_count(bob, NULL) == 1);
+    bob_kp = mls_output(bob, NULL, 0, &bob_kp_len);
+    CHECK(st(lc_mls_client_key_packages(bob, 0)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(st(lc_mls_client_key_packages_for_suite(bob, 2, 1)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(mls_count(bob, NULL) == 1);
+    len = 4;
+    memset(ident, CANARY, sizeof ident);
+    CHECK(st(lc_mls_client_output(bob, 1, ident, &len)) == LC_ERROR_INVALID_PARAMETER &&
+          len == 0 && all_canary(ident, sizeof ident));
+    CHECK(st(lc_mls_client_key_packages(carol, 1)) == LC_OK);
+    carol_kp = mls_output(carol, NULL, 0, &carol_kp_len);
+    if (bob_kp == NULL || carol_kp == NULL) {
+        goto done;
+    }
+    CHECK(st(lc_mls_parse_key_package(bob_kp, bob_kp_len, &info)) == LC_OK &&
+          memcmp(info.fingerprint, bob_fp, 32) == 0 &&
+          info.suite == LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519);
+    len = sizeof ident;
+    CHECK(st(lc_mls_key_package_identity(bob_kp, bob_kp_len, ident, &len)) == LC_OK &&
+          len == 3 && memcmp(ident, "bob", 3) == 0);
+
+    /* Add: a wrong fingerprint is refused and changes neither the group nor its outbox. */
+    CHECK(st(lc_mls_group_create_for_suite(alice, 2, &gslot)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(gslot == SENTINEL_MLS_GROUP);
+    CHECK(st(lc_mls_group_create(alice, &ga)) == LC_OK && ga != NULL);
+    if (ga == NULL) {
+        goto done;
+    }
+    state = mls_state(NULL, ga, &state_len);
+    kps[0] = bob_kp;
+    kp_lens[0] = bob_kp_len;
+    CHECK(st(lc_mls_group_add(ga, kps, kp_lens, (const uint8_t(*)[32])wrong, 1)) ==
+          LC_ERROR_REJECTED);
+    CHECK(st(lc_mls_group_add(ga, NULL, NULL, NULL, 1)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(state != NULL && mls_same_state(NULL, ga, state, state_len));
+    CHECK(mls_count(NULL, ga) == 0);
+    free(state);
+    state = NULL;
+    CHECK(st(lc_mls_group_add(ga, kps, kp_lens, (const uint8_t(*)[32])&bob_fp, 1)) == LC_OK);
+    CHECK(mls_count(NULL, ga) == 2);
+    commit = mls_output(NULL, ga, 0, &commit_len);
+    welcome = mls_output(NULL, ga, 1, &welcome_len);
+    CHECK(st(lc_mls_group_has_pending_commit(ga, &flag)) == LC_OK && flag);
+    CHECK(st(lc_mls_group_confirm_commit(ga)) == LC_OK);
+    free(commit);
+    commit = NULL;
+    if (welcome == NULL) {
+        goto done;
+    }
+
+    /* Join: the pending join's views, then accept with a wrong inviter (refused, Bob's state
+     * unchanged, the group slot untouched) and the right one. */
+    CHECK(st(lc_mls_client_join(bob, welcome, welcome_len - 1, &pending)) == LC_ERROR_REJECTED);
+    CHECK(pending == SENTINEL_MLS_PENDING);
+    CHECK(st(lc_mls_client_join(bob, welcome, welcome_len, &pending)) == LC_OK);
+    if (pending == SENTINEL_MLS_PENDING || pending == NULL) {
+        pending = NULL;
+        goto done;
+    }
+    CHECK(st(lc_mls_pending_join_inviter(pending, &member)) == LC_OK &&
+          memcmp(member.fingerprint, alice_fp, 32) == 0);
+    len = sizeof ident;
+    CHECK(st(lc_mls_pending_join_inviter_identity(pending, ident, &len)) == LC_OK && len == 5);
+    CHECK(st(lc_mls_pending_join_member_count(pending, &n)) == LC_OK && n == 2);
+    CHECK(st(lc_mls_pending_join_member(pending, 2, &member)) == LC_ERROR_INVALID_PARAMETER);
+    state = mls_state(bob, NULL, &state_len);
+    CHECK(st(lc_mls_pending_join_accept(pending, bob, (const uint8_t(*)[32])wrong, &gslot)) ==
+          LC_ERROR_REJECTED);
+    CHECK(gslot == SENTINEL_MLS_GROUP);
+    CHECK(state != NULL && mls_same_state(bob, NULL, state, state_len));
+    CHECK(st(lc_mls_pending_join_accept(pending, bob, (const uint8_t(*)[32])&alice_fp, &gb)) ==
+          LC_OK);
+    CHECK(state != NULL && !mls_same_state(bob, NULL, state, state_len));
+    free(state);
+    state = NULL;
+    lc_mls_pending_join_free(pending);
+    pending = NULL;
+    if (gb == NULL) {
+        goto done;
+    }
+
+    /* Messages: the plaintext and the sender come from Bob's outbox. */
+    CHECK(st(lc_mls_group_encrypt(ga, (const uint8_t *)"hello bob", 9)) == LC_OK);
+    msg = mls_output(NULL, ga, 0, &msg_len);
+    if (msg == NULL) {
+        goto done;
+    }
+    msg[msg_len - 1] ^= 1;
+    CHECK(st(lc_mls_group_process(gb, msg, msg_len, &kind)) == LC_ERROR_REJECTED && kind == 0xA5A5);
+    msg[msg_len - 1] ^= 1;
+    CHECK(st(lc_mls_group_process(gb, msg, msg_len, &kind)) == LC_OK &&
+          kind == LC_MLS_PROCESSED_APPLICATION);
+    pt = mls_output(NULL, gb, 0, &pt_len);
+    CHECK(pt != NULL && pt_len == 9 && memcmp(pt, "hello bob", 9) == 0);
+    CHECK(st(lc_mls_group_sender(gb, &member)) == LC_OK && member.leaf_index == 0 &&
+          memcmp(member.fingerprint, alice_fp, 32) == 0);
+
+    /* A staged add: its view, a refused merge (Rejected, still staged), the right merge. */
+    kps[0] = carol_kp;
+    kp_lens[0] = carol_kp_len;
+    CHECK(st(lc_mls_group_add(ga, kps, kp_lens, (const uint8_t(*)[32])&carol_fp, 1)) == LC_OK);
+    commit = mls_output(NULL, ga, 0, &commit_len);
+    if (commit == NULL) {
+        goto done;
+    }
+    CHECK(st(lc_mls_group_process(gb, commit, commit_len, &kind)) == LC_OK &&
+          kind == LC_MLS_PROCESSED_COMMIT);
+    CHECK(mls_count(NULL, gb) == 0);
+    CHECK(st(lc_mls_group_staged_count(gb, LC_MLS_STAGED_ADDED, &n)) == LC_OK && n == 1);
+    CHECK(st(lc_mls_group_staged_member(gb, LC_MLS_STAGED_ADDED, 0, &member)) == LC_OK &&
+          memcmp(member.fingerprint, carol_fp, 32) == 0);
+    len = 0;
+    CHECK(st(lc_mls_group_export(gb, &key, NULL, &len)) == LC_ERROR_INVALID_PARAMETER && len == 0);
+    CHECK(st(lc_mls_group_merge_staged(gb, NULL, 0)) == LC_ERROR_REJECTED);
+    CHECK(st(lc_mls_group_merge_staged(gb, (const uint8_t(*)[32])wrong, 1)) == LC_ERROR_REJECTED);
+    CHECK(st(lc_mls_group_has_staged_commit(gb, &flag)) == LC_OK && flag);
+    CHECK(st(lc_mls_group_epoch(gb, &epoch)) == LC_OK && epoch == 1);
+    CHECK(st(lc_mls_group_merge_staged(gb, (const uint8_t(*)[32])&carol_fp, 1)) == LC_OK);
+    CHECK(st(lc_mls_group_confirm_commit(ga)) == LC_OK);
+    CHECK(st(lc_mls_group_epoch(gb, &epoch)) == LC_OK && epoch == 2);
+
+    /* Crash recovery (D88 rev 1): export with a pending commit, free, import, resolve. */
+    CHECK(st(lc_mls_group_self_update(ga)) == LC_OK);
+    free(commit);
+    commit = mls_output(NULL, ga, 0, &commit_len);
+    env_len = 0;
+    CHECK(st(lc_mls_group_export(ga, &key, NULL, &env_len)) == LC_ERROR_INVALID_PARAMETER);
+    env = malloc(env_len);
+    if (env == NULL || commit == NULL) {
+        CHECK(0);
+        goto done;
+    }
+    CHECK(st(lc_mls_group_export(ga, &key, env, &env_len)) == LC_OK);
+    lc_mls_group_free(ga);
+    ga = NULL;
+    env[env_len - 1] ^= 1;
+    CHECK(st(lc_mls_group_import(&key, env, env_len, &gslot)) == LC_ERROR_REJECTED);
+    CHECK(gslot == SENTINEL_MLS_GROUP);
+    env[env_len - 1] ^= 1;
+    CHECK(st(lc_mls_group_import(&key, env, env_len, &restored)) == LC_OK && restored != NULL);
+    if (restored == NULL) {
+        goto done;
+    }
+    CHECK(st(lc_mls_group_has_pending_commit(restored, &flag)) == LC_OK && flag);
+    CHECK(mls_count(NULL, restored) == 0);
+    CHECK(st(lc_mls_group_confirm_commit(restored)) == LC_OK);
+    CHECK(st(lc_mls_group_process(gb, commit, commit_len, &kind)) == LC_OK &&
+          kind == LC_MLS_PROCESSED_COMMIT);
+    CHECK(st(lc_mls_group_merge_staged(gb, NULL, 0)) == LC_OK);
+    {
+        uint8_t ea[32], eb[32];
+        size_t la = sizeof ea, lb = sizeof eb;
+        CHECK(st(lc_mls_group_epoch_authenticator(restored, ea, &la)) == LC_OK &&
+              st(lc_mls_group_epoch_authenticator(gb, eb, &lb)) == LC_OK && la == 32 &&
+              lb == 32 && memcmp(ea, eb, 32) == 0);
+    }
+
+done:
+    free(bob_kp);
+    free(carol_kp);
+    free(commit);
+    free(welcome);
+    free(msg);
+    if (pt != NULL) {
+        lc_wipe(pt, pt_len);
+    }
+    free(pt);
+    free(state);
+    free(env);
+    if (pending != SENTINEL_MLS_PENDING) {
+        lc_mls_pending_join_free(pending);
+    }
+    lc_mls_group_free(ga);
+    lc_mls_group_free(gb);
+    lc_mls_group_free(restored);
+    lc_mls_client_free(alice);
+    lc_mls_client_free(bob);
+    lc_mls_client_free(carol);
+}
+
 int main(void) {
     test_basics();
     test_aead();
@@ -741,6 +1064,7 @@ int main(void) {
     test_kdf();
     test_password();
     test_session();
+    test_mls();
     if (failures != 0) {
         fprintf(stderr, "abi: %d check(s) failed\n", failures);
         return 1;

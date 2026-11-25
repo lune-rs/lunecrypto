@@ -524,6 +524,155 @@ function rtSession(lc) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Groups (the MLS vector file, D97)
+// ---------------------------------------------------------------------------------------
+
+/** The ops of the MLS vector file; everything else belongs to the other two files. */
+export const isMlsOp = (op) => op === 'rt_mls' || op.startsWith('mls_');
+
+function mlsMemberFingerprint(lc) {
+  return (c) => {
+    want(c, 2);
+    const identity = bytesArg(c, 0);
+    const key = bytesArg(c, 1);
+    expectBytes(c, attempt(c, () => lc.mlsMemberFingerprint(identity, key)));
+  };
+}
+
+function mlsKeyPackageInfo(lc) {
+  return (c) => {
+    want(c, 1);
+    const keyPackage = bytesArg(c, 0);
+    expectBytes(c, attempt(c, () => lc.mlsParseKeyPackage(keyPackage).fingerprint));
+  };
+}
+
+const PROPOSAL = Symbol('proposal');
+
+/**
+ * Group import, then process: an application message gives its plaintext, a commit is merged
+ * with no verified fingerprints and gives the new epoch's authenticator, a proposal is a
+ * refusal.
+ */
+function mlsGroupProcess(lc) {
+  return (c) => {
+    want(c, 3);
+    const envelope = bytesArg(c, 0);
+    const message = bytesArg(c, 2);
+    withKeys((own) => {
+      const result = attempt(c, () => {
+        const key = fixedKey(c, own, lc.XChaCha20Poly1305Key, 1);
+        const group = own(lc.MlsGroup.import(key, envelope));
+        const processed = group.process(message);
+        if (processed.kind === 'application') return processed.plaintext;
+        if (processed.kind === 'commit') {
+          group.mergeStaged([]);
+          return group.epochAuthenticator();
+        }
+        return PROPOSAL;
+      });
+      expectBytes(c, result.value === PROPOSAL ? { code: 1 } : result);
+    });
+  };
+}
+
+/** A member with a group, a client and a fingerprint, for the round trip. */
+function mlsSide(c, own, lc, name) {
+  const client = own(needOk(c, `generate ${name}`, () => lc.MlsClient.generate(encoder.encode(name))));
+  const fingerprint = needOk(c, `fingerprint ${name}`, () => client.fingerprint());
+  return { client, fingerprint, group: null };
+}
+
+/** `sender` encrypts `text`; each receiver refuses a one-bit change first, then reads it. */
+function mlsSend(c, sender, receivers, text) {
+  const message = needOk(c, 'encrypt', () => sender.encrypt(text));
+  for (const receiver of receivers) {
+    needRejected(c, 'a one-bit change', () => receiver.process(flipLast(message)));
+    const processed = needOk(c, 'process', () => receiver.process(message));
+    if (processed.kind !== 'application' || !equal(processed.plaintext, text)) throw fail(c, 'a plaintext differs');
+  }
+}
+
+/** `receiver` processes the commit and merges it with no fingerprints. */
+function mlsCommit(c, receiver, commit) {
+  const processed = needOk(c, 'process a commit', () => receiver.process(commit));
+  if (processed.kind !== 'commit') throw fail(c, `a commit was processed as ${processed.kind}`);
+  needOk(c, 'merge', () => receiver.mergeStaged([]));
+  return processed.commit.removesSelf;
+}
+
+function mlsSameAuthenticator(c, a, b) {
+  if (!equal(a.epochAuthenticator(), b.epochAuthenticator())) throw fail(c, 'the epoch authenticators differ');
+}
+
+/** The round trip the vector file describes: the line names only the plaintext. */
+function rtMls(lc) {
+  return (c) => {
+    want(c, 1);
+    const pt = bytesArg(c, 0);
+    if (c.expect !== 'OK') throw fail(c, `a round trip expects OK, not ${c.expect}`);
+    withKeys((own) => {
+      const alice = mlsSide(c, own, lc, 'alice');
+      const bob = mlsSide(c, own, lc, 'bob');
+      const carol = mlsSide(c, own, lc, 'carol');
+      // The runner plays the out-of-band check: each key package is trusted by its member's own
+      // fingerprint, which `add` compares.
+      const packages = [bob, carol].map((side) => needOk(c, 'key package', () => side.client.keyPackages(1))[0]);
+      packages.forEach((kp, i) => {
+        const info = needOk(c, 'parse', () => lc.mlsParseKeyPackage(kp));
+        if (!equal(info.fingerprint, [bob, carol][i].fingerprint)) throw fail(c, "a key package's fingerprint differs");
+      });
+      const ga = own(needOk(c, 'create', () => lc.MlsGroup.create(alice.client)));
+      const out = needOk(c, 'add', () => ga.add(packages, [bob.fingerprint, carol.fingerprint]));
+      if (out.welcome === undefined) throw fail(c, 'the commit has no Welcome');
+      needOk(c, 'confirm', () => ga.confirmCommit());
+      for (const side of [bob, carol]) {
+        const pending = own(needOk(c, 'join', () => side.client.join(out.welcome)));
+        side.group = own(needOk(c, 'accept', () => pending.accept(side.client, alice.fingerprint)));
+      }
+      const [gb, gc] = [bob.group, carol.group];
+      mlsSameAuthenticator(c, ga, gb);
+      mlsSameAuthenticator(c, ga, gc);
+      // Three messages each way, built from the plaintext and a counter.
+      for (let i = 0; i < 3; i++) {
+        const text = Uint8Array.from([...pt, i]);
+        mlsSend(c, ga, [gb, gc], text);
+        mlsSend(c, gb, [ga, gc], text);
+        mlsSend(c, gc, [ga, gb], text);
+      }
+      // Alice removes Carol; Bob merges it and Carol learns she is out.
+      const removal = needOk(c, 'remove', () => ga.remove([gc.leafIndex()]));
+      if (mlsCommit(c, gb, removal.commit)) throw fail(c, 'Bob was told he is removed');
+      if (!mlsCommit(c, gc, removal.commit) || gc.isActive()) throw fail(c, 'Carol did not learn she is out');
+      needOk(c, 'confirm', () => ga.confirmCommit());
+      if (needOk(c, 'members', () => ga.members()).length !== 2) throw fail(c, 'Alice does not have two members');
+      if (attempt(c, () => gc.encrypt(encoder.encode('late'))).code === undefined) throw fail(c, 'Carol could still send');
+      // Bob updates his key; Alice merges it.
+      const update = needOk(c, 'self update', () => gb.selfUpdate());
+      if (mlsCommit(c, ga, update.commit)) throw fail(c, 'Alice was told she is removed');
+      needOk(c, 'confirm', () => gb.confirmCommit());
+      mlsSameAuthenticator(c, ga, gb);
+      if (!needOk(c, 'members', () => gb.members()).some((m) => equal(m.fingerprint, bob.fingerprint))) {
+        throw fail(c, "Bob's fingerprint is not among the members");
+      }
+      // Export and import everything under a fresh key; the restored groups continue.
+      const key = own(needOk(c, 'store key', () => lc.aeadGenerateKey()));
+      const alice2 = own(needOk(c, 'import client', () => lc.MlsClient.import(key, needOk(c, 'export client', () => alice.client.export(key)))));
+      if (!equal(alice2.fingerprint(), alice.fingerprint)) throw fail(c, 'the restored client has another fingerprint');
+      const ga2 = own(needOk(c, 'import alice group', () => lc.MlsGroup.import(key, needOk(c, 'export alice group', () => ga.export(key)))));
+      const gb2 = own(needOk(c, 'import bob group', () => lc.MlsGroup.import(key, needOk(c, 'export bob group', () => gb.export(key)))));
+      for (const [from, to, text] of [[ga2, gb2, 'ping'], [gb2, ga2, 'pong']]) {
+        const message = needOk(c, text, () => from.encrypt(encoder.encode(text)));
+        const processed = needOk(c, `read ${text}`, () => to.process(message));
+        if (processed.kind !== 'application' || decoder.decode(processed.plaintext) !== text) {
+          throw fail(c, 'the restored groups did not continue');
+        }
+      }
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------------------
 // The table and the driver
 // ---------------------------------------------------------------------------------------
 
@@ -647,6 +796,10 @@ export function operations(lc) {
     session_account_accept: sessionAccountAccept(lc),
     session_decrypt: sessionDecrypt(lc),
     rt_session: rtSession(lc),
+    mls_member_fingerprint: mlsMemberFingerprint(lc),
+    mls_key_package_info: mlsKeyPackageInfo(lc),
+    mls_group_process: mlsGroupProcess(lc),
+    rt_mls: rtMls(lc),
   };
   for (const [suffix, cls, fn, sigLen] of signSuites) {
     ops[`sign${suffix}_verifying_key`] = signVerifyingKey(lc, `${cls}SigningKey`, `${fn}VerifyingKey`);

@@ -1251,3 +1251,419 @@ mod session_file {
         Ok(())
     }
 }
+
+// ---- The MLS file (D97) ----------------------------------------------------------------------
+
+mod mls_file {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use lunecrypto::Error;
+    use lunecrypto::aead;
+    use lunecrypto::mls::{
+        Client, Group, Processed, TrustedKeyPackage, member_fingerprint, parse_key_package,
+    };
+    use lunecrypto_testkit::cross_language;
+
+    use super::{TestResult, abbreviate, bytes, check_line, expect_bytes, non_comment_lines};
+
+    fn committed() -> Result<String, String> {
+        let path = cross_language::mls_path();
+        std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    #[test]
+    fn the_mls_file_is_what_the_library_writes() -> TestResult {
+        let text = committed()?;
+        let regenerated = cross_language::generate_mls()?;
+        assert!(
+            regenerated == text,
+            "the library no longer produces the committed MLS file (a format change, hard rule 9: bump the version)"
+        );
+        assert!(
+            cross_language::generate_mls()? == regenerated,
+            "two runs of the producer differ"
+        );
+        assert!(
+            text.len() <= 2 * 1024 * 1024,
+            "the file is {} bytes",
+            text.len()
+        );
+        assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn every_line_obeys_the_line_rule() -> TestResult {
+        let text = committed()?;
+        for (number, line) in text.lines().enumerate() {
+            check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
+        }
+        assert!(!non_comment_lines(&text).is_empty());
+        Ok(())
+    }
+
+    fn store_key(token: &str) -> Result<aead::Key, Error> {
+        aead::Key::try_from_slice(&bytes(token).map_err(|_| Error::Rejected)?)
+    }
+
+    /// The Rust runner's own dispatcher for the MLS ops (the producer's is
+    /// `cross_language::execute_mls`).
+    fn run_line(line: &str) -> TestResult {
+        let tokens: Vec<&str> = line.split(' ').collect();
+        let [op, _id, args @ .., expect] = tokens.as_slice() else {
+            return Err("fewer than three tokens".to_string());
+        };
+        let (op, expect) = (*op, *expect);
+        let want = |n: usize| -> TestResult {
+            if args.len() == n {
+                Ok(())
+            } else {
+                Err(format!("{op}: {} arguments, want {n}", args.len()))
+            }
+        };
+        let arg = |i: usize| -> Result<Vec<u8>, String> {
+            bytes(
+                args.get(i)
+                    .ok_or_else(|| format!("{op}: missing argument {i}"))?,
+            )
+        };
+        match op {
+            "mls_member_fingerprint" => {
+                want(2)?;
+                let key: [u8; 32] = arg(1)?
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "the public key is not 32 bytes".to_string())?;
+                expect_bytes(
+                    expect,
+                    member_fingerprint(&arg(0)?, &key).map(|f| f.to_vec()),
+                )
+            }
+            "mls_key_package_info" => {
+                want(1)?;
+                expect_bytes(
+                    expect,
+                    parse_key_package(&arg(0)?).map(|info| info.fingerprint().to_vec()),
+                )
+            }
+            "mls_group_process" => {
+                want(3)?;
+                let (envelope, message) = (arg(0)?, arg(2)?);
+                let key = store_key(args.get(1).copied().unwrap_or_default());
+                expect_bytes(
+                    expect,
+                    key.and_then(|key| Group::import(&key, &envelope))
+                        .and_then(|mut group| match group.process(&message)? {
+                            Processed::Application { plaintext, .. } => {
+                                Ok(plaintext.expose_secret().to_vec())
+                            }
+                            Processed::Commit(_) => {
+                                group.merge_staged(&[])?;
+                                Ok(group.epoch_authenticator())
+                            }
+                            Processed::Proposal { .. } => Err(Error::Rejected),
+                        }),
+                )
+            }
+            "rt_mls" => {
+                want(1)?;
+                if expect != "OK" {
+                    return Err(format!("a round trip expects OK, not {expect}"));
+                }
+                match round_trip(&arg(0)?) {
+                    Ok(()) => Ok(()),
+                    Err(e) => Err(format!("round trip failed: {e:?}")),
+                }
+            }
+            other => Err(format!("unknown op `{other}`")),
+        }
+    }
+
+    /// `text` sent by `sender` is read by both receivers; a one-bit change is refused first, and
+    /// the real message still reads after it (a refusal changes nothing).
+    fn send(sender: &mut Group, mut receivers: [&mut Group; 2], text: &[u8]) -> Result<(), Error> {
+        let message = sender.encrypt(text)?;
+        let mut bad = message.clone();
+        if let Some(last) = bad.last_mut() {
+            *last ^= 1;
+        }
+        for receiver in &mut receivers {
+            if receiver.process(&bad).map(|_| ()) != Err(Error::Rejected) {
+                return Err(Error::Rejected);
+            }
+            match receiver.process(&message)? {
+                Processed::Application { plaintext, .. } if plaintext.expose_secret() == text => {}
+                _ => return Err(Error::Rejected),
+            }
+        }
+        Ok(())
+    }
+
+    fn commit(receiver: &mut Group, bytes: &[u8]) -> Result<bool, Error> {
+        match receiver.process(bytes)? {
+            Processed::Commit(view) => {
+                let removes_self = view.removes_self();
+                receiver.merge_staged(&[])?;
+                Ok(removes_self)
+            }
+            _ => Err(Error::Rejected),
+        }
+    }
+
+    /// The round trip of the header, over the operating system's randomness.
+    #[allow(clippy::too_many_lines)] // one scenario, as the header states it
+    fn round_trip(plaintext: &[u8]) -> Result<(), Error> {
+        let reject = || Error::Rejected;
+        let alice = Client::generate(b"alice")?;
+        let mut bob = Client::generate(b"bob")?;
+        let mut carol = Client::generate(b"carol")?;
+        let (alice_fp, bob_fp, carol_fp) = (
+            alice.fingerprint()?,
+            bob.fingerprint()?,
+            carol.fingerprint()?,
+        );
+        let trust =
+            |client: &mut Client, fingerprint: &[u8; 32]| -> Result<TrustedKeyPackage, Error> {
+                let package = client
+                    .key_packages(1)?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(reject)?;
+                TrustedKeyPackage::verify(parse_key_package(&package)?, fingerprint)
+            };
+        let (bob_trusted, carol_trusted) =
+            (trust(&mut bob, &bob_fp)?, trust(&mut carol, &carol_fp)?);
+        let mut alice_group = Group::create(&alice)?;
+        let out = alice_group.add(&[bob_trusted, carol_trusted])?;
+        alice_group.confirm_commit()?;
+        let welcome = out.welcome().ok_or_else(reject)?;
+        let mut bob_group = bob.join(welcome)?.accept(&mut bob, &alice_fp)?;
+        let mut carol_group = carol.join(welcome)?.accept(&mut carol, &alice_fp)?;
+        if bob_group.epoch_authenticator() != alice_group.epoch_authenticator()
+            || carol_group.epoch_authenticator() != alice_group.epoch_authenticator()
+        {
+            return Err(reject());
+        }
+        // Three messages each way, built from the plaintext and a counter.
+        for counter in 0u8..3 {
+            let text = [plaintext, &[counter]].concat();
+            send(&mut alice_group, [&mut bob_group, &mut carol_group], &text)?;
+            send(&mut bob_group, [&mut alice_group, &mut carol_group], &text)?;
+            send(&mut carol_group, [&mut alice_group, &mut bob_group], &text)?;
+        }
+        // Alice removes Carol; Bob merges it and Carol learns she is out.
+        let removal = alice_group.remove(&[carol_group.leaf_index()])?;
+        if commit(&mut bob_group, removal.commit())? {
+            return Err(reject());
+        }
+        if !commit(&mut carol_group, removal.commit())? || carol_group.is_active() {
+            return Err(reject());
+        }
+        alice_group.confirm_commit()?;
+        if carol_group.encrypt(b"late").is_ok() || alice_group.members()?.len() != 2 {
+            return Err(reject());
+        }
+        // Bob updates his key; Alice merges it.
+        let update = bob_group.self_update()?;
+        if commit(&mut alice_group, update.commit())? {
+            return Err(reject());
+        }
+        bob_group.confirm_commit()?;
+        if bob_group.epoch_authenticator() != alice_group.epoch_authenticator()
+            || bob_group
+                .members()?
+                .iter()
+                .all(|m| m.fingerprint() != bob_fp)
+        {
+            return Err(reject());
+        }
+        // Export and import everything under a fresh key; the restored groups continue.
+        let key = aead::generate_key()?;
+        let restored_client = Client::import(&key, &alice.export(&key)?)?;
+        if restored_client.fingerprint()? != alice_fp {
+            return Err(reject());
+        }
+        let mut alice_group = Group::import(&key, &alice_group.export(&key)?)?;
+        let mut bob_group = Group::import(&key, &bob_group.export(&key)?)?;
+        let message = alice_group.encrypt(b"ping")?;
+        match bob_group.process(&message)? {
+            Processed::Application { plaintext, .. } if plaintext.expose_secret() == b"ping" => {}
+            _ => return Err(reject()),
+        }
+        let message = bob_group.encrypt(b"pong")?;
+        match alice_group.process(&message)? {
+            Processed::Application { plaintext, .. } if plaintext.expose_secret() == b"pong" => {}
+            _ => return Err(reject()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_rust_runner_runs_every_case() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut ran = 0usize;
+        let mut failures = Vec::new();
+        for line in &lines {
+            match run_line(line) {
+                Ok(()) => ran += 1,
+                Err(e) => {
+                    let name: Vec<&str> = line.split(' ').take(2).collect();
+                    failures.push(format!("{}: {e}", name.join(" ")));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} case(s) failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+        assert_eq!(ran, lines.len(), "ran {ran} of {} cases", lines.len());
+        println!("mls cases: {}", lines.len());
+        Ok(())
+    }
+
+    fn op_of(line: &str) -> &str {
+        line.split(' ').next().unwrap_or_default()
+    }
+
+    fn expect_of(line: &str) -> &str {
+        line.rsplit(' ').next().unwrap_or_default()
+    }
+
+    /// The instrument checks: the runner must fail on an unknown op, a wrong token count, a
+    /// wrong expectation and a wrong code.
+    #[test]
+    fn the_runner_fails_on_what_it_must() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let first_of = |op: &str, ok: bool| -> Result<&str, String> {
+            lines
+                .iter()
+                .copied()
+                .find(|l| l.split(' ').next() == Some(op) && expect_of(l).starts_with("ERR:") != ok)
+                .ok_or_else(|| format!("no `{op}` line"))
+        };
+        let good = first_of("mls_member_fingerprint", true)?;
+        run_line(good)?;
+        assert!(
+            run_line(&good.replacen("mls_member_fingerprint", "mls_member_fingerprinu", 1))
+                .is_err()
+        );
+        assert!(run_line(&format!("{good} aa")).is_err());
+        assert!(run_line("mls_member_fingerprint only-two").is_err());
+        let mut wrong: Vec<&str> = good.split(' ').collect();
+        wrong.pop();
+        wrong.push("00");
+        assert!(run_line(&wrong.join(" ")).is_err());
+        // A line that must fail must not pass with another code or with bytes.
+        for op in ["mls_key_package_info", "mls_group_process"] {
+            let failing = first_of(op, false)?;
+            run_line(failing)?;
+            let mut tokens: Vec<&str> = failing.split(' ').collect();
+            tokens.pop();
+            tokens.push("ERR:3");
+            assert!(
+                run_line(&tokens.join(" ")).is_err(),
+                "a matching line must not pass with another code"
+            );
+            tokens.pop();
+            tokens.push("00");
+            assert!(run_line(&tokens.join(" ")).is_err());
+        }
+        // An op of the first file is unknown here, and a round trip needs OK.
+        assert!(run_line("hash_sha256_digest id 00 00").is_err());
+        assert!(run_line("rt_mls id 00 ERR:1").is_err());
+        assert!(run_line("rt_mls id OK").is_err());
+        // A line the producer would never write: the runner computes, it does not trust.
+        let positive = first_of("mls_group_process", true)?;
+        let mut tokens: Vec<&str> = positive.split(' ').collect();
+        tokens.pop();
+        tokens.push("ERR:1");
+        assert!(run_line(&tokens.join(" ")).is_err());
+        let mut tokens: Vec<&str> = positive.split(' ').collect();
+        tokens.pop();
+        tokens.push("00");
+        assert!(run_line(&tokens.join(" ")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn every_op_appears_and_every_failing_op_has_an_error_case() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+        for line in &lines {
+            *count.entry(op_of(line)).or_default() += 1;
+            if expect_of(line).starts_with("ERR:") {
+                *errors.entry(op_of(line)).or_default() += 1;
+            }
+        }
+        let known: BTreeSet<&str> = cross_language::MLS_OPS.iter().copied().collect();
+        assert_eq!(known.len(), cross_language::MLS_OPS.len());
+        let present: BTreeSet<&str> = count.keys().copied().collect();
+        assert_eq!(present, known, "the file's ops differ from MLS_OPS");
+        let header: String = text
+            .lines()
+            .filter(|l| l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for op in &known {
+            assert!(header.contains(op), "the header does not document `{op}`");
+        }
+        // `mls_member_fingerprint` takes any identity and any 32-byte key: it has no error.
+        for op in known
+            .iter()
+            .filter(|op| !op.starts_with("rt_") && **op != "mls_member_fingerprint")
+        {
+            assert!(
+                errors.get(op).copied().unwrap_or(0) > 0,
+                "`{op}` has no ERR case"
+            );
+        }
+        // Every ERR is code 1 (Rejected).
+        for line in &lines {
+            if let Some(code) = expect_of(line).strip_prefix("ERR:") {
+                assert_eq!(code, "1", "{}", abbreviate(line));
+            }
+        }
+        // Positive cases of every deterministic op exist, except the key package: a recorded
+        // key package expires, so the file holds only its mutations (positive parsing is the
+        // round trip's).
+        for op in known
+            .iter()
+            .filter(|op| !op.starts_with("rt_") && **op != "mls_key_package_info")
+        {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| op_of(l) == *op && !expect_of(l).starts_with("ERR:")),
+                "`{op}` has no positive case"
+            );
+        }
+        // The file holds no key package that parses: every `mls_key_package_info` line is ERR.
+        for line in lines.iter().filter(|l| op_of(l) == "mls_key_package_info") {
+            assert_eq!(expect_of(line), "ERR:1", "{}", abbreviate(line));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ids_are_unique_per_op_and_the_count_matches() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut seen = BTreeSet::new();
+        for line in &lines {
+            let mut tokens = line.split(' ');
+            let key = (
+                tokens.next().unwrap_or_default(),
+                tokens.next().unwrap_or_default(),
+            );
+            assert!(seen.insert(key), "{} {} appears twice", key.0, key.1);
+        }
+        assert_eq!(seen.len(), lines.len());
+        Ok(())
+    }
+}

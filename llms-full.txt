@@ -95,6 +95,34 @@ cover the rest.
 - **Check the sender after `accept`.** `Accepted::peer` is the identity key the initial message
   carried; compare its fingerprint with the identity you expect before you act on the plaintext.
 
+- **Never add, join or merge without fingerprints from your directory.** In `mls`, every trust
+  decision takes the out-of-band member fingerprint and the library compares it:
+  `TrustedKeyPackage::verify` (before `Group::add`), `PendingJoin::accept` (the inviter) and
+  `Group::merge_staged` (every member a commit adds or whose key it changes). Take the
+  fingerprints from a directory the delivery service cannot change, never from the key package,
+  Welcome or commit in front of you. A key package that parsed proves only that it is well
+  formed and signed by the key inside it.
+- **A joiner verifies the inviter, not the roster: check `members()` against your directory if
+  your app needs the whole roster verified.** `PendingJoin::members` lists every member before
+  `accept` and `Group::members` after it. The other members are on the inviter's word (the inviter
+  added them through its own `verify`); compare the fingerprints with your directory before
+  `accept` when that is not enough. The `create-group` examples do it in all four languages.
+- **Persist the Client after a join and the Group after every state change (a pending commit
+  included), before sending or using output.** That is every `add`, `remove`, `self_update`,
+  `confirm_commit`, `discard_commit`, `encrypt`, `process` and `merge_staged`, and a Client after
+  `key_packages` and after the join that spent a key package. Replace the stored envelope
+  atomically. An older export repeats message keys and brings back spent key packages.
+- **After a restart with a pending commit, ask your delivery service, then confirm or discard.**
+  `Group::has_pending_commit` says the commit made before the crash is unresolved. If the
+  delivery service accepted it for that epoch, `confirm_commit`; if another commit won, or nothing
+  was sent, `discard_commit` and process the winner. A staged incoming commit is not stored
+  (`export` refuses): process the same message again from the previous export.
+- **Have the delivery service order commits, and send a commit and its Welcome together.** Two
+  commits from one epoch conflict: the loser discards its own and processes the winner. If a
+  Welcome is lost, remove and re-add that member; the commit alone does not let anyone join.
+- **Keep one `Client` per device.** Each device has its own signing key and key packages; copying
+  one Client's export to a second device makes two members that spend the same key packages.
+
 - **Use each binding's own form of every rule, and read [bindings](bindings.md) first.** C, Go and
   TypeScript expose the same functions as Rust under their own names (`lc_aead_seal`, `aead.Seal`,
   `aeadSeal`); the do and never lists here hold in all of them. Import the header
@@ -126,7 +154,7 @@ cover the rest.
   The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
   the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
   proof of anything. For one message to a public key use `sealed`; `session` (PQXDH and the Double
-  Ratchet) gives an authenticated conversation, and MLS (M6) will add groups.
+  Ratchet) gives an authenticated conversation, and `mls` (RFC 9420) runs groups.
 - **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
   protocol name and version in it; the same context for two uses gives the same key derivation
   inputs.
@@ -167,6 +195,16 @@ cover the rest.
   crate checks its MAC over the fields it re-encodes, so two different byte strings can carry the
   same message. Use your own message ids, and `message_session_id` only to route an initial
   message to its session.
+- **Never reuse an export after a later change to a group or client.** An older group export
+  repeats message keys and an older client export resurrects spent key packages; keep the newest
+  envelope only, and never run two copies of one member's group side by side.
+- **Never compare MLS bytes, and never read an MLS message as an identifier.** Key packages,
+  commits, Welcomes, messages and envelopes depend on the clock and, on native targets, on thread
+  scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
+  fingerprints), not bytes. MLS here is X25519 and Ed25519 and is not post-quantum.
+- **Never discard a staged commit the delivery service ordered.** A member that discards a commit
+  the others merged falls out of step and can rejoin only through a new Welcome. A removed member
+  keeps everything it already had: removal protects later epochs only.
 - **Never branch on, print or retry on the cause of a `Rejected`, in any language.** A C status, a
   Go `*lunecrypto.Error` and a JavaScript `LunecryptoError` with `code` 1 carry no cause; do not
   look for one in the message or in timing, and do not retry with other inputs.
@@ -559,6 +597,68 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/store-sessions/go/main.go`](../../examples/store-sessions/go/main.go)
 - **Example (TypeScript):** [`examples/store-sessions/ts/main.ts`](../../examples/store-sessions/ts/main.ts)
 
+<a id="create-group"></a>
+
+## Create an end-to-end encrypted group and add members
+
+- **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519 and is not post-quantum), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Items:**
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
+  - `lunecrypto::mls::PendingJoin`
+  - `lunecrypto::mls::KeyPackageInfo`
+  - `lunecrypto::mls::TrustedKeyPackage`
+  - `lunecrypto::mls::Member`
+  - `lunecrypto::mls::Outgoing`
+  - `lunecrypto::mls::Suite`
+  - `lunecrypto::mls::member_fingerprint`
+  - `lunecrypto::mls::parse_key_package`
+- **C:** `LC_MLS_FINGERPRINT_LEN`, `LC_MLS_SIGNATURE_KEY_LEN`, `LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519`, `LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519`, `lc_mls_client_fingerprint`, `lc_mls_client_forget_key_packages_before`, `lc_mls_client_free`, `lc_mls_client_generate`, `lc_mls_client_identity`, `lc_mls_client_join`, `lc_mls_client_key_package_count`, `lc_mls_client_key_packages`, `lc_mls_client_key_packages_for_suite`, `lc_mls_client_output`, `lc_mls_client_output_count`, `lc_mls_client_t`, `lc_mls_group_add`, `lc_mls_group_confirm_commit`, `lc_mls_group_create`, `lc_mls_group_create_for_suite`, `lc_mls_group_free`, `lc_mls_group_output`, `lc_mls_group_output_count`, `lc_mls_group_t`, `lc_mls_key_package_identity`, `lc_mls_key_package_info_t`, `lc_mls_member_fingerprint`, `lc_mls_member_t`, `lc_mls_parse_key_package`, `lc_mls_pending_join_accept`, `lc_mls_pending_join_free`, `lc_mls_pending_join_inviter`, `lc_mls_pending_join_inviter_identity`, `lc_mls_pending_join_member`, `lc_mls_pending_join_member_count`, `lc_mls_pending_join_member_identity`, `lc_mls_pending_join_t`, `lc_mls_suite_t`
+- **Go:** `mls.Client`, `mls.CreateGroup`, `mls.CreateGroupForSuite`, `mls.FingerprintLen`, `mls.GenerateClient`, `mls.Group`, `mls.KeyPackageInfo`, `mls.Member`, `mls.MemberFingerprint`, `mls.Outgoing`, `mls.ParseKeyPackage`, `mls.PendingJoin`, `mls.SignatureKeyLen`, `mls.Suite`, `mls.SuiteAES128GCM`, `mls.SuiteChaCha20Poly1305`, `mls.TrustedKeyPackage`, `mls.VerifyKeyPackage`
+- **TypeScript:** `MlsClient`, `MlsGroup`, `MlsKeyPackageInfo`, `MlsMember`, `MlsOutgoing`, `MlsPendingJoin`, `mlsMemberFingerprint`, `mlsParseKeyPackage`
+- **Example:** [`examples/create-group/rust/main.rs`](../../examples/create-group/rust/main.rs)
+- **Example (C):** [`examples/create-group/c/main.c`](../../examples/create-group/c/main.c)
+- **Example (Go):** [`examples/create-group/go/main.go`](../../examples/create-group/go/main.go)
+- **Example (TypeScript):** [`examples/create-group/ts/main.ts`](../../examples/create-group/ts/main.ts)
+
+<a id="group-messages"></a>
+
+## Send, receive and change an end-to-end encrypted group
+
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`.
+- **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
+- **Items:**
+  - `lunecrypto::mls::Group`
+  - `lunecrypto::mls::Processed`
+  - `lunecrypto::mls::CommitView`
+  - `lunecrypto::mls::Member`
+  - `lunecrypto::mls::Outgoing`
+- **C:** `LC_MLS_PROCESSED_APPLICATION`, `LC_MLS_PROCESSED_COMMIT`, `LC_MLS_PROCESSED_PROPOSAL`, `LC_MLS_STAGED_ADDED`, `LC_MLS_STAGED_CHANGED`, `LC_MLS_STAGED_REMOVED`, `lc_mls_group_add`, `lc_mls_group_confirm_commit`, `lc_mls_group_discard_commit`, `lc_mls_group_discard_staged`, `lc_mls_group_encrypt`, `lc_mls_group_epoch`, `lc_mls_group_epoch_authenticator`, `lc_mls_group_group_id`, `lc_mls_group_has_pending_commit`, `lc_mls_group_has_staged_commit`, `lc_mls_group_is_active`, `lc_mls_group_leaf_index`, `lc_mls_group_member`, `lc_mls_group_member_count`, `lc_mls_group_member_identity`, `lc_mls_group_merge_staged`, `lc_mls_group_output`, `lc_mls_group_output_count`, `lc_mls_group_process`, `lc_mls_group_remove`, `lc_mls_group_self_update`, `lc_mls_group_sender`, `lc_mls_group_sender_identity`, `lc_mls_group_staged_count`, `lc_mls_group_staged_member`, `lc_mls_group_staged_member_identity`, `lc_mls_group_staged_removes_self`, `lc_mls_group_suite`, `lc_mls_group_t`, `lc_mls_member_t`, `lc_mls_processed_t`
+- **Go:** `mls.CommitView`, `mls.Group`, `mls.Member`, `mls.Outgoing`, `mls.Processed`, `mls.ProcessedApplication`, `mls.ProcessedCommit`, `mls.ProcessedKind`, `mls.ProcessedProposal`
+- **TypeScript:** `MlsCommitView`, `MlsGroup`, `MlsMember`, `MlsOutgoing`, `MlsProcessed`
+- **Example:** [`examples/group-messages/rust/main.rs`](../../examples/group-messages/rust/main.rs)
+- **Example (C):** [`examples/group-messages/c/main.c`](../../examples/group-messages/c/main.c)
+- **Example (Go):** [`examples/group-messages/go/main.go`](../../examples/group-messages/go/main.go)
+- **Example (TypeScript):** [`examples/group-messages/ts/main.ts`](../../examples/group-messages/ts/main.ts)
+
+<a id="store-groups"></a>
+
+## Store clients and groups between runs, and recover from a crash
+
+- **Use when:** A process restarts and must continue its groups: export the client and each group as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically after every call that changes state, before acting on its output, and store a commit's state before sending the commit; on reload `has_pending_commit` says the commit is unresolved. Feature `mls`.
+- **Do not use when:** You want the envelope readable by anyone but the key holder, or you would keep several copies of one member's group: restoring an older copy repeats message keys and resurrects spent key packages. The storage key is not managed here. An incoming commit that is staged is not stored: export refuses until it is merged or discarded.
+- **Items:**
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
+- **C:** `lc_mls_client_export`, `lc_mls_client_import`, `lc_mls_client_t`, `lc_mls_group_export`, `lc_mls_group_has_pending_commit`, `lc_mls_group_import`, `lc_mls_group_t`
+- **Go:** `mls.Client`, `mls.Group`, `mls.ImportClient`, `mls.ImportGroup`
+- **TypeScript:** `MlsClient`, `MlsGroup`
+- **Example:** [`examples/store-groups/rust/main.rs`](../../examples/store-groups/rust/main.rs)
+- **Example (C):** [`examples/store-groups/c/main.c`](../../examples/store-groups/c/main.c)
+- **Example (Go):** [`examples/store-groups/go/main.go`](../../examples/store-groups/go/main.go)
+- **Example (TypeScript):** [`examples/store-groups/ts/main.ts`](../../examples/store-groups/ts/main.ts)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -600,6 +700,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>
@@ -1169,6 +1271,156 @@ The session cross-language file `goldens/session_cross_language_v1.txt` has the 
 Until M5 merges to `main` the two session goldens are unpublished: a confirmed defect in the
 producer may be corrected in place with the user's decision; after the merge, never.
 
+## MLS state envelopes and member fingerprints (suite `0x0005`)
+
+`lunecrypto::mls` (feature `mls`, milestone M6) runs RFC 9420 groups through openmls 0.9.2. Two
+things in it are lunecrypto's own and are defined here: the **member fingerprint** and the **state
+envelopes** that persist a client and a group. Everything the protocol puts on the wire (key
+packages, Welcomes, commits, application messages) is a plain RFC 9420 `MLSMessage` with no
+lunecrypto header and no suite id, so any MLS implementation reads and writes it; this page does
+not version it. The two definitions below stay 0.x until the M7 freeze; a change after it is a
+new suite id.
+
+The default cipher suite of a group is MLS `0x0003`
+(`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
+(`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
+and interoperate. Neither is post-quantum. Do not confuse the MLS code point (a protocol value)
+with lunecrypto's suite id `0x0005` (the envelope format below).
+
+Notation: `‖` is concatenation. Integers are big-endian.
+
+### Member fingerprint
+
+```
+member_fingerprint = SHA-256( "lunecrypto-mls-member-v1" ‖ u32(len identity) ‖ identity
+                              ‖ u16(0x0807) ‖ ed25519 public key (32) )
+```
+
+32 bytes. `identity` is the application identity of the member's Basic credential (1 to 1024 bytes
+for a client; the function itself accepts any length below 2³²); `0x0807` is the MLS signature
+scheme code of Ed25519; the key is the member's raw Ed25519 public key. Every trust decision of
+the API compares a fingerprint the caller learned out of band with this value in constant time:
+`TrustedKeyPackage::verify` before an add, `PendingJoin::accept` before a join (the inviter) and
+`Group::merge_staged` before an incoming commit that adds a member or changes one's credential or
+key. The fingerprint covers the identity and the signing key only, so it survives a new key
+package.
+
+`goldens/mls_v1.json` holds nine fingerprint cases (fixed identity and key patterns, and clients
+generated under `FixedRng` seeds), each with `identity`, `signature_key` and `fingerprint` in hex;
+`reference/mls_fingerprint_v1.py` (Python standard library only) recomputes every one from this
+definition alone.
+
+### Envelope (kinds `0x01` and `0x02`)
+
+Every envelope starts with the 4-byte header `0x01 ‖ 0x0005 ‖ kind`:
+
+| Kind | Object |
+|---|---|
+| `0x01` | client envelope |
+| `0x02` | group envelope |
+
+```
+envelope = header (4) ‖ AEAD box v1 (suite 0x0001, XChaCha20-Poly1305)
+box      = seal(key = the caller's aead::Key, plaintext = inner, caller aad = header)
+```
+
+The AEAD aad is `01 00 01 ‖ header` (box header, then the envelope header). `import` refuses a
+wrong key, any changed byte, an envelope of the other kind, and an inner layout that is not exactly
+the one below, always with the single error `Rejected`; the inner layout is parsed only after the
+box opens, and an envelope longer than a box around a maximal inner layout is refused before
+anything is read.
+
+```
+inner = inner_version u8 = 1 ‖ storage_version u16 = 1 ‖ signing seed (32, Ed25519)
+        ‖ identity_len u16 (1..=1024) ‖ identity
+        ‖ [group envelope only: group_id_len u16 ‖ group_id]
+        ‖ entry_count u32 ‖ entry*
+entry = table u8 ‖ key_len u32 ‖ key ‖ value_len u32 ‖ value
+```
+
+An entry is one record of the store behind openmls's storage trait (storage version 1, the
+`StorageProvider<1>` of openmls 0.9); `key` and `value` are openmls's own `serde_json` bytes.
+`table` is one of:
+
+| `table` | Records | `table` | Records |
+|---|---|---|---|
+| 1 | join config | 10 | message secrets |
+| 2 | own leaf nodes | 11 | resumption PSK |
+| 3 | queued proposal | 12 | own leaf index |
+| 4 | proposal queue refs | 13 | epoch secrets |
+| 5 | tree | 14 | signature key pair |
+| 6 | interim transcript hash | 15 | encryption key pair |
+| 7 | group context | 16 | epoch key pairs |
+| 8 | confirmation tag | 17 | key package |
+| 9 | group state | 18 | PSK |
+
+The form is canonical: entries are strictly increasing by `(table, key)`, keys compared as bytes,
+so `encode(decode(x)) = x`. A duplicate or out-of-order entry, an unknown table, a
+`storage_version` other than 1, a truncation, a trailing byte and any bound below are `Rejected`:
+
+| Bound | Value |
+|---|---|
+| inner layout | at most 32 MiB |
+| entries | at most 1 048 576 |
+| key | at most 64 KiB |
+| value | at most 16 MiB |
+| key packages in one client | at most 2048 |
+
+A client envelope holds the client's signing key, its identity and its unused key packages. A group
+envelope holds one group's state, its own copy of the signing key and credential, and the group id.
+A key package moves from the client to the group's store when a join succeeds (the client is
+exported again afterwards).
+
+**Export rules.** A group exports while its own outgoing commit is pending: the pending commit is
+part of the stored state, so an import can confirm it or discard it (`has_pending_commit`). It
+does not export while an incoming commit is staged (`InvalidParameter`): a staged commit is
+transient, and the previous export plus the same message from the delivery service is the recovery.
+The outgoing commit and Welcome bytes themselves are not stored.
+
+**Stored private keys.** The X25519 HPKE private keys in the entries are in the clamped form that
+the `hpke` crate (0.15) serializes. It differs from the unclamped private key RFC 9180 appendix A.1
+lists for the same `ikm`; the public key is the same, and either form opens a ciphertext sealed to
+it. Only public keys are exchanged with other implementations, and an envelope is read only by
+lunecrypto.
+
+### What a golden pins, and what it cannot
+
+openmls reads the clock and, on native targets, encrypts the nodes of an update path in parallel
+(rayon), each one a draw from the injected `Rng` in scheduler order. So, under a fixed `Rng`:
+
+- the group state carries a timestamp (`added_at`, in the message-secrets entry), so no two
+  exports are byte-equal;
+- a commit that carries an update path differs between runs on native targets, and so does
+  everything derived from it: later application messages, the epoch secrets, the confirmation tag
+  and the transcript hash;
+- a key package and its leaf node depend on the clock through their lifetime, which runs from one
+  hour before it was made for about 84 days.
+
+MLS bytes are therefore **compared by behaviour, never byte for byte**, between runs, and between
+native and wasm. No golden, vector line or test compares a commit, Welcome, key package,
+application message or envelope that a run produced.
+
+- **Deterministic goldens** (`goldens/mls_v1.json`): the member fingerprints, the two envelope
+  headers, and negative parser cases. A negative case names a fixture field and a mutation
+  (flip the format, suite or kind byte, flip a body byte, truncate, empty, add a trailing byte) and
+  the importer it goes to; the mutated bytes are not stored. Every one is `Rejected`, and each
+  envelope given to the importer of the other kind is too.
+- **A recorded fixture** (`goldens/mls_fixture_v1.json`): recorded once by
+  `write-goldens --record-mls-fixture`, which refuses when the file exists, and never regenerated.
+  It holds three clients and a three-member group (Alice creates it, adds Bob and Carol in one
+  commit, both join): the three client envelopes and the three group envelopes at epoch 1, an
+  application message from Alice and one from Carol with their plaintexts, and two commits made
+  from epoch 1: Carol's self-update (with her envelope while it was pending) and Alice's removal of
+  Carol (with her envelope while it was pending, and Bob's after he merged it), each with the epoch
+  authenticator every member reaches. It also holds the key package Bob left unused, which expires
+  and so is only ever mutated. Tests import every envelope and process every message and commit,
+  and the group continues from the restored state. The same file is imported by the wasm binding.
+- **The MLS cross-language file** (`goldens/mls_cross_language_v1.txt`) has the line format of
+  `cross_language_v1.txt` and the ops `mls_member_fingerprint`, `mls_key_package_info`,
+  `mls_group_process` and `rt_mls`; its header states each op's arguments and expectation. Every
+  MLS byte string in it comes from the fixture, and every `mls_key_package_info` line is a
+  refusal.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -1186,8 +1438,9 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
+| `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
 
-M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout stays 0.x until the M7 freeze. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.
 
 ---
@@ -1220,8 +1473,8 @@ reported by crates.io for that version.
 <!-- deps-table:start -->
 | Crate | Version | License | Purpose | Audit status | Status |
 |---|---|---|---|---|---|
-| `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
-| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
+| `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD); IETF ChaCha20-Poly1305 (96-bit nonce) for the MLS provider's suite `0x0003`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
+| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-21). Not verified elsewhere. | in use |
@@ -1233,7 +1486,7 @@ reported by crates.io for that version.
 | `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | in use |
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
-| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
+| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
 | `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README was not read separately. Not verified elsewhere. | in use |
 | `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-24). The audit report was not read, so its date, version and scope are not verified; the `low-level-api` constructor lunecrypto uses is not shown to be covered by it. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
@@ -1242,10 +1495,17 @@ reported by crates.io for that version.
 | `js-sys` | 0.3.107 | MIT OR Apache-2.0 | JavaScript built-in types (`Uint8Array`, `Error`) for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.3.107, read 2026-11-24). Not verified elsewhere. | in use |
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-21). Not verified elsewhere. | in use |
 | `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-21). | in use |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`, also tooling in `xtask` and the testkit); not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.154, read 2026-11-24). Not verified elsewhere. | in use |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`), for the MLS storage values (`lunecrypto-mls`, as openmls writes them; step 4), and tooling in `xtask` and the testkit; not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.154, read 2026-11-24). Not verified elsewhere. | in use |
+| `openmls` | 0.9.2 | MIT | MLS (RFC 9420) group engine for `lunecrypto-mls` (named only in its `openmls` module), run over a provider built on lunecrypto's own primitives, never over openmls's stock providers (decision D14); no default features, `js` on wasm32-unknown-unknown only; the draft features (`virtual-clients-draft`, `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`), `test-utils`, `libcrux-provider`, `sqlite-provider` and `fork-resolution` are off and `cargo xtask boundaries` fails if one comes on | The crate README states no audit (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/README.md, read 2026-11-24). The project's blog reports an independent audit by SRLabs, funded by the Sovereign Tech Agency (https://blog.openmls.tech/posts/2026-05-27-independent-audit/, dated 2026-05-27, read 2026-11-24): 8 issues, one rated High (improper authentication of MACs), fixed in releases the post names as "8.1 and 7.3" (read as 0.8.1 and 0.7.3, not verified), and one Low issue still open when it was written. The report itself was not read, so the audited version, whether it covers 0.9.2 and the state of the Low issue now are not verified. The repository lists seven security advisories (https://github.com/openmls/openmls/security/advisories, read 2026-11-24); each one's advisory page names a patched version at or below 0.9.2, among them GHSA-gc79-23g3-8g52 (patched 0.9.1), GHSA-p276-g3f3-wwgh and GHSA-94v4-rg25-x625 (both patched 0.9.2, published 2026-10-22). They were published between 2025-09-26 and 2026-10-22, so more are to be expected; a bump of openmls is its own commit. | in use |
+| `openmls_traits` | 0.6.0 | MIT | The provider traits (`OpenMlsCrypto`, `OpenMlsRand`, `StorageProvider`) that `lunecrypto-mls` implements over lunecrypto's primitives (decisions D85, D86); no feature of lunecrypto's is on (`default` is empty and comes from openmls itself); `cargo xtask boundaries` fails if another one comes on | No audit stated in its README (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/traits/README.md, read 2026-11-24). It is part of the openmls repository; whether the SRLabs audit named under `openmls` covers it is not verified. | in use |
+| `tls_codec` | 0.5.0 | Apache-2.0 OR MIT | TLS presentation-language encoding (RFC 8446 with the extensions MLS needs) that openmls uses for every MLS message; transitive, brought in by openmls and re-exported by it, so lunecrypto does not name it. It parses untrusted network bytes inside openmls; lunecrypto caps every input before parsing (decision D89) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/formats/master/tls_codec/README.md, read 2026-11-24). Not verified elsewhere. | in use |
+| `rayon` | 1.12.0 | MIT OR Apache-2.0 | Data parallelism; a required dependency of openmls 0.9.2, which encrypts update-path nodes in `par_iter` on native targets (sequential on wasm32), so commit bytes are not reproducible under a fixed Rng there (decision D95). Transitive; lunecrypto does not name it | No audit stated in the README (https://raw.githubusercontent.com/rayon-rs/rayon/main/README.md, read 2026-11-24). Not verified elsewhere. | in use |
+| `web-time` | 1.1.0 | MIT OR Apache-2.0 | `std::time` replacement for wasm32-unknown-unknown, switched on by openmls's `js` feature (key-package lifetimes and secret-tree timestamps read it); transitive, present only in the wasm32 graph | No audit stated in the README (https://raw.githubusercontent.com/daxpedda/web-time/main/README.md, read 2026-11-24). Not verified elsewhere. | in use |
 <!-- deps-table:end -->
 
-The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This brings in `hpke`'s DHKEM(X25519) code, which lunecrypto does not expose, plus `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suite does not use).
+openmls's stock providers (`openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_libcrux_crypto`) and the crates behind them (`hpke-rs`, `fpe`) are never dependencies of any lunecrypto crate: `cargo xtask boundaries` fails if one is in the resolved graph. The M6 plan probed `cargo deny check` with `openmls_rust_crypto` added and reports three advisories and the MPL-2.0 licence (decision D14); that probe was not re-run for this page. lunecrypto's own provider for openmls is covered by the primitives' vectors and by the upstream openmls test suite run against it (`scripts/mls-upstream-check.sh`, outside the gate); the section "Groups: MLS (M6)" below says what that evidence is and what it is not.
+
+The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code and its `aes` feature (AES-128-GCM over the same `aes-gcm` 0.11.1 as the row above) serve only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed` or `kex`.
 
 ## Mitigations
 
@@ -1463,6 +1723,100 @@ each one into a zeroizing buffer in wasm memory, while C and Go read the caller'
 add is handle management (see [bindings](bindings.md)): a double free or a use after free in C is
 undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes made.
 
+## Groups: MLS (M6)
+
+`lunecrypto::mls` (feature `mls`; C `lc_mls_*`; Go `mls`; JavaScript `MlsClient`, `MlsGroup`,
+`MlsPendingJoin`) runs MLS groups (RFC 9420) on openmls 0.9.2, over a crypto provider that
+lunecrypto writes over its own primitives (decision D14: openmls's stock providers are never
+dependencies). **The glue between lunecrypto and openmls (the provider, the storage, the trust
+gates, the envelopes) is lunecrypto's own, has had no independent review and is unaudited, and its
+envelope layouts are 0.x until the M7 freeze.** openmls's own audit status is in the table above
+and is not shown to cover this version or this glue. What it gives and what it does not:
+
+- **Suites.** The default is `0x0003`
+  (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
+  (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is supported to
+  join and create groups that need it. Every other suite is refused. **Neither is post-quantum**:
+  a quantum adversary who breaks X25519 or Ed25519 reads recorded groups and can impersonate
+  members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
+  draft has no code points), and openmls's own post-quantum code points are not the draft's, so
+  none ships.
+- **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
+  it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
+  out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an
+  add, `PendingJoin::accept` for the inviter, `Group::merge_staged` for every member a commit adds
+  or whose credential or key it changes (the committer's own path update included). There is no
+  default and no way around them in any language.
+- **The joiner's trust model.** A joiner verifies only the inviter, the signer of the Welcome's
+  group information. Every other member is on the inviter's word: the inviter added each through
+  its own `verify`. `PendingJoin::members` returns every member's fingerprint before `accept`, and
+  `Group::members` after it; an app that needs the whole roster verified compares those lists with
+  its directory before `accept` (the `create-group` examples do, in all four languages). No roster
+  gate is offered in v1: it would force every joiner to know the full roster in advance. A removed
+  member keeps what it already had; removal protects later epochs only. The delivery service must
+  order commits, and a commit and its Welcome must travel together.
+- **What the upstream suite does not exercise: the provider's signing.** openmls's own tests sign
+  with `openmls_basic_credential`, which calls ed25519-dalek directly, never the provider's
+  `sign`. So the green upstream run is not evidence for signing. Evidence for signing comes from
+  elsewhere: the offline `crypto-basics` vectors, which run SignWithLabel and VerifyWithLabel
+  through the provider for suites 1 and 3, and the harness's interop crate, in which lunecrypto's
+  side signs through its own signer and the provider and stock openmls verifies, and the reverse,
+  for both suites. Verification is strict (the provider refuses small-order keys and non-canonical
+  signatures).
+- **Reproducibility has limits (decision D95).** Every random draw (signing keys, HPKE
+  encapsulations, openmls's own draws, envelope nonces) comes from the injected `Rng`, and the
+  `_with_rng` twins make tests deterministic as far as that goes. Two things still vary the bytes:
+  openmls reads the clock (the group state carries an `added_at` timestamp; key package and leaf
+  lifetimes are read to the second), and on native targets openmls encrypts update-path nodes on a
+  thread pool, so the order of draws, and with it a commit with an update path and everything
+  derived from it, follows the scheduler. Key packages, commits, Welcomes, messages and envelopes
+  are therefore never byte-equal between two runs, between native and wasm, or between languages.
+  The goldens pin only the deterministic producers (member fingerprints, the envelope header and
+  parser negatives made from recorded bytes); everything else is covered by a fixture recorded
+  once and checked by import and process, and by round trips that assert behaviour. Stored X25519
+  private keys are in the clamped form of the `hpke` crate; only public keys are exchanged.
+- **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the
+  gate and needs the network. It clones openmls at tag `v0.9.2`, proves the clone's `openmls/src`,
+  `traits/src` and `openmls_test/src` equal the crates.io packages, builds a shim named
+  `openmls_rust_crypto` over lunecrypto's provider (the same `RustCryptoMls` instantiation the
+  facade ships, reachable only through a feature, `upstream-harness`, that `cargo xtask boundaries`
+  proves is on in no workspace graph), and runs openmls's whole test suite, every KAT included,
+  once with the stock provider (the baseline) and once with the shim. One upstream test is patched:
+  the encryption KAT runs every vector without asking the provider which suites it supports, so
+  the patch (`scripts/mls-upstream/kat_encryption.patch`, checked by hash) adds that filter and
+  counts the vectors that ran. The P256 copies of each test (suite `0x0002`, which lunecrypto does
+  not support) are excluded by name; there is no other skip list. The shim passes when its passing
+  set is the baseline's minus the P256 names, exactly, with at least one test run for each of
+  `0x0001` and `0x0003`, the encryption KAT's count equal to the number of `0x0001` and `0x0003`
+  vectors in the file, one `openmls_traits` in the tree, the harness lock aligned with the
+  repository's `Cargo.lock`, and the two-provider interop passing in both roles. A test that
+  fails against the stock provider too is reported as upstream-red, never skipped. At the first
+  run (M6 step 0) the baseline passed 912 tests and the shim 641, the 274 absent names all being
+  P256. The latest result is the log of the `mls-upstream` job in CI and is recorded for each
+  milestone when its final tip is run; a change to openmls, the provider or the primitives
+  re-runs it.
+- **The vendored vectors and their licence (decision D99).** `crypto-basics.json`, the one MLS
+  test-vector file the offline gate reads, is vendored under
+  `crates/lunecrypto-testkit/vectors/mlswg/` from openmls v0.9.2 (commit
+  `8a8f83b4b61fc45f28facec25e914992b3465de6`), together with openmls's `LICENSE` (MIT); the vectors
+  originate from the mlswg repository, which states no licence of its own. The manifest records
+  the URL, commit and sha256 of both files. The other 18 KAT files need openmls internals and run
+  only in the harness, from the clone.
+- **openmls can panic on bad input, and lunecrypto does not hide it (decision D98).** The rules
+  against `unwrap` and `panic!` bind lunecrypto's code, not openmls's. lunecrypto caps every input
+  before parsing (1 MiB for a key package, 16 MiB for a Welcome or a commit, the plaintext plus
+  1 MiB for a message), refuses an oversize one as `Rejected`, and runs a deterministic mutation
+  test (at least 10,000 single-byte and truncation mutations per input kind) that must end in `Ok`
+  or `Err`. A panic found is reported upstream and to the user; it is never wrapped in
+  `catch_unwind`. In WebAssembly a panic is an opaque trap that ends the module.
+- **What the bindings copy.** The JavaScript binding copies every byte input into a zeroizing
+  buffer in wasm memory. The C and Go bindings read the caller's buffer in place (the caller owns
+  and wipes it). Bytes the library produces and that are secret (a decrypted plaintext) are copies
+  in the caller's memory: `lc_wipe` in C, `lunecrypto.Wipe` in Go, `fill(0)` in JavaScript. In C
+  and Go the produced bytes sit in the handle's zeroizing outbox until the next producing call or
+  the free; the wrappers read the outbox only after a success status, so a failed call never hands
+  out an earlier plaintext. The handle rules are in [bindings](bindings.md).
+
 ## Duplicate hpke (D23)
 
 vodozemac 0.11.2 depends on `hpke` 0.14.1 while lunecrypto pins `hpke` 0.15.1, so two versions
@@ -1675,6 +2029,54 @@ Rules that hold in all three:
   made reproducible in any language (see [security](security.md)).
 - **Messages are not canonical.** Do not use a message's bytes as an identifier in any language.
 
+## Groups (MLS): handles, the outbox and threads
+
+`mls` (tasks `create-group`, `group-messages` and `store-groups`) has three kinds of handle: a
+client (an identity, its signing key and its unused key packages), a group (one member's state of
+one group) and a pending join (a processed Welcome that is not yet accepted). Lifetime and thread
+rules are those of sessions above, with these forms:
+
+| | form | free it | after the free | one handle from two threads |
+|---|---|---|---|---|
+| **C** | opaque `lc_mls_client_t *`, `lc_mls_group_t *`, `lc_mls_pending_join_t *` | `lc_mls_client_free`, `lc_mls_group_free`, `lc_mls_pending_join_free` (NULL is a no-op) | a double free or a use after free is undefined behaviour | forbidden: never use one handle from two threads at once |
+| **Go** | `*mls.Client`, `*mls.Group`, `*mls.PendingJoin` | `Close()`, safe to call twice and on nil; a cleanup frees a forgotten value | every method returns `lunecrypto.ErrInvalidParameter`, never a crash | allowed: each value has its own mutex; `PendingJoin.Accept` takes the pending join's, then the client's |
+| **TypeScript** | classes `MlsClient`, `MlsGroup`, `MlsPendingJoin` | `free()` (in a `finally`) | wasm-bindgen throws `Error: null pointer passed to rust`, which is not a `LunecryptoError` and has no `code` | one thread owns the module's memory; a re-entrant call on one object is refused by wasm-bindgen's borrow check |
+
+- **The outbox (C and Go).** A C call that advances state and produces bytes (key packages, a
+  commit and its Welcome, an application message, a decrypted plaintext) returns only a status and
+  stores the bytes in the handle's outbox. Read them with `lc_mls_client_output_count` /
+  `lc_mls_client_output` and `lc_mls_group_output_count` / `lc_mls_group_output`: item `i` is
+  copied out under the buffer protocol (an exact length; a smaller capacity is
+  `LC_ERROR_INVALID_PARAMETER` with `*out_len` set to the length and nothing written; a zero-length
+  item, such as an empty plaintext, succeeds with `*out_len = 0`). Reading never runs
+  cryptography, so a retry with a larger buffer returns the same bytes. A producing call that
+  succeeds replaces the whole outbox; one that fails leaves the previous one in place, which after
+  a `process` can be a plaintext. **Read the outbox only after a success status of the call that
+  filled it.** The Go package does; in C, check the status first. The outbox is zeroized when
+  replaced and when the handle is freed.
+- **Views.** Members, the inviter, the sender of a processed message and the staged commit's three
+  lists (`LC_MLS_STAGED_ADDED`, `LC_MLS_STAGED_CHANGED`, `LC_MLS_STAGED_REMOVED`) come through index
+  getters into `lc_mls_member_t` (leaf index, fingerprint, signature key), each with a getter for
+  the identity (buffer protocol). Go returns `mls.Member`, `mls.KeyPackageInfo` and
+  `mls.CommitView` structs; TypeScript returns plain objects (`MlsMember`, `MlsKeyPackageInfo`,
+  `MlsCommitView`, `MlsOutgoing`, `MlsProcessed`).
+- **Fingerprints.** C passes a list as `const uint8_t (*)[32]` with a count (pre-C23 compilers
+  need the array declared `const` or a cast). Go takes `[32]byte` values
+  (`mls.VerifyKeyPackage`, `PendingJoin.Accept`, `Group.MergeStaged`). TypeScript takes
+  `Uint8Array`s, and a fingerprint that is not exactly 32 bytes throws code 1. In every language
+  the library compares them; the binding never decides.
+- **What differs by language.** Asking for zero key packages (`lc_mls_client_key_packages(client, 0)`,
+  `KeyPackages(0)`, `keyPackages(0)`) is `InvalidParameter` in C, Go and TypeScript. TypeScript `epoch()` is a `bigint`, `forgetKeyPackagesBefore`
+  takes a `bigint` of Unix seconds, and a suite is the number `1` or `3`. Go `ForgetKeyPackagesBefore`
+  takes a `uint64` of Unix seconds. Go and TypeScript copy plaintexts into their own heap: wipe
+  them (`lunecrypto.Wipe`, `fill(0)`).
+- **Export before you act.** `export` is allowed while this member's own commit is pending, and
+  refused (`InvalidParameter`) while an incoming commit is staged. In all languages the order is:
+  call, export, then send or use the output (see [rules](rules.md)).
+- **Bytes are not comparable.** MLS output depends on the clock and thread scheduling; the vector
+  file `mls_cross_language_v1.txt` pins fingerprints, parser refusals and recorded-once messages,
+  and its round trip (`rt_mls`) asserts behaviour, never bytes.
+
 ## Errors
 
 Every language has the same three failures, with the same numeric code:
@@ -1720,10 +2122,11 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run two vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives) and `session_cross_language_v1.txt` (the sessions, whose lines over replies come
-from the recorded fixture, see [formats](formats.md)), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of both. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run three vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
+from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
+refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
+Go and JavaScript runners each check that they ran every line of all three. `cargo xtask examples` builds and runs every task's example in all four languages.
 
 ---
 
@@ -7887,6 +8290,2139 @@ try {
     'an account envelope given to Session.import must be Rejected',
   );
   console.log('store-sessions: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Create an end-to-end encrypted group and add members (`create-group`)
+
+Source: `examples/create-group/rust/main.rs`
+
+```rust
+//! Task `create-group`: create an MLS group, add two members whose key packages were checked
+//! against a directory, and join through a Welcome after checking the inviter and the roster.
+
+use std::collections::BTreeMap;
+
+use lunecrypto::Error;
+use lunecrypto::mls::{Client, Group, Member, TrustedKeyPackage, parse_key_package};
+
+/// A stand-in for the directory the members trust: identity to fingerprint, filled when each
+/// person enrolls and read through a channel the delivery service cannot change (in person, a
+/// signed list, a verified profile). It is never filled from the key packages and Welcomes
+/// that arrive over the network.
+type Directory = BTreeMap<Vec<u8>, [u8; 32]>;
+
+fn lookup(directory: &Directory, identity: &[u8]) -> Result<[u8; 32], Error> {
+    directory.get(identity).copied().ok_or(Error::Rejected)
+}
+
+/// Whether every member a Welcome lists is in the directory with that very fingerprint.
+fn roster_matches(directory: &Directory, members: &[Member]) -> bool {
+    members.iter().all(|member| {
+        lookup(directory, member.identity()).is_ok_and(|expected| expected == member.fingerprint())
+    })
+}
+
+fn main() -> Result<(), Error> {
+    let alice = Client::generate(b"alice")?;
+    let mut bob = Client::generate(b"bob")?;
+    let mut carol = Client::generate(b"carol")?;
+
+    // Enrollment: each person's fingerprint goes into the directory (here, read off their own
+    // client at the moment they sign up).
+    let mut directory = Directory::new();
+    for client in [&alice, &bob, &carol] {
+        directory.insert(client.identity().to_vec(), client.fingerprint()?);
+    }
+
+    // Bob and Carol publish key packages to a server, which hands each out once. Store each
+    // client's `export` after making key packages (see task `store-groups`).
+    let bob_package = bob
+        .key_packages(1)?
+        .into_iter()
+        .next()
+        .ok_or(Error::Rejected)?;
+    let carol_package = carol
+        .key_packages(1)?
+        .into_iter()
+        .next()
+        .ok_or(Error::Rejected)?;
+
+    // Alice creates the group. She trusts a key package only when its fingerprint matches the
+    // directory's; a key package a server swapped in has another fingerprint and is refused.
+    let mut group = Group::create(&alice)?;
+    assert_eq!(
+        TrustedKeyPackage::verify(
+            parse_key_package(&bob_package)?,
+            &lookup(&directory, b"carol")?
+        )
+        .map(|_| ()),
+        Err(Error::Rejected)
+    );
+    let bob_trusted = TrustedKeyPackage::verify(
+        parse_key_package(&bob_package)?,
+        &lookup(&directory, b"bob")?,
+    )?;
+    let carol_trusted = TrustedKeyPackage::verify(
+        parse_key_package(&carol_package)?,
+        &lookup(&directory, b"carol")?,
+    )?;
+
+    // One commit adds both. It is pending: Alice stores her state, sends `commit` to the
+    // existing members (none yet) and `welcome` to the new ones, and applies the commit once
+    // the delivery service accepted it.
+    let out = group.add(&[bob_trusted, carol_trusted])?;
+    group.confirm_commit()?;
+    let welcome = out.welcome().ok_or(Error::Rejected)?;
+
+    // Each joiner processes the Welcome, compares the whole roster with the directory, and
+    // accepts only the inviter it expects. A joiner that checked only the inviter would trust
+    // the other member on Alice's word.
+    for (name, client) in [(&b"bob"[..], &mut bob), (&b"carol"[..], &mut carol)] {
+        let mut pending = client.join(welcome)?;
+        if !roster_matches(&directory, pending.members()) {
+            return Err(Error::Rejected);
+        }
+        // A fingerprint that is not the inviter's is refused, and the pending join stays usable.
+        let other = lookup(&directory, name)?;
+        assert_eq!(
+            pending.accept(client, &other).map(|_| ()),
+            Err(Error::Rejected)
+        );
+        let joined = pending.accept(client, &lookup(&directory, b"alice")?)?;
+        assert_eq!(joined.epoch_authenticator(), group.epoch_authenticator());
+        assert_eq!(joined.members()?.len(), 3);
+        // The joiner stores its client (the key package is spent) and the new group now.
+    }
+    println!("create-group: ok");
+    Ok(())
+}
+```
+
+## Create an end-to-end encrypted group and add members (`create-group`), C
+
+Source: `examples/create-group/c/main.c`
+
+```c
+/* Task `create-group`: create an MLS group, add two members whose key packages were checked
+ * against a directory, and join through a Welcome after checking the inviter and the roster (C).
+ *
+ * The same scenario as examples/create-group/rust/main.rs. Clients, groups and pending joins are
+ * opaque handles: each constructor writes its handle only on success, each `_free` releases one
+ * (NULL is a no-op), and one handle is never used by two threads at once.
+ *
+ * Calls that produce bytes put them in the handle's outbox and return only a status; the bytes
+ * are read with `*_output_count` and `*_output` afterwards, and only after a success status
+ * (a failed call leaves the previous outbox in place). Nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define BUF 65536
+#define TRY(call)                         \
+    do {                                  \
+        status = (call);                  \
+        if (status != LC_OK) {            \
+            result = fail(#call, status); \
+            goto cleanup;                 \
+        }                                 \
+    } while (0)
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "create-group: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+static int mismatch(const char *what) {
+    fprintf(stderr, "create-group: %s\n", what);
+    return 1;
+}
+
+/* A stand-in for the directory the members trust: identity to fingerprint, filled when each
+ * person enrolls and read through a channel the delivery service cannot change (in person, a
+ * signed list, a verified profile). It is never filled from the key packages and Welcomes that
+ * arrive over the network. */
+typedef struct {
+    const char *identity;
+    uint8_t fingerprint[LC_MLS_FINGERPRINT_LEN];
+} Entry;
+
+static Entry directory[3] = {{"alice", {0}}, {"bob", {0}}, {"carol", {0}}};
+
+static const uint8_t *lookup(const uint8_t *identity, size_t identity_len) {
+    size_t i;
+    for (i = 0; i < 3; i++) {
+        if (strlen(directory[i].identity) == identity_len &&
+            memcmp(directory[i].identity, identity, identity_len) == 0) {
+            return directory[i].fingerprint;
+        }
+    }
+    return NULL;
+}
+
+/* Whether every member the Welcome lists is in the directory with that very fingerprint. */
+static int roster_matches(const lc_mls_pending_join_t *pending) {
+    size_t count = 0, i;
+    if (lc_mls_pending_join_member_count(pending, &count) != LC_OK) {
+        return 0;
+    }
+    for (i = 0; i < count; i++) {
+        lc_mls_member_t member;
+        uint8_t identity[1024];
+        size_t identity_len = sizeof identity;
+        const uint8_t *expected;
+        if (lc_mls_pending_join_member(pending, i, &member) != LC_OK ||
+            lc_mls_pending_join_member_identity(pending, i, identity, &identity_len) != LC_OK) {
+            return 0;
+        }
+        expected = lookup(identity, identity_len);
+        if (expected == NULL || memcmp(expected, member.fingerprint, LC_MLS_FINGERPRINT_LEN) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Reads output `i` of a client's outbox into `out`. */
+static int32_t client_output(const lc_mls_client_t *client, size_t i, uint8_t *out, size_t *len) {
+    *len = BUF;
+    return lc_mls_client_output(client, i, out, len);
+}
+
+static int32_t group_output(const lc_mls_group_t *group, size_t i, uint8_t *out, size_t *len) {
+    *len = BUF;
+    return lc_mls_group_output(group, i, out, len);
+}
+
+/* Compares the epoch authenticators of two groups. */
+static int32_t same_authenticator(const lc_mls_group_t *a, const lc_mls_group_t *b, int *same) {
+    uint8_t ea[64], eb[64];
+    size_t la = sizeof ea, lb = sizeof eb;
+    int32_t status = lc_mls_group_epoch_authenticator(a, ea, &la);
+    if (status == LC_OK) {
+        status = lc_mls_group_epoch_authenticator(b, eb, &lb);
+    }
+    *same = status == LC_OK && la == lb && memcmp(ea, eb, la) == 0;
+    return status;
+}
+
+int main(void) {
+    lc_mls_client_t *clients[3] = {NULL, NULL, NULL}; /* alice, bob, carol */
+    lc_mls_group_t *alice_group = NULL;
+    lc_mls_group_t *joined[3] = {NULL, NULL, NULL};
+    lc_mls_pending_join_t *pending = NULL;
+    static uint8_t key_package[2][BUF];
+    static uint8_t welcome[BUF];
+    size_t key_package_len[2], welcome_len, i, members = 0;
+    const uint8_t *key_packages[2];
+    uint8_t fingerprints[2][LC_MLS_FINGERPRINT_LEN];
+    uint8_t wrong[1][LC_MLS_FINGERPRINT_LEN];
+    int32_t status;
+    int result = 0, same = 0;
+    const char *names[3] = {"alice", "bob", "carol"};
+
+    for (i = 0; i < 3; i++) {
+        TRY(lc_mls_client_generate((const uint8_t *)names[i], strlen(names[i]), &clients[i]));
+        /* Enrollment: each person's fingerprint goes into the directory (here, read off their own
+         * client at the moment they sign up). */
+        TRY(lc_mls_client_fingerprint(clients[i], &directory[i].fingerprint));
+    }
+
+    /* Bob and Carol publish key packages to a server, which hands each out once. Store each
+     * client's `lc_mls_client_export` after making key packages (see task `store-groups`). */
+    for (i = 0; i < 2; i++) {
+        TRY(lc_mls_client_key_packages(clients[i + 1], 1));
+        TRY(client_output(clients[i + 1], 0, key_package[i], &key_package_len[i]));
+        key_packages[i] = key_package[i];
+        memcpy(fingerprints[i], lookup((const uint8_t *)names[i + 1], strlen(names[i + 1])),
+               LC_MLS_FINGERPRINT_LEN);
+    }
+
+    /* Alice creates the group. A key package is trusted only when its fingerprint matches the
+     * directory's: a key package a server swapped in has another fingerprint and is refused. */
+    TRY(lc_mls_group_create(clients[0], &alice_group));
+    memcpy(wrong[0], fingerprints[1], LC_MLS_FINGERPRINT_LEN); /* Carol's, offered for Bob's */
+    status = lc_mls_group_add(alice_group, key_packages, key_package_len,
+                              (const uint8_t(*)[LC_MLS_FINGERPRINT_LEN])wrong, 1);
+    if (status != LC_ERROR_REJECTED) {
+        result = mismatch("a key package with another member's fingerprint was not refused");
+        goto cleanup;
+    }
+
+    /* One commit adds both. It is pending: Alice stores her state, sends the commit (item 0) to
+     * the existing members (none yet) and the Welcome (item 1) to the new ones, and applies the
+     * commit once the delivery service accepted it. */
+    TRY(lc_mls_group_add(alice_group, key_packages, key_package_len,
+                         (const uint8_t(*)[LC_MLS_FINGERPRINT_LEN])fingerprints, 2));
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    TRY(group_output(alice_group, 1, welcome, &welcome_len));
+
+    /* Each joiner processes the Welcome, compares the whole roster with the directory, and
+     * accepts only the inviter it expects. A joiner that checked only the inviter would trust the
+     * other member on Alice's word. */
+    for (i = 1; i < 3; i++) {
+        TRY(lc_mls_client_join(clients[i], welcome, welcome_len, &pending));
+        if (!roster_matches(pending)) {
+            result = mismatch("the Welcome's roster is not the directory's");
+            goto cleanup;
+        }
+        /* A fingerprint that is not the inviter's is refused, and the pending join stays usable. */
+        status = lc_mls_pending_join_accept(
+            pending, clients[i], (const uint8_t(*)[LC_MLS_FINGERPRINT_LEN])directory[i].fingerprint,
+            &joined[i]);
+        if (status != LC_ERROR_REJECTED) {
+            result = mismatch("a wrong inviter fingerprint was not refused");
+            goto cleanup;
+        }
+        TRY(lc_mls_pending_join_accept(
+            pending, clients[i], (const uint8_t(*)[LC_MLS_FINGERPRINT_LEN])directory[0].fingerprint,
+            &joined[i]));
+        TRY(same_authenticator(alice_group, joined[i], &same));
+        TRY(lc_mls_group_member_count(joined[i], &members));
+        if (!same || members != 3) {
+            result = mismatch("the joined group differs from Alice's");
+            goto cleanup;
+        }
+        /* The joiner stores its client (the key package is spent) and the new group now. */
+        lc_mls_pending_join_free(pending);
+        pending = NULL;
+    }
+    printf("create-group: ok\n");
+
+cleanup:
+    lc_mls_pending_join_free(pending);
+    for (i = 0; i < 3; i++) {
+        lc_mls_group_free(joined[i]);
+        lc_mls_client_free(clients[i]);
+    }
+    lc_mls_group_free(alice_group);
+    return result;
+}
+```
+
+## Create an end-to-end encrypted group and add members (`create-group`), Go
+
+Source: `examples/create-group/go/main.go`
+
+```go
+// Task `create-group`: create an MLS group, add two members whose key packages were checked
+// against a directory, and join through a Welcome after checking the inviter and the roster (Go).
+//
+// The same scenario as examples/create-group/rust/main.rs. Clients, groups and pending joins own
+// memory in the C library: Close each one when done.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mls"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "create-group:", err)
+		os.Exit(1)
+	}
+}
+
+// directory is a stand-in for the directory the members trust: identity to fingerprint, filled
+// when each person enrolls and read through a channel the delivery service cannot change (in
+// person, a signed list, a verified profile). It is never filled from the key packages and
+// Welcomes that arrive over the network.
+type directory map[string][mls.FingerprintLen]byte
+
+// rosterMatches reports whether every member a Welcome lists is in the directory with that very
+// fingerprint.
+func (d directory) rosterMatches(members []mls.Member) bool {
+	for _, m := range members {
+		if expected, ok := d[string(m.Identity)]; !ok || expected != m.Fingerprint {
+			return false
+		}
+	}
+	return true
+}
+
+func run() error {
+	names := []string{"alice", "bob", "carol"}
+	clients := map[string]*mls.Client{}
+	dir := directory{}
+	for _, name := range names {
+		c, err := mls.GenerateClient([]byte(name))
+		if err != nil {
+			return fmt.Errorf("GenerateClient (%s): %w", name, err)
+		}
+		defer c.Close()
+		clients[name] = c
+		// Enrollment: each person's fingerprint goes into the directory (here, read off their own
+		// client at the moment they sign up).
+		if dir[name], err = c.Fingerprint(); err != nil {
+			return fmt.Errorf("Fingerprint (%s): %w", name, err)
+		}
+	}
+
+	// Bob and Carol publish key packages to a server, which hands each out once. Export each
+	// client after making key packages (see task store-groups).
+	packages := map[string][]byte{}
+	for _, name := range names[1:] {
+		kps, err := clients[name].KeyPackages(1)
+		if err != nil {
+			return fmt.Errorf("KeyPackages (%s): %w", name, err)
+		}
+		packages[name] = kps[0]
+	}
+
+	// Alice creates the group. She trusts a key package only when its fingerprint matches the
+	// directory's; a key package a server swapped in has another fingerprint and is refused.
+	group, err := mls.CreateGroup(clients["alice"])
+	if err != nil {
+		return fmt.Errorf("CreateGroup: %w", err)
+	}
+	defer group.Close()
+	trusted := make([]mls.TrustedKeyPackage, 0, 2)
+	for _, name := range names[1:] {
+		info, err := mls.ParseKeyPackage(packages[name])
+		if err != nil {
+			return fmt.Errorf("ParseKeyPackage (%s): %w", name, err)
+		}
+		if _, err := mls.VerifyKeyPackage(info, dir["carol"]); name == "bob" && !errors.Is(err, lunecrypto.ErrRejected) {
+			return errors.New("a key package with another member's fingerprint was not refused")
+		}
+		t, err := mls.VerifyKeyPackage(info, dir[name])
+		if err != nil {
+			return fmt.Errorf("VerifyKeyPackage (%s): %w", name, err)
+		}
+		trusted = append(trusted, t)
+	}
+
+	// One commit adds both. It is pending: Alice stores her state, sends Commit to the existing
+	// members (none yet) and Welcome to the new ones, and applies the commit once the delivery
+	// service accepted it.
+	out, err := group.Add(trusted)
+	if err != nil {
+		return fmt.Errorf("Add: %w", err)
+	}
+	if err := group.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit: %w", err)
+	}
+
+	// Each joiner processes the Welcome, compares the whole roster with the directory, and
+	// accepts only the inviter it expects. A joiner that checked only the inviter would trust the
+	// other member on Alice's word.
+	for _, name := range names[1:] {
+		client := clients[name]
+		pending, err := client.Join(out.Welcome)
+		if err != nil {
+			return fmt.Errorf("Join (%s): %w", name, err)
+		}
+		defer pending.Close()
+		members, err := pending.Members()
+		if err != nil {
+			return fmt.Errorf("Members (%s): %w", name, err)
+		}
+		if !dir.rosterMatches(members) {
+			return errors.New("the Welcome's roster is not the directory's")
+		}
+		// A fingerprint that is not the inviter's is refused, and the pending join stays usable.
+		if _, err := pending.Accept(client, dir[name]); !errors.Is(err, lunecrypto.ErrRejected) {
+			return fmt.Errorf("a wrong inviter fingerprint gave %v, expected ErrRejected", err)
+		}
+		joined, err := pending.Accept(client, dir["alice"])
+		if err != nil {
+			return fmt.Errorf("Accept (%s): %w", name, err)
+		}
+		defer joined.Close()
+		mine, err := joined.EpochAuthenticator()
+		if err != nil {
+			return fmt.Errorf("EpochAuthenticator (%s): %w", name, err)
+		}
+		theirs, err := group.EpochAuthenticator()
+		if err != nil {
+			return fmt.Errorf("EpochAuthenticator (alice): %w", err)
+		}
+		all, err := joined.Members()
+		if err != nil {
+			return fmt.Errorf("Members (%s): %w", name, err)
+		}
+		if string(mine) != string(theirs) || len(all) != 3 {
+			return errors.New("the joined group differs from Alice's")
+		}
+		// The joiner exports its client (the key package is spent) and the new group now.
+	}
+	fmt.Println("create-group: ok")
+	return nil
+}
+```
+
+## Create an end-to-end encrypted group and add members (`create-group`), TypeScript
+
+Source: `examples/create-group/ts/main.ts`
+
+```ts
+// Task `create-group`: create an MLS group, add two members whose key packages were checked
+// against a directory, and join through a Welcome after checking the inviter and the roster
+// (TypeScript).
+//
+// The same scenario as examples/create-group/rust/main.rs. Clients, groups and pending joins live
+// in wasm memory and are zeroized when freed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`create-group: ${what}`);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** The code of the LunecryptoError a call throws, or 0 when it does not throw. */
+function codeOf(call: () => unknown): number {
+  try {
+    call();
+  } catch (error) {
+    return (error as { code: number }).code;
+  }
+  return 0;
+}
+
+// A stand-in for the directory the members trust: identity to fingerprint, filled when each
+// person enrolls and read through a channel the delivery service cannot change (in person, a
+// signed list, a verified profile). It is never filled from the key packages and Welcomes that
+// arrive over the network.
+const directory = new Map<string, Uint8Array>();
+
+function lookup(identity: string): Uint8Array {
+  const fingerprint = directory.get(identity);
+  check(fingerprint !== undefined, `${identity} is not in the directory`);
+  return fingerprint as Uint8Array;
+}
+
+/** Whether every member a Welcome lists is in the directory with that very fingerprint. */
+function rosterMatches(members: lc.MlsMember[]): boolean {
+  return members.every((member) => {
+    const expected = directory.get(decoder.decode(member.identity));
+    return expected !== undefined && sameBytes(expected, member.fingerprint);
+  });
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+try {
+  const clients = new Map<string, lc.MlsClient>();
+  for (const name of ['alice', 'bob', 'carol']) {
+    const client = lc.MlsClient.generate(encoder.encode(name));
+    objects.push(client);
+    clients.set(name, client);
+    // Enrollment: each person's fingerprint goes into the directory (here, read off their own
+    // client at the moment they sign up).
+    directory.set(name, client.fingerprint());
+  }
+  const client = (name: string): lc.MlsClient => clients.get(name) as lc.MlsClient;
+
+  // Bob and Carol publish key packages to a server, which hands each out once. Export each
+  // client after making key packages (see task store-groups).
+  const bobPackage = client('bob').keyPackages(1)[0] as Uint8Array;
+  const carolPackage = client('carol').keyPackages(1)[0] as Uint8Array;
+
+  // Alice creates the group. A key package is trusted only when its fingerprint matches the
+  // directory's: `add` compares them, and a key package a server swapped in is refused.
+  const group = lc.MlsGroup.create(client('alice'));
+  objects.push(group);
+  check(codeOf(() => group.add([bobPackage], [lookup('carol')])) === lc.ErrorCode.Rejected,
+    "a key package with another member's fingerprint was not refused");
+
+  // One commit adds both. It is pending: Alice stores her state, sends `commit` to the existing
+  // members (none yet) and `welcome` to the new ones, and applies the commit once the delivery
+  // service accepted it.
+  const out = group.add([bobPackage, carolPackage], [lookup('bob'), lookup('carol')]);
+  group.confirmCommit();
+  const welcome = out.welcome as Uint8Array;
+
+  // Each joiner processes the Welcome, compares the whole roster with the directory, and accepts
+  // only the inviter it expects. A joiner that checked only the inviter would trust the other
+  // member on Alice's word.
+  for (const name of ['bob', 'carol']) {
+    const pending = client(name).join(welcome);
+    objects.push(pending);
+    check(rosterMatches(pending.members()), "the Welcome's roster is not the directory's");
+    // A fingerprint that is not the inviter's is refused, and the pending join stays usable.
+    check(codeOf(() => pending.accept(client(name), lookup(name))) === lc.ErrorCode.Rejected,
+      'a wrong inviter fingerprint was not refused');
+    const joined = pending.accept(client(name), lookup('alice'));
+    objects.push(joined);
+    check(sameBytes(joined.epochAuthenticator(), group.epochAuthenticator()), "the joined group differs from Alice's");
+    check(joined.members().length === 3, 'the joined group does not have three members');
+    // The joiner exports its client (the key package is spent) and the new group now.
+  }
+  console.log('create-group: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Send, receive and change an end-to-end encrypted group (`group-messages`)
+
+Source: `examples/group-messages/rust/main.rs`
+
+```rust
+//! Task `group-messages`: send and receive in a group, add a member through the merge gate,
+//! rotate keys, remove a member and resolve a conflicting commit.
+
+use lunecrypto::Error;
+use lunecrypto::mls::{Client, Group, Member, Processed, TrustedKeyPackage, parse_key_package};
+
+/// Receives one commit, which must be a commit.
+fn receive_commit(group: &mut Group, commit: &[u8]) -> Result<lunecrypto::mls::CommitView, Error> {
+    match group.process(commit)? {
+        Processed::Commit(view) => Ok(view),
+        Processed::Application { .. } | Processed::Proposal { .. } => Err(Error::Rejected),
+    }
+}
+
+fn main() -> Result<(), Error> {
+    let alice = Client::generate(b"alice")?;
+    let mut bob = Client::generate(b"bob")?;
+    let mut carol = Client::generate(b"carol")?;
+    // Fingerprints as each member got them from the directory (see task `create-group`).
+    let (alice_fp, bob_fp, carol_fp) = (
+        alice.fingerprint()?,
+        bob.fingerprint()?,
+        carol.fingerprint()?,
+    );
+
+    // Alice and Bob form a group.
+    let bob_package = bob
+        .key_packages(1)?
+        .into_iter()
+        .next()
+        .ok_or(Error::Rejected)?;
+    let mut alice_group = Group::create(&alice)?;
+    let out = alice_group.add(&[TrustedKeyPackage::verify(
+        parse_key_package(&bob_package)?,
+        &bob_fp,
+    )?])?;
+    alice_group.confirm_commit()?;
+    let mut pending = bob.join(out.welcome().ok_or(Error::Rejected)?)?;
+    let mut bob_group = pending.accept(&mut bob, &alice_fp)?;
+
+    // Messages go both ways. Each member stores its state after every call that changes it.
+    let message = alice_group.encrypt(b"hello bob")?;
+    let Processed::Application { sender, plaintext } = bob_group.process(&message)? else {
+        return Err(Error::Rejected);
+    };
+    assert_eq!(sender.fingerprint(), alice_fp);
+    assert_eq!(plaintext.expose_secret(), b"hello bob");
+    let reply = bob_group.encrypt(b"hello alice")?;
+    let Processed::Application { plaintext, .. } = alice_group.process(&reply)? else {
+        return Err(Error::Rejected);
+    };
+    assert_eq!(plaintext.expose_secret(), b"hello alice");
+
+    // Bob adds Carol. Alice stages the commit, sees that it adds a member, and merges it only
+    // with Carol's fingerprint from the directory. Without it, the commit stays staged.
+    let carol_package = carol
+        .key_packages(1)?
+        .into_iter()
+        .next()
+        .ok_or(Error::Rejected)?;
+    let add = bob_group.add(&[TrustedKeyPackage::verify(
+        parse_key_package(&carol_package)?,
+        &carol_fp,
+    )?])?;
+    let view = receive_commit(&mut alice_group, add.commit())?;
+    assert_eq!(view.added().len(), 1);
+    assert_eq!(alice_group.merge_staged(&[]), Err(Error::Rejected));
+    alice_group.merge_staged(&[carol_fp])?;
+    bob_group.confirm_commit()?;
+    let mut pending = carol.join(add.welcome().ok_or(Error::Rejected)?)?;
+    let mut carol_group = pending.accept(&mut carol, &bob_fp)?;
+    assert_eq!(
+        carol_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+
+    // Alice rotates her keys. Bob and Carol merge the update; no list is needed for a plain
+    // key update.
+    let update = alice_group.self_update()?;
+    for group in [&mut bob_group, &mut carol_group] {
+        receive_commit(group, update.commit())?;
+        group.merge_staged(&[])?;
+    }
+    alice_group.confirm_commit()?;
+    assert_eq!(bob_group.epoch(), alice_group.epoch());
+
+    // Two members commit from the same epoch. The delivery service accepted Alice's; Bob's
+    // commit lost, so he discards it and processes the winner.
+    let alice_commit = alice_group.self_update()?;
+    let _bob_commit = bob_group.self_update()?;
+    bob_group.discard_commit()?;
+    for group in [&mut bob_group, &mut carol_group] {
+        receive_commit(group, alice_commit.commit())?;
+        group.merge_staged(&[])?;
+    }
+    alice_group.confirm_commit()?;
+    assert_eq!(bob_group.epoch(), alice_group.epoch());
+
+    // Alice removes Carol, whose leaf index the member list shows. Carol learns it from the
+    // commit and is out; Bob merges it too.
+    let carol_leaf = alice_group
+        .members()?
+        .iter()
+        .find(|member| member.fingerprint() == carol_fp)
+        .map(Member::leaf_index)
+        .ok_or(Error::Rejected)?;
+    let removal = alice_group.remove(&[carol_leaf])?;
+    let view = receive_commit(&mut carol_group, removal.commit())?;
+    assert!(view.removes_self());
+    carol_group.merge_staged(&[])?;
+    assert!(!carol_group.is_active());
+    receive_commit(&mut bob_group, removal.commit())?;
+    bob_group.merge_staged(&[])?;
+    alice_group.confirm_commit()?;
+    assert_eq!(alice_group.members()?.len(), 2);
+    assert_eq!(
+        bob_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+    println!("group-messages: ok");
+    Ok(())
+}
+```
+
+## Send, receive and change an end-to-end encrypted group (`group-messages`), C
+
+Source: `examples/group-messages/c/main.c`
+
+```c
+/* Task `group-messages`: send and receive in a group, add a member through the merge gate,
+ * rotate keys, remove a member and resolve a conflicting commit (C).
+ *
+ * The same scenario as examples/group-messages/rust/main.rs. Groups and clients are opaque
+ * handles: each constructor writes its handle only on success, each `_free` releases one (NULL
+ * is a no-op), and one handle is never used by two threads at once.
+ *
+ * Calls that produce bytes put them in the handle's outbox and return only a status; the bytes
+ * are read with `lc_mls_group_output` afterwards, and only after a success status. Export each
+ * group after every call that changes it (see task `store-groups`). Plaintexts are wiped after
+ * use; nothing secret is printed.
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define BUF 65536
+#define FP LC_MLS_FINGERPRINT_LEN
+#define TRY(call)                         \
+    do {                                  \
+        status = (call);                  \
+        if (status != LC_OK) {            \
+            result = fail(#call, status); \
+            goto cleanup;                 \
+        }                                 \
+    } while (0)
+#define CHECK(condition, what)           \
+    do {                                 \
+        if (!(condition)) {              \
+            result = mismatch(what);     \
+            goto cleanup;                \
+        }                                \
+    } while (0)
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "group-messages: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+static int mismatch(const char *what) {
+    fprintf(stderr, "group-messages: %s\n", what);
+    return 1;
+}
+
+typedef struct {
+    uint8_t bytes[BUF];
+    size_t len;
+} Blob;
+
+static int32_t client_output(const lc_mls_client_t *client, size_t i, Blob *out) {
+    out->len = BUF;
+    return lc_mls_client_output(client, i, out->bytes, &out->len);
+}
+
+static int32_t group_output(const lc_mls_group_t *group, size_t i, Blob *out) {
+    out->len = BUF;
+    return lc_mls_group_output(group, i, out->bytes, &out->len);
+}
+
+/* `to` receives the application message `message` and it must read `text`, from `from_fp`. */
+static int32_t receive_text(lc_mls_group_t *to, const Blob *message, const char *text,
+                            const uint8_t *from_fp, int *ok) {
+    static Blob plaintext;
+    lc_mls_processed_t kind = 0;
+    lc_mls_member_t sender;
+    int32_t status = lc_mls_group_process(to, message->bytes, message->len, &kind);
+    *ok = 0;
+    if (status == LC_OK) {
+        status = lc_mls_group_sender(to, &sender);
+    }
+    if (status == LC_OK) {
+        status = group_output(to, 0, &plaintext);
+    }
+    if (status == LC_OK) {
+        *ok = kind == LC_MLS_PROCESSED_APPLICATION && plaintext.len == strlen(text) &&
+              memcmp(plaintext.bytes, text, plaintext.len) == 0 &&
+              memcmp(sender.fingerprint, from_fp, FP) == 0;
+    }
+    lc_wipe(plaintext.bytes, sizeof plaintext.bytes);
+    return status;
+}
+
+/* `to` processes `commit`, which must be a commit, and stages it. */
+static int32_t stage_commit(lc_mls_group_t *to, const Blob *commit) {
+    lc_mls_processed_t kind = 0;
+    int32_t status = lc_mls_group_process(to, commit->bytes, commit->len, &kind);
+    return status == LC_OK && kind != LC_MLS_PROCESSED_COMMIT ? LC_ERROR_REJECTED : status;
+}
+
+/* A commit that adds no member and changes no key needs no fingerprint to merge. */
+static int32_t merge_plain(lc_mls_group_t *to, const Blob *commit) {
+    int32_t status = stage_commit(to, commit);
+    return status == LC_OK ? lc_mls_group_merge_staged(to, NULL, 0) : status;
+}
+
+static int32_t same_authenticator(const lc_mls_group_t *a, const lc_mls_group_t *b, int *same) {
+    uint8_t ea[64], eb[64];
+    size_t la = sizeof ea, lb = sizeof eb;
+    int32_t status = lc_mls_group_epoch_authenticator(a, ea, &la);
+    if (status == LC_OK) {
+        status = lc_mls_group_epoch_authenticator(b, eb, &lb);
+    }
+    *same = status == LC_OK && la == lb && memcmp(ea, eb, la) == 0;
+    return status;
+}
+
+/* Joins `client` through the Welcome in `out` item 1 of `inviter`'s outbox, after checking the
+ * inviter's fingerprint against the directory's. */
+static int32_t join_through(lc_mls_client_t *client, const lc_mls_group_t *inviter,
+                            const uint8_t *inviter_fp, lc_mls_group_t **group) {
+    static Blob welcome;
+    lc_mls_pending_join_t *pending = NULL;
+    int32_t status = group_output(inviter, 1, &welcome);
+    if (status == LC_OK) {
+        status = lc_mls_client_join(client, welcome.bytes, welcome.len, &pending);
+    }
+    if (status == LC_OK) {
+        status = lc_mls_pending_join_accept(pending, client, (const uint8_t(*)[FP])inviter_fp, group);
+    }
+    lc_mls_pending_join_free(pending);
+    return status;
+}
+
+int main(void) {
+    lc_mls_client_t *alice = NULL, *bob = NULL, *carol = NULL;
+    lc_mls_group_t *alice_group = NULL, *bob_group = NULL, *carol_group = NULL;
+    /* Fingerprints as each member got them from the directory (see task `create-group`). */
+    uint8_t alice_fp[FP], bob_fp[FP], carol_fp[FP];
+    static Blob message, key_package, commit, bob_commit;
+    lc_mls_member_t member;
+    size_t count = 0, i;
+    uint32_t carol_leaf = 0;
+    bool removes_self = false, active = true;
+    int32_t status;
+    int result = 0, ok = 0, same = 0;
+
+    TRY(lc_mls_client_generate((const uint8_t *)"alice", 5, &alice));
+    TRY(lc_mls_client_generate((const uint8_t *)"bob", 3, &bob));
+    TRY(lc_mls_client_generate((const uint8_t *)"carol", 5, &carol));
+    TRY(lc_mls_client_fingerprint(alice, &alice_fp));
+    TRY(lc_mls_client_fingerprint(bob, &bob_fp));
+    TRY(lc_mls_client_fingerprint(carol, &carol_fp));
+
+    /* Alice and Bob form a group. */
+    TRY(lc_mls_client_key_packages(bob, 1));
+    TRY(client_output(bob, 0, &key_package));
+    TRY(lc_mls_group_create(alice, &alice_group));
+    {
+        const uint8_t *packages[1];
+        size_t lengths[1];
+        packages[0] = key_package.bytes;
+        lengths[0] = key_package.len;
+        TRY(lc_mls_group_add(alice_group, packages, lengths, (const uint8_t(*)[FP])bob_fp, 1));
+    }
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    TRY(join_through(bob, alice_group, alice_fp, &bob_group));
+
+    /* Messages go both ways. Each member exports its state after every call that changes it. */
+    TRY(lc_mls_group_encrypt(alice_group, (const uint8_t *)"hello bob", 9));
+    TRY(group_output(alice_group, 0, &message));
+    TRY(receive_text(bob_group, &message, "hello bob", alice_fp, &ok));
+    CHECK(ok, "Bob read the wrong message");
+    TRY(lc_mls_group_encrypt(bob_group, (const uint8_t *)"hello alice", 11));
+    TRY(group_output(bob_group, 0, &message));
+    TRY(receive_text(alice_group, &message, "hello alice", bob_fp, &ok));
+    CHECK(ok, "Alice read the wrong message");
+
+    /* Bob adds Carol. Alice stages the commit, sees that it adds a member, and merges it only
+     * with Carol's fingerprint from the directory. Without it, the commit stays staged. */
+    TRY(lc_mls_client_key_packages(carol, 1));
+    TRY(client_output(carol, 0, &key_package));
+    {
+        const uint8_t *packages[1];
+        size_t lengths[1];
+        packages[0] = key_package.bytes;
+        lengths[0] = key_package.len;
+        TRY(lc_mls_group_add(bob_group, packages, lengths, (const uint8_t(*)[FP])carol_fp, 1));
+    }
+    TRY(group_output(bob_group, 0, &commit));
+    TRY(stage_commit(alice_group, &commit));
+    TRY(lc_mls_group_staged_count(alice_group, LC_MLS_STAGED_ADDED, &count));
+    CHECK(count == 1, "the commit does not add exactly one member");
+    status = lc_mls_group_merge_staged(alice_group, NULL, 0);
+    CHECK(status == LC_ERROR_REJECTED, "a commit that adds a member merged without a fingerprint");
+    TRY(lc_mls_group_merge_staged(alice_group, (const uint8_t(*)[FP])carol_fp, 1));
+    TRY(lc_mls_group_confirm_commit(bob_group));
+    TRY(join_through(carol, bob_group, bob_fp, &carol_group));
+    TRY(same_authenticator(carol_group, alice_group, &same));
+    CHECK(same, "Carol is not at Alice's epoch");
+
+    /* Alice rotates her keys. Bob and Carol merge the update; no list is needed for a plain key
+     * update. */
+    TRY(lc_mls_group_self_update(alice_group));
+    TRY(group_output(alice_group, 0, &commit));
+    TRY(merge_plain(bob_group, &commit));
+    TRY(merge_plain(carol_group, &commit));
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    TRY(same_authenticator(bob_group, alice_group, &same));
+    CHECK(same, "Bob is not at Alice's epoch");
+
+    /* Two members commit from the same epoch. The delivery service accepted Alice's; Bob's commit
+     * lost, so he discards it and processes the winner. */
+    TRY(lc_mls_group_self_update(alice_group));
+    TRY(group_output(alice_group, 0, &commit));
+    TRY(lc_mls_group_self_update(bob_group));
+    TRY(group_output(bob_group, 0, &bob_commit));
+    TRY(lc_mls_group_discard_commit(bob_group));
+    TRY(merge_plain(bob_group, &commit));
+    TRY(merge_plain(carol_group, &commit));
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    TRY(same_authenticator(bob_group, alice_group, &same));
+    CHECK(same, "Bob is not at Alice's epoch after the race");
+
+    /* Alice removes Carol, whose leaf index her member list shows. Carol learns it from the
+     * commit and is out; Bob merges it too. */
+    TRY(lc_mls_group_leaf_index(carol_group, &carol_leaf));
+    TRY(lc_mls_group_member_count(alice_group, &count));
+    for (i = 0; i < count; i++) {
+        TRY(lc_mls_group_member(alice_group, i, &member));
+        if (memcmp(member.fingerprint, carol_fp, FP) == 0) {
+            CHECK(member.leaf_index == carol_leaf, "the member list shows another leaf for Carol");
+        }
+    }
+    TRY(lc_mls_group_remove(alice_group, &carol_leaf, 1));
+    TRY(group_output(alice_group, 0, &commit));
+    TRY(stage_commit(carol_group, &commit));
+    TRY(lc_mls_group_staged_removes_self(carol_group, &removes_self));
+    CHECK(removes_self, "the commit does not remove Carol");
+    TRY(lc_mls_group_merge_staged(carol_group, NULL, 0));
+    TRY(lc_mls_group_is_active(carol_group, &active));
+    CHECK(!active, "Carol is still in the group");
+    TRY(merge_plain(bob_group, &commit));
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    TRY(lc_mls_group_member_count(alice_group, &count));
+    TRY(same_authenticator(bob_group, alice_group, &same));
+    CHECK(count == 2 && same, "the group after the removal differs");
+    printf("group-messages: ok\n");
+
+cleanup:
+    lc_wipe(message.bytes, sizeof message.bytes);
+    lc_mls_group_free(alice_group);
+    lc_mls_group_free(bob_group);
+    lc_mls_group_free(carol_group);
+    lc_mls_client_free(alice);
+    lc_mls_client_free(bob);
+    lc_mls_client_free(carol);
+    return result;
+}
+```
+
+## Send, receive and change an end-to-end encrypted group (`group-messages`), Go
+
+Source: `examples/group-messages/go/main.go`
+
+```go
+// Task `group-messages`: send and receive in a group, add a member through the merge gate,
+// rotate keys, remove a member and resolve a conflicting commit (Go).
+//
+// The same scenario as examples/group-messages/rust/main.rs. Clients and groups own memory in the
+// C library: Close each one when done. Export each group after every call that changes it (see
+// task store-groups). Plaintexts are wiped after use; nothing secret is printed.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mls"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "group-messages:", err)
+		os.Exit(1)
+	}
+}
+
+type fingerprint = [mls.FingerprintLen]byte
+
+// receiveText reads one application message on g and checks its text and its sender.
+func receiveText(g *mls.Group, message []byte, text string, from fingerprint) error {
+	p, err := g.Process(message)
+	if err != nil {
+		return err
+	}
+	defer lunecrypto.Wipe(p.Plaintext)
+	if p.Kind != mls.ProcessedApplication || string(p.Plaintext) != text || p.Sender.Fingerprint != from {
+		return errors.New("the message is not the one expected, or not from the expected member")
+	}
+	return nil
+}
+
+// stage processes a commit, which must be a commit, and returns what it does.
+func stage(g *mls.Group, commit []byte) (*mls.CommitView, error) {
+	p, err := g.Process(commit)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind != mls.ProcessedCommit {
+		return nil, errors.New("not a commit")
+	}
+	return p.Commit, nil
+}
+
+// mergePlain merges a commit that adds no member and changes no key: no fingerprint is needed.
+func mergePlain(g *mls.Group, commit []byte) error {
+	if _, err := stage(g, commit); err != nil {
+		return err
+	}
+	return g.MergeStaged(nil)
+}
+
+// joinThrough joins client through a Welcome, after checking the inviter against the directory.
+func joinThrough(client *mls.Client, welcome []byte, inviter fingerprint) (*mls.Group, error) {
+	pending, err := client.Join(welcome)
+	if err != nil {
+		return nil, err
+	}
+	defer pending.Close()
+	return pending.Accept(client, inviter)
+}
+
+func same(a, b *mls.Group) error {
+	ea, err := a.EpochAuthenticator()
+	if err != nil {
+		return err
+	}
+	eb, err := b.EpochAuthenticator()
+	if err != nil {
+		return err
+	}
+	if string(ea) != string(eb) {
+		return errors.New("the epoch authenticators differ")
+	}
+	return nil
+}
+
+func run() error {
+	var clients [3]*mls.Client
+	var fps [3]fingerprint // as each member got them from the directory (see task create-group)
+	for i, name := range []string{"alice", "bob", "carol"} {
+		c, err := mls.GenerateClient([]byte(name))
+		if err != nil {
+			return fmt.Errorf("GenerateClient (%s): %w", name, err)
+		}
+		defer c.Close()
+		clients[i] = c
+		if fps[i], err = c.Fingerprint(); err != nil {
+			return fmt.Errorf("Fingerprint (%s): %w", name, err)
+		}
+	}
+	alice, bob, carol := clients[0], clients[1], clients[2]
+	aliceFP, bobFP, carolFP := fps[0], fps[1], fps[2]
+
+	trust := func(c *mls.Client, expected fingerprint) (mls.TrustedKeyPackage, error) {
+		kps, err := c.KeyPackages(1)
+		if err != nil {
+			return mls.TrustedKeyPackage{}, err
+		}
+		info, err := mls.ParseKeyPackage(kps[0])
+		if err != nil {
+			return mls.TrustedKeyPackage{}, err
+		}
+		return mls.VerifyKeyPackage(info, expected)
+	}
+
+	// Alice and Bob form a group.
+	bobKP, err := trust(bob, bobFP)
+	if err != nil {
+		return fmt.Errorf("trust Bob's key package: %w", err)
+	}
+	aliceGroup, err := mls.CreateGroup(alice)
+	if err != nil {
+		return fmt.Errorf("CreateGroup: %w", err)
+	}
+	defer aliceGroup.Close()
+	out, err := aliceGroup.Add([]mls.TrustedKeyPackage{bobKP})
+	if err != nil {
+		return fmt.Errorf("Add (bob): %w", err)
+	}
+	if err := aliceGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit: %w", err)
+	}
+	bobGroup, err := joinThrough(bob, out.Welcome, aliceFP)
+	if err != nil {
+		return fmt.Errorf("join (bob): %w", err)
+	}
+	defer bobGroup.Close()
+
+	// Messages go both ways. Each member exports its state after every call that changes it.
+	message, err := aliceGroup.Encrypt([]byte("hello bob"))
+	if err != nil {
+		return fmt.Errorf("Encrypt: %w", err)
+	}
+	if err := receiveText(bobGroup, message, "hello bob", aliceFP); err != nil {
+		return fmt.Errorf("Bob reads: %w", err)
+	}
+	reply, err := bobGroup.Encrypt([]byte("hello alice"))
+	if err != nil {
+		return fmt.Errorf("Encrypt (reply): %w", err)
+	}
+	if err := receiveText(aliceGroup, reply, "hello alice", bobFP); err != nil {
+		return fmt.Errorf("Alice reads: %w", err)
+	}
+
+	// Bob adds Carol. Alice stages the commit, sees that it adds a member, and merges it only with
+	// Carol's fingerprint from the directory. Without it, the commit stays staged.
+	carolKP, err := trust(carol, carolFP)
+	if err != nil {
+		return fmt.Errorf("trust Carol's key package: %w", err)
+	}
+	add, err := bobGroup.Add([]mls.TrustedKeyPackage{carolKP})
+	if err != nil {
+		return fmt.Errorf("Add (carol): %w", err)
+	}
+	view, err := stage(aliceGroup, add.Commit)
+	if err != nil {
+		return fmt.Errorf("stage the addition: %w", err)
+	}
+	if len(view.Added) != 1 {
+		return errors.New("the commit does not add exactly one member")
+	}
+	if err := aliceGroup.MergeStaged(nil); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a commit that adds a member merged without a fingerprint: %v", err)
+	}
+	if err := aliceGroup.MergeStaged([]fingerprint{carolFP}); err != nil {
+		return fmt.Errorf("MergeStaged: %w", err)
+	}
+	if err := bobGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit (bob): %w", err)
+	}
+	carolGroup, err := joinThrough(carol, add.Welcome, bobFP)
+	if err != nil {
+		return fmt.Errorf("join (carol): %w", err)
+	}
+	defer carolGroup.Close()
+	if err := same(carolGroup, aliceGroup); err != nil {
+		return fmt.Errorf("Carol is not at Alice's epoch: %w", err)
+	}
+
+	// Alice rotates her keys. Bob and Carol merge the update; no list is needed for a plain key
+	// update.
+	update, err := aliceGroup.SelfUpdate()
+	if err != nil {
+		return fmt.Errorf("SelfUpdate: %w", err)
+	}
+	for _, g := range []*mls.Group{bobGroup, carolGroup} {
+		if err := mergePlain(g, update.Commit); err != nil {
+			return fmt.Errorf("merge the update: %w", err)
+		}
+	}
+	if err := aliceGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit (alice): %w", err)
+	}
+	if err := same(bobGroup, aliceGroup); err != nil {
+		return fmt.Errorf("Bob is not at Alice's epoch: %w", err)
+	}
+
+	// Two members commit from the same epoch. The delivery service accepted Alice's; Bob's commit
+	// lost, so he discards it and processes the winner.
+	winner, err := aliceGroup.SelfUpdate()
+	if err != nil {
+		return fmt.Errorf("SelfUpdate (alice): %w", err)
+	}
+	if _, err := bobGroup.SelfUpdate(); err != nil {
+		return fmt.Errorf("SelfUpdate (bob): %w", err)
+	}
+	if err := bobGroup.DiscardCommit(); err != nil {
+		return fmt.Errorf("DiscardCommit: %w", err)
+	}
+	for _, g := range []*mls.Group{bobGroup, carolGroup} {
+		if err := mergePlain(g, winner.Commit); err != nil {
+			return fmt.Errorf("merge the winner: %w", err)
+		}
+	}
+	if err := aliceGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit (alice): %w", err)
+	}
+	if err := same(bobGroup, aliceGroup); err != nil {
+		return fmt.Errorf("Bob is not at Alice's epoch after the race: %w", err)
+	}
+
+	// Alice removes Carol, whose leaf index her member list shows. Carol learns it from the commit
+	// and is out; Bob merges it too.
+	members, err := aliceGroup.Members()
+	if err != nil {
+		return fmt.Errorf("Members: %w", err)
+	}
+	var carolLeaf uint32
+	found := false
+	for _, m := range members {
+		if m.Fingerprint == carolFP {
+			carolLeaf, found = m.LeafIndex, true
+		}
+	}
+	if !found {
+		return errors.New("Carol is not in Alice's member list")
+	}
+	removal, err := aliceGroup.Remove([]uint32{carolLeaf})
+	if err != nil {
+		return fmt.Errorf("Remove: %w", err)
+	}
+	view, err = stage(carolGroup, removal.Commit)
+	if err != nil {
+		return fmt.Errorf("stage the removal: %w", err)
+	}
+	if !view.RemovesSelf {
+		return errors.New("the commit does not remove Carol")
+	}
+	if err := carolGroup.MergeStaged(nil); err != nil {
+		return fmt.Errorf("MergeStaged (carol): %w", err)
+	}
+	if active, err := carolGroup.IsActive(); err != nil || active {
+		return errors.New("Carol is still in the group")
+	}
+	if err := mergePlain(bobGroup, removal.Commit); err != nil {
+		return fmt.Errorf("merge the removal: %w", err)
+	}
+	if err := aliceGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit (alice): %w", err)
+	}
+	left, err := aliceGroup.Members()
+	if err != nil || len(left) != 2 {
+		return errors.New("Alice does not have two members left")
+	}
+	if err := same(bobGroup, aliceGroup); err != nil {
+		return fmt.Errorf("the group after the removal differs: %w", err)
+	}
+	fmt.Println("group-messages: ok")
+	return nil
+}
+```
+
+## Send, receive and change an end-to-end encrypted group (`group-messages`), TypeScript
+
+Source: `examples/group-messages/ts/main.ts`
+
+```ts
+// Task `group-messages`: send and receive in a group, add a member through the merge gate,
+// rotate keys, remove a member and resolve a conflicting commit (TypeScript).
+//
+// The same scenario as examples/group-messages/rust/main.rs. Clients and groups live in wasm
+// memory and are zeroized when freed. Export each group after every call that changes it (see
+// task store-groups). Every Uint8Array copy of a plaintext is overwritten with fill(0) before the
+// program ends; nothing secret is printed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`group-messages: ${what}`);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** The code of the LunecryptoError a call throws, or 0 when it does not throw. */
+function codeOf(call: () => unknown): number {
+  try {
+    call();
+  } catch (error) {
+    return (error as { code: number }).code;
+  }
+  return 0;
+}
+
+const secrets: Uint8Array[] = []; // plaintext copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+/** Reads one application message on `group` and checks its text and its sender. */
+function receiveText(group: lc.MlsGroup, message: Uint8Array, text: string, from: Uint8Array): void {
+  const processed = group.process(message);
+  check(processed.kind === 'application', 'not an application message');
+  if (processed.kind === 'application') {
+    secrets.push(processed.plaintext);
+    check(decoder.decode(processed.plaintext) === text, 'the message is not the one expected');
+    check(sameBytes(processed.sender.fingerprint, from), 'the message is not from the expected member');
+  }
+}
+
+/** Processes a commit, which must be a commit, and returns what it does. */
+function stage(group: lc.MlsGroup, commit: Uint8Array): lc.MlsCommitView {
+  const processed = group.process(commit);
+  check(processed.kind === 'commit', 'not a commit');
+  return (processed as { kind: 'commit'; commit: lc.MlsCommitView }).commit;
+}
+
+/** Merges a commit that adds no member and changes no key: no fingerprint is needed. */
+function mergePlain(group: lc.MlsGroup, commit: Uint8Array): void {
+  stage(group, commit);
+  group.mergeStaged([]);
+}
+
+/** Joins `client` through a Welcome, after checking the inviter against the directory. */
+function joinThrough(client: lc.MlsClient, welcome: Uint8Array, inviter: Uint8Array): lc.MlsGroup {
+  const pending = client.join(welcome);
+  objects.push(pending);
+  const group = pending.accept(client, inviter);
+  objects.push(group);
+  return group;
+}
+
+function atSameEpoch(a: lc.MlsGroup, b: lc.MlsGroup, what: string): void {
+  check(sameBytes(a.epochAuthenticator(), b.epochAuthenticator()), what);
+}
+
+try {
+  const alice = lc.MlsClient.generate(encoder.encode('alice'));
+  const bob = lc.MlsClient.generate(encoder.encode('bob'));
+  const carol = lc.MlsClient.generate(encoder.encode('carol'));
+  objects.push(alice, bob, carol);
+  // Fingerprints as each member got them from the directory (see task create-group).
+  const [aliceFp, bobFp, carolFp] = [alice.fingerprint(), bob.fingerprint(), carol.fingerprint()];
+
+  // Alice and Bob form a group.
+  const aliceGroup = lc.MlsGroup.create(alice);
+  objects.push(aliceGroup);
+  const added = aliceGroup.add(bob.keyPackages(1), [bobFp]);
+  aliceGroup.confirmCommit();
+  const bobGroup = joinThrough(bob, added.welcome as Uint8Array, aliceFp);
+
+  // Messages go both ways. Each member exports its state after every call that changes it.
+  receiveText(bobGroup, aliceGroup.encrypt(encoder.encode('hello bob')), 'hello bob', aliceFp);
+  receiveText(aliceGroup, bobGroup.encrypt(encoder.encode('hello alice')), 'hello alice', bobFp);
+
+  // Bob adds Carol. Alice stages the commit, sees that it adds a member, and merges it only with
+  // Carol's fingerprint from the directory. Without it, the commit stays staged.
+  const add = bobGroup.add(carol.keyPackages(1), [carolFp]);
+  check(stage(aliceGroup, add.commit).added.length === 1, 'the commit does not add exactly one member');
+  check(codeOf(() => aliceGroup.mergeStaged([])) === lc.ErrorCode.Rejected, 'a commit that adds a member merged without a fingerprint');
+  aliceGroup.mergeStaged([carolFp]);
+  bobGroup.confirmCommit();
+  const carolGroup = joinThrough(carol, add.welcome as Uint8Array, bobFp);
+  atSameEpoch(carolGroup, aliceGroup, "Carol is not at Alice's epoch");
+
+  // Alice rotates her keys. Bob and Carol merge the update; no list is needed for a plain key
+  // update.
+  const update = aliceGroup.selfUpdate();
+  for (const group of [bobGroup, carolGroup]) {
+    mergePlain(group, update.commit);
+  }
+  aliceGroup.confirmCommit();
+  atSameEpoch(bobGroup, aliceGroup, "Bob is not at Alice's epoch");
+
+  // Two members commit from the same epoch. The delivery service accepted Alice's; Bob's commit
+  // lost, so he discards it and processes the winner.
+  const winner = aliceGroup.selfUpdate();
+  bobGroup.selfUpdate();
+  bobGroup.discardCommit();
+  for (const group of [bobGroup, carolGroup]) {
+    mergePlain(group, winner.commit);
+  }
+  aliceGroup.confirmCommit();
+  atSameEpoch(bobGroup, aliceGroup, "Bob is not at Alice's epoch after the race");
+
+  // Alice removes Carol, whose leaf index her member list shows. Carol learns it from the commit
+  // and is out; Bob merges it too.
+  const carolMember = aliceGroup.members().find((member) => sameBytes(member.fingerprint, carolFp));
+  check(carolMember !== undefined, "Carol is not in Alice's member list");
+  const removal = aliceGroup.remove([(carolMember as lc.MlsMember).leafIndex]);
+  check(stage(carolGroup, removal.commit).removesSelf, 'the commit does not remove Carol');
+  carolGroup.mergeStaged([]);
+  check(!carolGroup.isActive(), 'Carol is still in the group');
+  mergePlain(bobGroup, removal.commit);
+  aliceGroup.confirmCommit();
+  check(aliceGroup.members().length === 2, 'Alice does not have two members left');
+  atSameEpoch(bobGroup, aliceGroup, 'the group after the removal differs');
+  console.log('group-messages: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Store clients and groups between runs, and recover from a crash (`store-groups`)
+
+Source: `examples/store-groups/rust/main.rs`
+
+```rust
+//! Task `store-groups`: persist a client and a group as encrypted envelopes, and recover from
+//! a crash that left a commit unresolved.
+
+use lunecrypto::mls::{Client, Group, Processed, TrustedKeyPackage, parse_key_package};
+use lunecrypto::{Error, aead};
+
+fn main() -> Result<(), Error> {
+    // The storage key is the application's. Keep it apart from the envelopes.
+    let storage_key = aead::generate_key()?;
+
+    let alice = Client::generate(b"alice")?;
+    let mut bob = Client::generate(b"bob")?;
+    // Fingerprints as each member got them from the directory (see task `create-group`).
+    let (alice_fp, bob_fp) = (alice.fingerprint()?, bob.fingerprint()?);
+
+    // Bob stores his client after making key packages, so they survive a restart.
+    let bob_package = bob
+        .key_packages(1)?
+        .into_iter()
+        .next()
+        .ok_or(Error::Rejected)?;
+    let bob_client_envelope = bob.export(&storage_key)?;
+
+    let mut alice_group = Group::create(&alice)?;
+    let out = alice_group.add(&[TrustedKeyPackage::verify(
+        parse_key_package(&bob_package)?,
+        &bob_fp,
+    )?])?;
+    // Alice stores the group before she sends the commit and the Welcome. The commit is part
+    // of the stored state while it is pending.
+    let alice_envelope = alice_group.export(&storage_key)?;
+    // -- crash here: Alice's process dies after storing and before she heard from the server --
+    let mut alice_group = Group::import(&storage_key, &alice_envelope)?;
+    // On reload, a pending commit means "ask the delivery service which commit won this epoch".
+    assert!(alice_group.has_pending_commit());
+    // It accepted hers, so she confirms, and Bob (who got the Welcome) joins at the same epoch.
+    alice_group.confirm_commit()?;
+    let mut bob = Client::import(&storage_key, &bob_client_envelope)?;
+    let mut pending = bob.join(out.welcome().ok_or(Error::Rejected)?)?;
+    let bob_group = pending.accept(&mut bob, &alice_fp)?;
+    // Bob stores the client (the key package is spent) and the new group.
+    let bob_client_envelope = bob.export(&storage_key)?;
+    let bob_envelope = bob_group.export(&storage_key)?;
+    assert_eq!(
+        bob_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+
+    // After a restart both come back and the group goes on.
+    let mut bob_group = Group::import(&storage_key, &bob_envelope)?;
+    let message = alice_group.encrypt(b"welcome back")?;
+    // Store after every encrypt and process, so a restored copy never repeats message keys.
+    let alice_envelope = alice_group.export(&storage_key)?;
+    let Processed::Application { plaintext, .. } = bob_group.process(&message)? else {
+        return Err(Error::Rejected);
+    };
+    assert_eq!(plaintext.expose_secret(), b"welcome back");
+    let bob_envelope = bob_group.export(&storage_key)?;
+
+    // A conflict and a crash: both commit from the same epoch, the delivery service accepts
+    // Alice's, and Bob crashes with his own commit pending.
+    let mut alice_group = Group::import(&storage_key, &alice_envelope)?;
+    let alice_commit = alice_group.self_update()?;
+    let mut bob_group = Group::import(&storage_key, &bob_envelope)?;
+    bob_group.self_update()?;
+    let bob_envelope = bob_group.export(&storage_key)?;
+    let mut bob_group = Group::import(&storage_key, &bob_envelope)?;
+    // Bob asks which commit won: not his. He discards it and processes the winner.
+    assert!(bob_group.has_pending_commit());
+    bob_group.discard_commit()?;
+    let Processed::Commit(_view) = bob_group.process(alice_commit.commit())? else {
+        return Err(Error::Rejected);
+    };
+    // A staged commit is not stored: export refuses until it is merged or discarded. After a
+    // crash here, the previous export plus the same message from the delivery service is the
+    // recovery.
+    assert_eq!(
+        bob_group.export(&storage_key).map(|_| ()),
+        Err(Error::InvalidParameter)
+    );
+    bob_group.merge_staged(&[])?;
+    alice_group.confirm_commit()?;
+    assert_eq!(
+        bob_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+
+    // A wrong key, a modified envelope, or a group envelope given to `Client::import` (and the
+    // reverse) gives `Rejected` and nothing more.
+    let other_key = aead::generate_key()?;
+    assert_eq!(
+        Group::import(&other_key, &bob_envelope).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        Client::import(&storage_key, &bob_envelope).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        Group::import(&storage_key, &bob_client_envelope).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("store-groups: ok");
+    Ok(())
+}
+```
+
+## Store clients and groups between runs, and recover from a crash (`store-groups`), C
+
+Source: `examples/store-groups/c/main.c`
+
+```c
+/* Task `store-groups`: persist a client and a group as encrypted envelopes, and recover from a
+ * crash that left a commit unresolved (C).
+ *
+ * The same scenario as examples/store-groups/rust/main.rs. Every export is an envelope encrypted
+ * under the application's own 32-byte key (`lc_aead_key_t`); keep that key apart from the
+ * envelopes. Replace the stored copy atomically after every call that changes the object, before
+ * acting on its output. Plaintexts are wiped after use; nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define BUF 65536
+#define FP LC_MLS_FINGERPRINT_LEN
+#define TRY(call)                         \
+    do {                                  \
+        status = (call);                  \
+        if (status != LC_OK) {            \
+            result = fail(#call, status); \
+            goto cleanup;                 \
+        }                                 \
+    } while (0)
+#define CHECK(condition, what)       \
+    do {                             \
+        if (!(condition)) {          \
+            result = mismatch(what); \
+            goto cleanup;            \
+        }                            \
+    } while (0)
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "store-groups: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+static int mismatch(const char *what) {
+    fprintf(stderr, "store-groups: %s\n", what);
+    return 1;
+}
+
+typedef struct {
+    uint8_t bytes[BUF];
+    size_t len;
+} Blob;
+
+static int32_t group_output(const lc_mls_group_t *group, size_t i, Blob *out) {
+    out->len = BUF;
+    return lc_mls_group_output(group, i, out->bytes, &out->len);
+}
+
+static int32_t export_group(const lc_mls_group_t *group, const lc_aead_key_t *key, Blob *out) {
+    out->len = BUF;
+    return lc_mls_group_export(group, key, out->bytes, &out->len);
+}
+
+static int32_t export_client(const lc_mls_client_t *client, const lc_aead_key_t *key, Blob *out) {
+    out->len = BUF;
+    return lc_mls_client_export(client, key, out->bytes, &out->len);
+}
+
+static int32_t same_authenticator(const lc_mls_group_t *a, const lc_mls_group_t *b, int *same) {
+    uint8_t ea[64], eb[64];
+    size_t la = sizeof ea, lb = sizeof eb;
+    int32_t status = lc_mls_group_epoch_authenticator(a, ea, &la);
+    if (status == LC_OK) {
+        status = lc_mls_group_epoch_authenticator(b, eb, &lb);
+    }
+    *same = status == LC_OK && la == lb && memcmp(ea, eb, la) == 0;
+    return status;
+}
+
+int main(void) {
+    lc_aead_key_t storage_key, other_key;
+    lc_mls_client_t *alice = NULL, *bob = NULL;
+    lc_mls_group_t *alice_group = NULL, *bob_group = NULL;
+    lc_mls_pending_join_t *pending = NULL;
+    lc_mls_processed_t kind = 0;
+    /* Fingerprints as each member got them from the directory (see task `create-group`). */
+    uint8_t alice_fp[FP], bob_fp[FP];
+    static Blob key_package, welcome, bob_client_env, alice_env, bob_env, message, plaintext,
+        alice_commit;
+    const uint8_t *packages[1];
+    size_t lengths[1];
+    bool has_pending = false;
+    int32_t status;
+    int result = 0, same = 0;
+
+    /* The storage key is the application's. Keep it apart from the envelopes. */
+    TRY(lc_aead_generate_key(&storage_key));
+    TRY(lc_aead_generate_key(&other_key));
+    TRY(lc_mls_client_generate((const uint8_t *)"alice", 5, &alice));
+    TRY(lc_mls_client_generate((const uint8_t *)"bob", 3, &bob));
+    TRY(lc_mls_client_fingerprint(alice, &alice_fp));
+    TRY(lc_mls_client_fingerprint(bob, &bob_fp));
+
+    /* Bob stores his client after making key packages, so they survive a restart. */
+    TRY(lc_mls_client_key_packages(bob, 1));
+    key_package.len = BUF;
+    TRY(lc_mls_client_output(bob, 0, key_package.bytes, &key_package.len));
+    TRY(export_client(bob, &storage_key, &bob_client_env));
+
+    TRY(lc_mls_group_create(alice, &alice_group));
+    packages[0] = key_package.bytes;
+    lengths[0] = key_package.len;
+    TRY(lc_mls_group_add(alice_group, packages, lengths, (const uint8_t(*)[FP])bob_fp, 1));
+    TRY(group_output(alice_group, 1, &welcome));
+    /* Alice stores the group before she sends the commit and the Welcome. The commit is part of
+     * the stored state while it is pending. */
+    TRY(export_group(alice_group, &storage_key, &alice_env));
+    /* -- crash here: Alice's process dies after storing and before she heard from the server -- */
+    lc_mls_group_free(alice_group);
+    alice_group = NULL;
+    TRY(lc_mls_group_import(&storage_key, alice_env.bytes, alice_env.len, &alice_group));
+    /* On reload, a pending commit means "ask the delivery service which commit won this epoch". */
+    TRY(lc_mls_group_has_pending_commit(alice_group, &has_pending));
+    CHECK(has_pending, "the pending commit did not survive the export");
+    /* It accepted hers, so she confirms, and Bob (who got the Welcome) joins at the same epoch. */
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    lc_mls_client_free(bob);
+    bob = NULL;
+    TRY(lc_mls_client_import(&storage_key, bob_client_env.bytes, bob_client_env.len, &bob));
+    TRY(lc_mls_client_join(bob, welcome.bytes, welcome.len, &pending));
+    TRY(lc_mls_pending_join_accept(pending, bob, (const uint8_t(*)[FP])alice_fp, &bob_group));
+    /* Bob stores the client (the key package is spent) and the new group. */
+    TRY(export_client(bob, &storage_key, &bob_client_env));
+    TRY(export_group(bob_group, &storage_key, &bob_env));
+    TRY(same_authenticator(bob_group, alice_group, &same));
+    CHECK(same, "Bob is not at Alice's epoch");
+
+    /* After a restart both come back and the group goes on. */
+    lc_mls_group_free(bob_group);
+    bob_group = NULL;
+    TRY(lc_mls_group_import(&storage_key, bob_env.bytes, bob_env.len, &bob_group));
+    TRY(lc_mls_group_encrypt(alice_group, (const uint8_t *)"welcome back", 12));
+    TRY(group_output(alice_group, 0, &message));
+    /* Store after every encrypt and process, so a restored copy never repeats message keys. */
+    TRY(export_group(alice_group, &storage_key, &alice_env));
+    TRY(lc_mls_group_process(bob_group, message.bytes, message.len, &kind));
+    TRY(group_output(bob_group, 0, &plaintext));
+    CHECK(kind == LC_MLS_PROCESSED_APPLICATION && plaintext.len == 12 &&
+              memcmp(plaintext.bytes, "welcome back", 12) == 0,
+          "Bob read the wrong message");
+    TRY(export_group(bob_group, &storage_key, &bob_env));
+
+    /* A conflict and a crash: both commit from the same epoch, the delivery service accepts
+     * Alice's, and Bob crashes with his own commit pending. */
+    lc_mls_group_free(alice_group);
+    alice_group = NULL;
+    TRY(lc_mls_group_import(&storage_key, alice_env.bytes, alice_env.len, &alice_group));
+    TRY(lc_mls_group_self_update(alice_group));
+    TRY(group_output(alice_group, 0, &alice_commit));
+    lc_mls_group_free(bob_group);
+    bob_group = NULL;
+    TRY(lc_mls_group_import(&storage_key, bob_env.bytes, bob_env.len, &bob_group));
+    TRY(lc_mls_group_self_update(bob_group));
+    TRY(export_group(bob_group, &storage_key, &bob_env));
+    lc_mls_group_free(bob_group);
+    bob_group = NULL;
+    TRY(lc_mls_group_import(&storage_key, bob_env.bytes, bob_env.len, &bob_group));
+    /* Bob asks which commit won: not his. He discards it and processes the winner. */
+    TRY(lc_mls_group_has_pending_commit(bob_group, &has_pending));
+    CHECK(has_pending, "Bob's pending commit did not survive the export");
+    TRY(lc_mls_group_discard_commit(bob_group));
+    TRY(lc_mls_group_process(bob_group, alice_commit.bytes, alice_commit.len, &kind));
+    CHECK(kind == LC_MLS_PROCESSED_COMMIT, "the winning commit was not a commit");
+    /* A staged commit is not stored: export refuses until it is merged or discarded. After a
+     * crash here, the previous export plus the same message from the delivery service is the
+     * recovery. */
+    status = export_group(bob_group, &storage_key, &bob_env);
+    CHECK(status == LC_ERROR_INVALID_PARAMETER, "a group with a staged commit was exported");
+    TRY(lc_mls_group_merge_staged(bob_group, NULL, 0));
+    TRY(lc_mls_group_confirm_commit(alice_group));
+    TRY(same_authenticator(bob_group, alice_group, &same));
+    CHECK(same, "Bob is not at Alice's epoch after the conflict");
+    TRY(export_group(bob_group, &storage_key, &bob_env));
+
+    /* A wrong key, a modified envelope, or a group envelope given to `lc_mls_client_import` (and
+     * the reverse) gives `LC_ERROR_REJECTED` and nothing more. */
+    {
+        lc_mls_group_t *g = NULL;
+        lc_mls_client_t *c = NULL;
+        CHECK(lc_mls_group_import(&other_key, bob_env.bytes, bob_env.len, &g) == LC_ERROR_REJECTED,
+              "a wrong key was accepted");
+        CHECK(lc_mls_client_import(&storage_key, bob_env.bytes, bob_env.len, &c) == LC_ERROR_REJECTED,
+              "a group envelope was imported as a client");
+        CHECK(lc_mls_group_import(&storage_key, bob_client_env.bytes, bob_client_env.len, &g) ==
+                  LC_ERROR_REJECTED,
+              "a client envelope was imported as a group");
+        bob_env.bytes[bob_env.len - 1] ^= 1;
+        CHECK(lc_mls_group_import(&storage_key, bob_env.bytes, bob_env.len, &g) == LC_ERROR_REJECTED,
+              "a modified envelope was accepted");
+    }
+    printf("store-groups: ok\n");
+
+cleanup:
+    lc_wipe(&storage_key, sizeof storage_key);
+    lc_wipe(plaintext.bytes, sizeof plaintext.bytes);
+    lc_mls_pending_join_free(pending);
+    lc_mls_group_free(alice_group);
+    lc_mls_group_free(bob_group);
+    lc_mls_client_free(alice);
+    lc_mls_client_free(bob);
+    return result;
+}
+```
+
+## Store clients and groups between runs, and recover from a crash (`store-groups`), Go
+
+Source: `examples/store-groups/go/main.go`
+
+```go
+// Task `store-groups`: persist a client and a group as encrypted envelopes, and recover from a
+// crash that left a commit unresolved (Go).
+//
+// The same scenario as examples/store-groups/rust/main.rs. Every export is an envelope encrypted
+// under the application's own key (an aead.Key); keep that key apart from the envelopes. Replace
+// the stored copy atomically after every call that changes the object, before acting on its
+// output. Close each value when done.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/mls"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "store-groups:", err)
+		os.Exit(1)
+	}
+}
+
+func same(a, b *mls.Group) error {
+	ea, err := a.EpochAuthenticator()
+	if err != nil {
+		return err
+	}
+	eb, err := b.EpochAuthenticator()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(ea, eb) {
+		return errors.New("the epoch authenticators differ")
+	}
+	return nil
+}
+
+func run() error {
+	// The storage key is the application's. Keep it apart from the envelopes.
+	storageKey, err := aead.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer storageKey.Wipe()
+	otherKey, err := aead.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey (other): %w", err)
+	}
+	defer otherKey.Wipe()
+
+	alice, err := mls.GenerateClient([]byte("alice"))
+	if err != nil {
+		return fmt.Errorf("GenerateClient (alice): %w", err)
+	}
+	defer alice.Close()
+	bob, err := mls.GenerateClient([]byte("bob"))
+	if err != nil {
+		return fmt.Errorf("GenerateClient (bob): %w", err)
+	}
+	defer bob.Close()
+	// Fingerprints as each member got them from the directory (see task create-group).
+	aliceFP, err := alice.Fingerprint()
+	if err != nil {
+		return fmt.Errorf("Fingerprint (alice): %w", err)
+	}
+	bobFP, err := bob.Fingerprint()
+	if err != nil {
+		return fmt.Errorf("Fingerprint (bob): %w", err)
+	}
+
+	// Bob stores his client after making key packages, so they survive a restart.
+	packages, err := bob.KeyPackages(1)
+	if err != nil {
+		return fmt.Errorf("KeyPackages: %w", err)
+	}
+	bobClientEnvelope, err := bob.Export(storageKey)
+	if err != nil {
+		return fmt.Errorf("Export (bob client): %w", err)
+	}
+
+	info, err := mls.ParseKeyPackage(packages[0])
+	if err != nil {
+		return fmt.Errorf("ParseKeyPackage: %w", err)
+	}
+	trusted, err := mls.VerifyKeyPackage(info, bobFP)
+	if err != nil {
+		return fmt.Errorf("VerifyKeyPackage: %w", err)
+	}
+	aliceGroup, err := mls.CreateGroup(alice)
+	if err != nil {
+		return fmt.Errorf("CreateGroup: %w", err)
+	}
+	defer func() { aliceGroup.Close() }()
+	out, err := aliceGroup.Add([]mls.TrustedKeyPackage{trusted})
+	if err != nil {
+		return fmt.Errorf("Add: %w", err)
+	}
+	// Alice stores the group before she sends the commit and the Welcome. The commit is part of
+	// the stored state while it is pending.
+	aliceEnvelope, err := aliceGroup.Export(storageKey)
+	if err != nil {
+		return fmt.Errorf("Export (alice group): %w", err)
+	}
+	// -- crash here: Alice's process dies after storing and before she heard from the server --
+	aliceGroup.Close()
+	if aliceGroup, err = mls.ImportGroup(storageKey, aliceEnvelope); err != nil {
+		return fmt.Errorf("ImportGroup (alice): %w", err)
+	}
+	// On reload, a pending commit means "ask the delivery service which commit won this epoch".
+	if pending, err := aliceGroup.HasPendingCommit(); err != nil || !pending {
+		return errors.New("the pending commit did not survive the export")
+	}
+	// It accepted hers, so she confirms, and Bob (who got the Welcome) joins at the same epoch.
+	if err := aliceGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit: %w", err)
+	}
+	bob.Close()
+	if bob, err = mls.ImportClient(storageKey, bobClientEnvelope); err != nil {
+		return fmt.Errorf("ImportClient (bob): %w", err)
+	}
+	defer func() { bob.Close() }()
+	pending, err := bob.Join(out.Welcome)
+	if err != nil {
+		return fmt.Errorf("Join: %w", err)
+	}
+	defer pending.Close()
+	bobGroup, err := pending.Accept(bob, aliceFP)
+	if err != nil {
+		return fmt.Errorf("Accept: %w", err)
+	}
+	defer func() { bobGroup.Close() }()
+	// Bob stores the client (the key package is spent) and the new group.
+	if bobClientEnvelope, err = bob.Export(storageKey); err != nil {
+		return fmt.Errorf("Export (bob client): %w", err)
+	}
+	bobEnvelope, err := bobGroup.Export(storageKey)
+	if err != nil {
+		return fmt.Errorf("Export (bob group): %w", err)
+	}
+	if err := same(bobGroup, aliceGroup); err != nil {
+		return fmt.Errorf("Bob is not at Alice's epoch: %w", err)
+	}
+
+	// After a restart both come back and the group goes on.
+	bobGroup.Close()
+	if bobGroup, err = mls.ImportGroup(storageKey, bobEnvelope); err != nil {
+		return fmt.Errorf("ImportGroup (bob): %w", err)
+	}
+	message, err := aliceGroup.Encrypt([]byte("welcome back"))
+	if err != nil {
+		return fmt.Errorf("Encrypt: %w", err)
+	}
+	// Store after every encrypt and process, so a restored copy never repeats message keys.
+	if aliceEnvelope, err = aliceGroup.Export(storageKey); err != nil {
+		return fmt.Errorf("Export (alice group): %w", err)
+	}
+	p, err := bobGroup.Process(message)
+	if err != nil {
+		return fmt.Errorf("Process: %w", err)
+	}
+	defer lunecrypto.Wipe(p.Plaintext)
+	if p.Kind != mls.ProcessedApplication || string(p.Plaintext) != "welcome back" {
+		return errors.New("Bob read the wrong message")
+	}
+	if bobEnvelope, err = bobGroup.Export(storageKey); err != nil {
+		return fmt.Errorf("Export (bob group): %w", err)
+	}
+
+	// A conflict and a crash: both commit from the same epoch, the delivery service accepts
+	// Alice's, and Bob crashes with his own commit pending.
+	aliceGroup.Close()
+	if aliceGroup, err = mls.ImportGroup(storageKey, aliceEnvelope); err != nil {
+		return fmt.Errorf("ImportGroup (alice): %w", err)
+	}
+	aliceCommit, err := aliceGroup.SelfUpdate()
+	if err != nil {
+		return fmt.Errorf("SelfUpdate (alice): %w", err)
+	}
+	bobGroup.Close()
+	if bobGroup, err = mls.ImportGroup(storageKey, bobEnvelope); err != nil {
+		return fmt.Errorf("ImportGroup (bob): %w", err)
+	}
+	if _, err := bobGroup.SelfUpdate(); err != nil {
+		return fmt.Errorf("SelfUpdate (bob): %w", err)
+	}
+	if bobEnvelope, err = bobGroup.Export(storageKey); err != nil {
+		return fmt.Errorf("Export (bob group): %w", err)
+	}
+	bobGroup.Close()
+	if bobGroup, err = mls.ImportGroup(storageKey, bobEnvelope); err != nil {
+		return fmt.Errorf("ImportGroup (bob): %w", err)
+	}
+	// Bob asks which commit won: not his. He discards it and processes the winner.
+	if pending, err := bobGroup.HasPendingCommit(); err != nil || !pending {
+		return errors.New("Bob's pending commit did not survive the export")
+	}
+	if err := bobGroup.DiscardCommit(); err != nil {
+		return fmt.Errorf("DiscardCommit: %w", err)
+	}
+	won, err := bobGroup.Process(aliceCommit.Commit)
+	if err != nil || won.Kind != mls.ProcessedCommit {
+		return fmt.Errorf("Process (the winning commit): %v", err)
+	}
+	// A staged commit is not stored: export refuses until it is merged or discarded. After a
+	// crash here, the previous export plus the same message from the delivery service is the
+	// recovery.
+	if _, err := bobGroup.Export(storageKey); !errors.Is(err, lunecrypto.ErrInvalidParameter) {
+		return fmt.Errorf("a group with a staged commit was exported: %v", err)
+	}
+	if err := bobGroup.MergeStaged(nil); err != nil {
+		return fmt.Errorf("MergeStaged: %w", err)
+	}
+	if err := aliceGroup.ConfirmCommit(); err != nil {
+		return fmt.Errorf("ConfirmCommit (alice): %w", err)
+	}
+	if err := same(bobGroup, aliceGroup); err != nil {
+		return fmt.Errorf("Bob is not at Alice's epoch after the conflict: %w", err)
+	}
+	if bobEnvelope, err = bobGroup.Export(storageKey); err != nil {
+		return fmt.Errorf("Export (bob group): %w", err)
+	}
+
+	// A wrong key, a modified envelope, or a group envelope given to ImportClient (and the
+	// reverse) gives ErrRejected and nothing more.
+	damaged := bytes.Clone(bobEnvelope)
+	damaged[len(damaged)-1] ^= 1
+	for name, call := range map[string]func() error{
+		"a wrong key":                func() error { _, err := mls.ImportGroup(otherKey, bobEnvelope); return err },
+		"a group envelope as client": func() error { _, err := mls.ImportClient(storageKey, bobEnvelope); return err },
+		"a client envelope as group": func() error { _, err := mls.ImportGroup(storageKey, bobClientEnvelope); return err },
+		"a modified envelope":        func() error { _, err := mls.ImportGroup(storageKey, damaged); return err },
+	} {
+		if err := call(); !errors.Is(err, lunecrypto.ErrRejected) {
+			return fmt.Errorf("%s gave %v, expected ErrRejected", name, err)
+		}
+	}
+	fmt.Println("store-groups: ok")
+	return nil
+}
+```
+
+## Store clients and groups between runs, and recover from a crash (`store-groups`), TypeScript
+
+Source: `examples/store-groups/ts/main.ts`
+
+```ts
+// Task `store-groups`: persist a client and a group as encrypted envelopes, and recover from a
+// crash that left a commit unresolved (TypeScript).
+//
+// The same scenario as examples/store-groups/rust/main.rs. Every export is an envelope encrypted
+// under the application's own key; keep that key apart from the envelopes. Replace the stored
+// copy atomically after every call that changes the object, before acting on its output. Clients,
+// groups and keys live in wasm memory and are zeroized when freed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`store-groups: ${what}`);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** The code of the LunecryptoError a call throws, or 0 when it does not throw. */
+function codeOf(call: () => unknown): number {
+  try {
+    call();
+  } catch (error) {
+    return (error as { code: number }).code;
+  }
+  return 0;
+}
+
+const secrets: Uint8Array[] = []; // plaintext copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+/** Frees a group (a restart) and returns nothing; the object is dropped from the end-of-run list. */
+function drop(object: { free(): void }): void {
+  object.free();
+  objects.splice(objects.indexOf(object), 1);
+}
+
+function track<T extends { free(): void }>(object: T): T {
+  objects.push(object);
+  return object;
+}
+
+try {
+  // The storage key is the application's. Keep it apart from the envelopes.
+  const storageKey = track(lc.aeadGenerateKey());
+  const otherKey = track(lc.aeadGenerateKey());
+
+  const alice = track(lc.MlsClient.generate(encoder.encode('alice')));
+  let bob = track(lc.MlsClient.generate(encoder.encode('bob')));
+  // Fingerprints as each member got them from the directory (see task create-group).
+  const [aliceFp, bobFp] = [alice.fingerprint(), bob.fingerprint()];
+
+  // Bob stores his client after making key packages, so they survive a restart.
+  const bobPackages = bob.keyPackages(1);
+  let bobClientEnvelope = bob.export(storageKey);
+
+  let aliceGroup = track(lc.MlsGroup.create(alice));
+  const out = aliceGroup.add(bobPackages, [bobFp]);
+  // Alice stores the group before she sends the commit and the Welcome. The commit is part of the
+  // stored state while it is pending.
+  let aliceEnvelope = aliceGroup.export(storageKey);
+  // -- crash here: Alice's process dies after storing and before she heard from the server --
+  drop(aliceGroup);
+  aliceGroup = track(lc.MlsGroup.import(storageKey, aliceEnvelope));
+  // On reload, a pending commit means "ask the delivery service which commit won this epoch".
+  check(aliceGroup.hasPendingCommit(), 'the pending commit did not survive the export');
+  // It accepted hers, so she confirms, and Bob (who got the Welcome) joins at the same epoch.
+  aliceGroup.confirmCommit();
+  drop(bob);
+  bob = track(lc.MlsClient.import(storageKey, bobClientEnvelope));
+  const pending = track(bob.join(out.welcome as Uint8Array));
+  let bobGroup = track(pending.accept(bob, aliceFp));
+  // Bob stores the client (the key package is spent) and the new group.
+  bobClientEnvelope = bob.export(storageKey);
+  let bobEnvelope = bobGroup.export(storageKey);
+  check(sameBytes(bobGroup.epochAuthenticator(), aliceGroup.epochAuthenticator()), "Bob is not at Alice's epoch");
+
+  // After a restart both come back and the group goes on.
+  drop(bobGroup);
+  bobGroup = track(lc.MlsGroup.import(storageKey, bobEnvelope));
+  const message = aliceGroup.encrypt(encoder.encode('welcome back'));
+  // Store after every encrypt and process, so a restored copy never repeats message keys.
+  aliceEnvelope = aliceGroup.export(storageKey);
+  const processed = bobGroup.process(message);
+  check(processed.kind === 'application', 'not an application message');
+  if (processed.kind === 'application') {
+    secrets.push(processed.plaintext);
+    check(decoder.decode(processed.plaintext) === 'welcome back', 'Bob read the wrong message');
+  }
+  bobEnvelope = bobGroup.export(storageKey);
+
+  // A conflict and a crash: both commit from the same epoch, the delivery service accepts Alice's,
+  // and Bob crashes with his own commit pending.
+  drop(aliceGroup);
+  aliceGroup = track(lc.MlsGroup.import(storageKey, aliceEnvelope));
+  const aliceCommit = aliceGroup.selfUpdate();
+  drop(bobGroup);
+  bobGroup = track(lc.MlsGroup.import(storageKey, bobEnvelope));
+  bobGroup.selfUpdate();
+  bobEnvelope = bobGroup.export(storageKey);
+  drop(bobGroup);
+  bobGroup = track(lc.MlsGroup.import(storageKey, bobEnvelope));
+  // Bob asks which commit won: not his. He discards it and processes the winner.
+  check(bobGroup.hasPendingCommit(), "Bob's pending commit did not survive the export");
+  bobGroup.discardCommit();
+  check(bobGroup.process(aliceCommit.commit).kind === 'commit', 'the winning commit was not a commit');
+  // A staged commit is not stored: export refuses until it is merged or discarded. After a crash
+  // here, the previous export plus the same message from the delivery service is the recovery.
+  check(codeOf(() => bobGroup.export(storageKey)) === lc.ErrorCode.InvalidParameter, 'a group with a staged commit was exported');
+  bobGroup.mergeStaged([]);
+  aliceGroup.confirmCommit();
+  check(sameBytes(bobGroup.epochAuthenticator(), aliceGroup.epochAuthenticator()), "Bob is not at Alice's epoch after the conflict");
+  bobEnvelope = bobGroup.export(storageKey);
+
+  // A wrong key, a modified envelope, or a group envelope given to MlsClient.import (and the
+  // reverse) throws code 1 (rejected) and nothing more.
+  const damaged = bobEnvelope.slice();
+  damaged[damaged.length - 1] = (damaged[damaged.length - 1] as number) ^ 1;
+  check(codeOf(() => lc.MlsGroup.import(otherKey, bobEnvelope)) === lc.ErrorCode.Rejected, 'a wrong key was accepted');
+  check(codeOf(() => lc.MlsClient.import(storageKey, bobEnvelope)) === lc.ErrorCode.Rejected, 'a group envelope was imported as a client');
+  check(codeOf(() => lc.MlsGroup.import(storageKey, bobClientEnvelope)) === lc.ErrorCode.Rejected, 'a client envelope was imported as a group');
+  check(codeOf(() => lc.MlsGroup.import(storageKey, damaged)) === lc.ErrorCode.Rejected, 'a modified envelope was accepted');
+  console.log('store-groups: ok');
 } finally {
   for (const copy of secrets) {
     copy.fill(0);

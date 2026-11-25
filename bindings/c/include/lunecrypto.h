@@ -210,6 +210,41 @@
 // reports the length it wrote.
 #define LC_SESSION_MESSAGE_MAX_OVERHEAD 1871
 
+// Length in bytes of an MLS member fingerprint (`lc_mls_member_fingerprint`): SHA-256 over
+// the member's identity and Ed25519 key.
+#define LC_MLS_FINGERPRINT_LEN 32
+
+// Length in bytes of an MLS member's Ed25519 signature key.
+#define LC_MLS_SIGNATURE_KEY_LEN 32
+
+// The staged commit's list of members it adds (`lc_mls_group_staged_count`).
+#define LC_MLS_STAGED_ADDED 1
+
+// The staged commit's list of members whose credential or signature key it changes (the
+// committer's own path update included).
+#define LC_MLS_STAGED_CHANGED 2
+
+// The staged commit's list of members it removes.
+#define LC_MLS_STAGED_REMOVED 3
+
+// An opaque MLS client handle (D92, D76): one identity, its signing key and its unused key
+// packages, plus its outbox. Made by `lc_mls_client_generate` or `lc_mls_client_import`,
+// freed by `lc_mls_client_free`. Holds a private signing key, zeroized when freed. Not for
+// two threads at once.
+typedef struct lc_mls_client_t lc_mls_client_t;
+
+// An opaque MLS group handle (D92, D76): one member's state of one group, its outbox and,
+// while a commit is staged, that commit's view. Made by `lc_mls_group_create`,
+// `lc_mls_pending_join_accept` or `lc_mls_group_import`, freed by `lc_mls_group_free`.
+// Holds the group's secrets and a signing key, zeroized when freed. Not for two threads at
+// once.
+typedef struct lc_mls_group_t lc_mls_group_t;
+
+// An opaque pending-join handle (D92, D76): a Welcome a client processed and has not
+// accepted. Made by `lc_mls_client_join`, freed by `lc_mls_pending_join_free`. Not for two
+// threads at once.
+typedef struct lc_mls_pending_join_t lc_mls_pending_join_t;
+
 // An opaque account handle (D76): a party's identity, prekeys and replay sets. Made by
 // `lc_session_account_generate` or `lc_session_account_import`, freed by
 // `lc_session_account_free`. Holds private keys, zeroized when freed. Not for two threads
@@ -377,6 +412,36 @@ typedef struct {
 // The default MAC's tag, written by `lc_mac_compute`: HMAC-SHA-256.
 typedef lc_mac_hmac_sha256_tag_t lc_mac_tag_t;
 
+// An MLS cipher suite: its RFC 9420 code point (`LC_MLS_SUITE_*`).
+typedef uint16_t lc_mls_suite_t;
+
+// A parsed and validated key package (`lc_mls_parse_key_package`): who it claims to be and
+// in which suite. Not yet trusted: compare `fingerprint` with one learned out of band,
+// which `lc_mls_group_add` does with the fingerprint you pass. Public.
+typedef struct {
+  // The member fingerprint of the key package's identity and key.
+  uint8_t fingerprint[LC_MLS_FINGERPRINT_LEN];
+  // The Ed25519 signature key.
+  uint8_t signature_key[LC_MLS_SIGNATURE_KEY_LEN];
+  // The suite (`LC_MLS_SUITE_*`).
+  lc_mls_suite_t suite;
+} lc_mls_key_package_info_t;
+
+// A group member, or a would-be member, as a fixed struct (D92): its leaf index, its member
+// fingerprint and its Ed25519 signature key. The identity has a getter of its own (B3).
+// Public.
+typedef struct {
+  // The member's leaf index in the group (what `lc_mls_group_remove` takes).
+  uint32_t leaf_index;
+  // The member fingerprint: compare it with one learned out of band.
+  uint8_t fingerprint[LC_MLS_FINGERPRINT_LEN];
+  // The Ed25519 signature key.
+  uint8_t signature_key[LC_MLS_SIGNATURE_KEY_LEN];
+} lc_mls_member_t;
+
+// What `lc_mls_group_process` found in a message (`LC_MLS_PROCESSED_*`).
+typedef uint32_t lc_mls_processed_t;
+
 // The secret key of a sealed box, used by `lc_sealed_*`: an X-Wing decapsulation key.
 typedef lc_kem_xwing_decapsulation_key_t lc_sealed_secret_key_t;
 
@@ -448,6 +513,25 @@ typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_MLDSA87_VERIFYING_KEY_LEN];
 } lc_sign_mldsa87_verifying_key_t;
+
+// Suite `0x0001`, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`: RFC 9420's mandatory
+// suite, only to join or create a group that others require in it.
+#define LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519 1
+
+// Suite `0x0003`, `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`: the default.
+#define LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519 3
+
+// `lc_mls_group_process` decrypted an application message: the plaintext is output 0 and
+// `lc_mls_group_sender` names who sent it.
+#define LC_MLS_PROCESSED_APPLICATION 1
+
+// `lc_mls_group_process` kept a proposal of another member: no output;
+// `lc_mls_group_sender` names who sent it.
+#define LC_MLS_PROCESSED_PROPOSAL 2
+
+// `lc_mls_group_process` staged a commit: inspect it with the `lc_mls_group_staged_*`
+// getters, then `lc_mls_group_merge_staged` or `lc_mls_group_discard_staged`.
+#define LC_MLS_PROCESSED_COMMIT 3
 
 #ifdef __cplusplus
 extern "C" {
@@ -1513,6 +1597,1036 @@ int32_t lc_mac_hmac_sha256_verify(const uint8_t *key,
                                   size_t data_len,
                                   const uint8_t *tag,
                                   size_t tag_len);
+
+// Writes the number of items in the client's outbox to `*count`: after
+// `lc_mls_client_key_packages`, one per key package.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `count` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `count` is NULL.
+int32_t lc_mls_client_output_count(const lc_mls_client_t *client, size_t *count);
+
+// Copies item `i` of the client's outbox to `out`. The item is stored bytes: reading it
+// again, with any buffer, gives the same bytes and runs no cryptography.
+//
+// Buffer protocol (B3): R is the item's length. On entry `*out_len` is the capacity of
+// `out`. If it is below R, the call returns `LC_ERROR_INVALID_PARAMETER` with
+// `*out_len = R` and `out` untouched. On success exactly R bytes are written and
+// `*out_len = R`. On any other failure `out` is untouched and `*out_len = 0`.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the client's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `out_len` is NULL, `i` is not below the
+//   output count, `out` is NULL with a capacity of at least R, or the capacity is below R
+//   (`*out_len = R`).
+int32_t lc_mls_client_output(const lc_mls_client_t *client,
+                             size_t i,
+                             uint8_t *out,
+                             size_t *out_len);
+
+// Writes the number of items in the group's outbox to `*count`: 1 (the commit) after
+// `lc_mls_group_remove` and `lc_mls_group_self_update`, 2 (the commit, then the Welcome)
+// after `lc_mls_group_add`, 1 (the message) after `lc_mls_group_encrypt`, and after
+// `lc_mls_group_process` 1 (the plaintext) for an application message, 0 otherwise.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `count` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `count` is NULL.
+int32_t lc_mls_group_output_count(const lc_mls_group_t *group, size_t *count);
+
+// Copies item `i` of the group's outbox to `out` (see `lc_mls_group_output_count` for what
+// each item is). The item is stored bytes: reading it again, with any buffer, gives the
+// same bytes and runs no cryptography. A plaintext item stays in the outbox, zeroized,
+// until the next producing call succeeds or the group is freed.
+//
+// Buffer protocol: as `lc_mls_client_output`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `out_len` is NULL, `i` is not below the
+//   output count, `out` is NULL with a capacity of at least R, or the capacity is below R
+//   (`*out_len = R`).
+int32_t lc_mls_group_output(const lc_mls_group_t *group, size_t i, uint8_t *out, size_t *out_len);
+
+// Writes the member fingerprint of `identity` and the Ed25519 key `signature_key` to
+// `*fingerprint`: `SHA-256("lunecrypto-mls-member-v1" || u32be(len identity) || identity ||
+// u16be(0x0807) || key)`. Publish yours, or show it, so other members can pass it to the
+// trust checks.
+//
+// # Safety
+//
+// - `identity` must be NULL with length 0, or valid for reads of `identity_len` bytes.
+// - `signature_key` must be valid for reads of 32 bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
+// - `fingerprint` must be valid for writes of 32 bytes; it is written only on success and
+//   must not overlap an input.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `signature_key` or `fingerprint` is NULL, `identity` is
+//   NULL with a non-zero length, or a length above `PTRDIFF_MAX` (or above `UINT32_MAX`).
+int32_t lc_mls_member_fingerprint(const uint8_t *identity,
+                                  size_t identity_len,
+                                  const uint8_t (*signature_key)[LC_MLS_SIGNATURE_KEY_LEN],
+                                  uint8_t (*fingerprint)[LC_MLS_FINGERPRINT_LEN]);
+
+// Parses and validates a key package (an RFC 9420 `MLSMessage`: size cap 1 MiB,
+// self-signature, leaf signature, lifetime against the clock, version, supported suite,
+// Basic credential with an Ed25519 key) and writes what it claims to `*info`. Not yet
+// trusted: compare `info->fingerprint` with one learned out of band; `lc_mls_group_add`
+// does that with the fingerprint you pass it. The identity comes from
+// `lc_mls_key_package_identity`.
+//
+// # Safety
+//
+// - `key_package` must be NULL with length 0, or valid for reads of `key_package_len`
+//   bytes.
+// - `info` must be valid for writes of `sizeof(lc_mls_key_package_info_t)` bytes; it is
+//   written only on success and must not overlap `key_package`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: any parse or validation failure. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: `info` is NULL, `key_package` is NULL with a non-zero
+//   length, or a length above `PTRDIFF_MAX`.
+int32_t lc_mls_parse_key_package(const uint8_t *key_package,
+                                 size_t key_package_len,
+                                 lc_mls_key_package_info_t *info);
+
+// Parses and validates a key package as `lc_mls_parse_key_package` does and writes its
+// identity (the Basic credential's bytes) to `out`.
+//
+// Buffer protocol (B3): R is the identity's length, known once the key package is parsed.
+// If the capacity is below R the call returns `LC_ERROR_INVALID_PARAMETER` with
+// `*out_len = R`, `out` untouched. On success exactly R bytes are written and
+// `*out_len = R`. On any other failure `out` is untouched and `*out_len = 0`.
+//
+// # Safety
+//
+// - `key_package` must be NULL with length 0, or valid for reads of `key_package_len`
+//   bytes.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` may overlap `key_package` (it is read first); `out_len` must not
+//   overlap `out` or `key_package`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: any parse or validation failure. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: `out_len` is NULL, `key_package` is NULL with a non-zero
+//   length, a length above `PTRDIFF_MAX`, `out` is NULL with a capacity of at least R, or
+//   the capacity is below R (`*out_len = R`).
+int32_t lc_mls_key_package_identity(const uint8_t *key_package,
+                                    size_t key_package_len,
+                                    uint8_t *out,
+                                    size_t *out_len);
+
+// Creates a client for the application identity `identity` (1 to 1024 bytes) with a fresh
+// Ed25519 signing key from the operating system's randomness, and stores its handle in
+// `*client`. Free it with `lc_mls_client_free`.
+//
+// # Safety
+//
+// - `identity` must be NULL with length 0, or valid for reads of `identity_len` bytes.
+// - `client` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*client` keeps its value.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed.
+// - `LC_ERROR_INVALID_PARAMETER`: `client` is NULL, `identity` is NULL with a non-zero
+//   length, or the identity is empty or longer than 1024 bytes.
+int32_t lc_mls_client_generate(const uint8_t *identity,
+                               size_t identity_len,
+                               lc_mls_client_t **client);
+
+// Frees a client handle; its signing key, its key packages' private keys and its outbox
+// are zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `client` must be NULL or a live handle from `lc_mls_client_generate` or
+// `lc_mls_client_import` that is not used by anyone during or after this call. A double
+// free or a use after free is undefined behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_mls_client_free(lc_mls_client_t *client);
+
+// Writes the client's application identity to `out`.
+//
+// Buffer protocol (B3): R is the identity's length. Below R: `LC_ERROR_INVALID_PARAMETER`
+// with `*out_len = R`, `out` untouched. On success exactly R bytes and `*out_len = R`.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the client's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `out_len` is NULL, `out` is NULL with a
+//   capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_client_identity(const lc_mls_client_t *client, uint8_t *out, size_t *out_len);
+
+// Writes the client's member fingerprint to `*fingerprint`: what the other members compare
+// before adding it or accepting a Welcome it sent. Share it out of band.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `fingerprint` must be valid for writes of 32 bytes; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `fingerprint` is NULL.
+int32_t lc_mls_client_fingerprint(const lc_mls_client_t *client,
+                                  uint8_t (*fingerprint)[LC_MLS_FINGERPRINT_LEN]);
+
+// Makes `n` (at least 1) one-time key packages in the default suite (`0x0003`) and puts
+// them in the client's outbox, one item each, as RFC 9420 `MLSMessage` bytes to publish.
+// Each stays in the client until a Welcome uses it or
+// `lc_mls_client_forget_key_packages_before` deletes it; it is valid from one hour before
+// it is made for about 84 days. Store the client (`lc_mls_client_export`) afterwards, or
+// the published key packages cannot be joined after a restart.
+//
+// # Safety
+//
+// `client` must be a live client handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `client` is NULL, `n` is 0, or the client would hold
+//   more than 2048 unused key packages. Nothing is made; the outbox is unchanged.
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is made.
+int32_t lc_mls_client_key_packages(lc_mls_client_t *client, size_t n);
+
+// `lc_mls_client_key_packages` in `suite` (`LC_MLS_SUITE_*`): only to join a group that
+// uses `0x0001`.
+//
+// # Safety
+//
+// `client` must be a live client handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: as `lc_mls_client_key_packages`, or `suite` is not
+//   `0x0001` or `0x0003`.
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is made.
+int32_t lc_mls_client_key_packages_for_suite(lc_mls_client_t *client,
+                                             lc_mls_suite_t suite,
+                                             size_t n);
+
+// Writes the number of unused key packages the client holds to `*count`.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `count` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `count` is NULL.
+int32_t lc_mls_client_key_package_count(const lc_mls_client_t *client, size_t *count);
+
+// Deletes every unused key package whose validity starts before `not_before` (seconds since
+// the Unix epoch) and writes how many to `*forgotten`. A key package made at time `t` is
+// valid from `t - 3600`; `UINT64_MAX` deletes all. A Welcome that uses a deleted key package
+// can no longer be joined. Store the client afterwards.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `forgotten` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: a stored key package does not deserialize; nothing is deleted.
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `forgotten` is NULL, or the store failed;
+//   nothing is deleted.
+int32_t lc_mls_client_forget_key_packages_before(lc_mls_client_t *client,
+                                                 uint64_t not_before,
+                                                 size_t *forgotten);
+
+// Processes a Welcome that adds this client through one of its key packages and stores a
+// pending-join handle in `*pending`. The client is not changed: inspect the pending join
+// (`lc_mls_pending_join_inviter`, `lc_mls_pending_join_member`), then
+// `lc_mls_pending_join_accept` with the inviter's fingerprint learned out of band.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `welcome` must be NULL with length 0, or valid for reads of `welcome_len` bytes.
+// - `pending` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*pending` keeps its value.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the Welcome is over 16 MiB, does not parse, names none of this
+//   client's key packages, does not decrypt or verify, is in an unsupported suite, or
+//   carries a member without a Basic credential. One opaque error.
+// - `LC_ERROR_RNG`: the randomness source failed.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `welcome` with
+//   a non-zero length, or a length above `PTRDIFF_MAX`.
+int32_t lc_mls_client_join(const lc_mls_client_t *client,
+                           const uint8_t *welcome,
+                           size_t welcome_len,
+                           lc_mls_pending_join_t **pending);
+
+// Exports the client (signing key, identity, unused key packages) as an MLS client envelope
+// v1 encrypted under `key`, written to `out` (R bytes, exact). Store it somewhere durable and
+// replace the old copy atomically after every `lc_mls_client_key_packages` and every
+// `lc_mls_pending_join_accept`. The outbox is not part of the envelope.
+//
+// Buffer protocol: B3 with one difference. The envelope's length depends on how many key
+// packages the client holds, so the envelope is built first and its length R checked
+// after. If the capacity is below R the call returns `LC_ERROR_INVALID_PARAMETER` with
+// `*out_len = R`, `out` untouched; an export never changes the client, so R stays the same
+// until the client changes. On success exactly R bytes are written and `*out_len = R`. On
+// any other failure `out` is untouched and `*out_len = 0`.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other, `key` or the client's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is written.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, the state exceeds an
+//   envelope bound, or a capacity below R (`*out_len = R`).
+int32_t lc_mls_client_export(const lc_mls_client_t *client,
+                             const lc_aead_key_t *key,
+                             uint8_t *out,
+                             size_t *out_len);
+
+// Restores a client from an envelope made by `lc_mls_client_export` under the same `key`
+// and stores its handle in `*client`, with an empty outbox.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `envelope` must be NULL with length 0, or valid for reads of `envelope_len` bytes.
+// - `client` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*client` keeps its value.
+// - Overlap: `client` must not overlap `key` or `envelope`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the key is wrong, or the envelope is malformed, altered or not a
+//   client envelope. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `envelope` with
+//   a non-zero length, or a length above `PTRDIFF_MAX`.
+int32_t lc_mls_client_import(const lc_aead_key_t *key,
+                             const uint8_t *envelope,
+                             size_t envelope_len,
+                             lc_mls_client_t **client);
+
+// Frees a pending-join handle; its secrets are zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `pending` must be NULL or a live handle from `lc_mls_client_join` that is not used by
+// anyone during or after this call. A double free or a use after free is undefined
+// behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_mls_pending_join_free(lc_mls_pending_join_t *pending);
+
+// Writes the member who sent the Welcome (signed its group information) to `*member`. What
+// the Welcome says about its sender is its own claim: `lc_mls_pending_join_accept` compares
+// the fingerprint with the one you learned out of band.
+//
+// # Safety
+//
+// - `pending` must be a live pending-join handle, not used by another thread during the
+//   call.
+// - `member` must be valid for writes of `sizeof(lc_mls_member_t)` bytes; it is written
+//   only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `pending` or `member` is NULL.
+int32_t lc_mls_pending_join_inviter(const lc_mls_pending_join_t *pending, lc_mls_member_t *member);
+
+// Writes the inviter's identity to `out`.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity`.
+//
+// # Safety
+//
+// - `pending` must be a live pending-join handle, not used by another thread during the
+//   call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `pending` or `out_len` is NULL, `out` is NULL with a
+//   capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_pending_join_inviter_identity(const lc_mls_pending_join_t *pending,
+                                             uint8_t *out,
+                                             size_t *out_len);
+
+// Writes the number of members of the group to `*count`, the joining client included, as
+// the inviter's group information lists them. Not verified beyond the inviter's signature:
+// to check the roster, compare each member's fingerprint with your directory before
+// accepting.
+//
+// # Safety
+//
+// - `pending` must be a live pending-join handle, not used by another thread during the
+//   call.
+// - `count` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `pending` or `count` is NULL.
+int32_t lc_mls_pending_join_member_count(const lc_mls_pending_join_t *pending, size_t *count);
+
+// Writes member `i` (below `lc_mls_pending_join_member_count`) to `*member`.
+//
+// # Safety
+//
+// - `pending` must be a live pending-join handle, not used by another thread during the
+//   call.
+// - `member` must be valid for writes of `sizeof(lc_mls_member_t)` bytes; it is written
+//   only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `pending` or `member` is NULL, or `i` is out of range.
+int32_t lc_mls_pending_join_member(const lc_mls_pending_join_t *pending,
+                                   size_t i,
+                                   lc_mls_member_t *member);
+
+// Writes the identity of member `i` to `out`.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity`.
+//
+// # Safety
+//
+// - `pending` must be a live pending-join handle, not used by another thread during the
+//   call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `pending` or `out_len` is NULL, `i` is out of range, `out`
+//   is NULL with a capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_pending_join_member_identity(const lc_mls_pending_join_t *pending,
+                                            size_t i,
+                                            uint8_t *out,
+                                            size_t *out_len);
+
+// Joins the group if the inviter's fingerprint equals `*expected_inviter` (learned out of
+// band, never from the Welcome; compared in constant time) and stores the new group's
+// handle in `*group`. Only after the group is built is the key package deleted from
+// `client`: store `lc_mls_client_export` and the group's `lc_mls_group_export` before using
+// the group.
+//
+// On a wrong fingerprint the pending join stays usable; on every failure `client` is
+// unchanged and `*group` keeps its value.
+//
+// # Safety
+//
+// - `pending` must be a live pending-join handle and `client` a live client handle, two
+//   distinct handles, neither used by another thread during the call.
+// - `expected_inviter` must be valid for reads of 32 bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
+// - `group` must be valid for writes of one pointer and must not overlap
+//   `expected_inviter`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the fingerprint differs, or the group cannot be built.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer, `client` is not the client that processed
+//   the Welcome, or the join was already accepted.
+int32_t lc_mls_pending_join_accept(lc_mls_pending_join_t *pending,
+                                   lc_mls_client_t *client,
+                                   const uint8_t (*expected_inviter)[LC_MLS_FINGERPRINT_LEN],
+                                   lc_mls_group_t **group);
+
+// Creates a group in the default suite (`0x0003`) whose only member is `client` and stores
+// its handle in `*group`. Store `lc_mls_group_export` before acting on the group.
+//
+// # Safety
+//
+// - `client` must be a live client handle, not used by another thread during the call.
+// - `group` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*group` keeps its value.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed.
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `group` is NULL.
+int32_t lc_mls_group_create(const lc_mls_client_t *client, lc_mls_group_t **group);
+
+// `lc_mls_group_create` in `suite` (`LC_MLS_SUITE_*`): only to create a group that others
+// require in `0x0001`.
+//
+// # Safety
+//
+// As `lc_mls_group_create`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed.
+// - `LC_ERROR_INVALID_PARAMETER`: `client` or `group` is NULL, or `suite` is not `0x0001`
+//   or `0x0003`.
+int32_t lc_mls_group_create_for_suite(const lc_mls_client_t *client,
+                                      lc_mls_suite_t suite,
+                                      lc_mls_group_t **group);
+
+// Frees a group handle; its secrets, signing key, outbox and staged view are zeroized or
+// dropped. NULL is a no-op.
+//
+// # Safety
+//
+// `group` must be NULL or a live handle from `lc_mls_group_create`,
+// `lc_mls_group_create_for_suite`, `lc_mls_pending_join_accept` or `lc_mls_group_import`
+// that is not used by anyone during or after this call. A double free or a use after free
+// is undefined behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_mls_group_free(lc_mls_group_t *group);
+
+// Commits adding the members of `count` key packages. Key package `i` is
+// `(key_packages[i], key_package_lens[i])` and is trusted only if its member fingerprint
+// equals `fingerprints[i]`, learned out of band (compared in constant time). On success the
+// outbox holds the commit (item 0) and the Welcome (item 1); the commit is pending. Store
+// `lc_mls_group_export`, send the commit to the group and the Welcome to the new members,
+// then `lc_mls_group_confirm_commit` (accepted) or `lc_mls_group_discard_commit` (another
+// commit won the epoch).
+//
+// The group and its outbox are unchanged on every error.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `key_packages` and `key_package_lens` must each be NULL with `count` 0, or valid for
+//   reads of `count` elements; each `key_packages[i]` must be NULL with
+//   `key_package_lens[i]` 0, or valid for reads of `key_package_lens[i]` bytes.
+// - `fingerprints` must be NULL with `count` 0, or valid for reads of `count * 32` bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: a key package does not parse or validate, or its fingerprint is
+//   not the one given.
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, an array is NULL with a non-zero count,
+//   a length above `PTRDIFF_MAX`, `count` is 0, a key package is in another suite, has
+//   expired or is already a member's, a commit is pending or staged, the group is inactive,
+//   or the Welcome would exceed the HPKE `info` bound (about 350 members).
+// - `LC_ERROR_RNG`: the randomness source failed.
+int32_t lc_mls_group_add(lc_mls_group_t *group,
+                         const uint8_t *const *key_packages,
+                         const size_t *key_package_lens,
+                         const uint8_t (*fingerprints)[LC_MLS_FINGERPRINT_LEN],
+                         size_t count);
+
+// Commits removing the members at the `count` leaf indices `leaf_indices` (see
+// `lc_mls_member_t.leaf_index`). On success the outbox holds the commit (item 0), pending as
+// for `lc_mls_group_add`. A member cannot remove itself.
+//
+// The group and its outbox are unchanged on every error.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `leaf_indices` must be NULL with `count` 0, or valid for reads of `count` `uint32_t`s.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, `leaf_indices` is NULL with a non-zero
+//   count, `count` is 0, an index names this member, a leaf twice or no member, a commit is
+//   pending or staged, or the group is inactive.
+// - `LC_ERROR_RNG`: the randomness source failed.
+int32_t lc_mls_group_remove(lc_mls_group_t *group, const uint32_t *leaf_indices, size_t count);
+
+// Commits a fresh leaf key for this member (post-compromise security). On success the
+// outbox holds the commit (item 0), pending as for `lc_mls_group_add`.
+//
+// # Safety
+//
+// `group` must be a live group handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, a commit is pending or staged, or the
+//   group is inactive. The group and its outbox are unchanged.
+// - `LC_ERROR_RNG`: the randomness source failed.
+int32_t lc_mls_group_self_update(lc_mls_group_t *group);
+
+// Writes to `*pending` whether this member holds a commit it made and has neither
+// confirmed nor discarded. After `lc_mls_group_import` it says a commit is unresolved: ask
+// the delivery service which commit won that epoch, then confirm or discard.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `pending` must be valid for writes of a `bool`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `pending` is NULL.
+int32_t lc_mls_group_has_pending_commit(const lc_mls_group_t *group, bool *pending);
+
+// Applies this member's pending commit: the delivery service accepted it. Store
+// `lc_mls_group_export` afterwards. The outbox is not changed.
+//
+// # Safety
+//
+// `group` must be a live group handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL or no commit is pending.
+int32_t lc_mls_group_confirm_commit(lc_mls_group_t *group);
+
+// Drops this member's pending commit: another commit won the epoch, or it was never sent.
+// Process the winning commit afterwards, and store `lc_mls_group_export`. The outbox is not
+// changed.
+//
+// # Safety
+//
+// `group` must be a live group handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL or no commit is pending.
+int32_t lc_mls_group_discard_commit(lc_mls_group_t *group);
+
+// Encrypts an application message to the group. On success the outbox holds the message
+// (item 0, an RFC 9420 `MLSMessage`). Each call advances the sender's ratchet: store
+// `lc_mls_group_export` afterwards.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `plaintext` must be NULL with length 0, or valid for reads of `plaintext_len` bytes.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, `plaintext` is NULL with a non-zero
+//   length, a length above `PTRDIFF_MAX`, a commit is pending or staged, the group is
+//   inactive, or the plaintext is over 15 MiB. The group and its outbox are unchanged.
+// - `LC_ERROR_RNG`: the randomness source failed.
+int32_t lc_mls_group_encrypt(lc_mls_group_t *group, const uint8_t *plaintext, size_t plaintext_len);
+
+// Processes a message from another member and writes what it was to `*kind`:
+//
+// - `LC_MLS_PROCESSED_APPLICATION`: the outbox holds the plaintext (item 0);
+// - `LC_MLS_PROCESSED_PROPOSAL`: a proposal was kept; the outbox is empty;
+// - `LC_MLS_PROCESSED_COMMIT`: a commit is staged, not applied; the outbox is empty.
+//   Inspect it with `lc_mls_group_staged_count`, `lc_mls_group_staged_member` and
+//   `lc_mls_group_staged_removes_self`, then `lc_mls_group_merge_staged` or
+//   `lc_mls_group_discard_staged`.
+//
+// In every case `lc_mls_group_sender` names the member who sent it. While a commit is
+// staged this returns `LC_ERROR_INVALID_PARAMETER`; while this member's own commit is
+// pending, an incoming commit is `LC_ERROR_INVALID_PARAMETER` and left unprocessed.
+//
+// The group, its outbox and `*kind` are unchanged on every error. Store
+// `lc_mls_group_export` after an application message, before acting on the plaintext.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `message` must be NULL with length 0, or valid for reads of `message_len` bytes.
+// - `kind` must be valid for writes of a `lc_mls_processed_t` and must not overlap
+//   `message`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the message is over 16 MiB, does not parse, decrypt or verify, is
+//   from outside the group, is this member's own message, or carries a member without a
+//   Basic credential. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `message` with
+//   a non-zero length, a length above `PTRDIFF_MAX`, a staged commit, an incoming commit
+//   while one's own is pending, or an inactive group.
+int32_t lc_mls_group_process(lc_mls_group_t *group,
+                             const uint8_t *message,
+                             size_t message_len,
+                             lc_mls_processed_t *kind);
+
+// Writes the member who sent the message of the last successful `lc_mls_group_process`
+// (an application message, a proposal or the staged commit) to `*member`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `member` must be valid for writes of `sizeof(lc_mls_member_t)` bytes; it is written
+//   only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `member` is NULL, or the last producing call
+//   was not a process (no sender).
+int32_t lc_mls_group_sender(const lc_mls_group_t *group, lc_mls_member_t *member);
+
+// Writes the identity of the sender of the last processed message to `out`.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `out_len` is NULL, there is no sender (see
+//   `lc_mls_group_sender`), `out` is NULL with a capacity of at least R, or the capacity is
+//   below R (`*out_len = R`).
+int32_t lc_mls_group_sender_identity(const lc_mls_group_t *group, uint8_t *out, size_t *out_len);
+
+// Applies the staged commit if every member it adds, and every member whose credential or
+// signature key it changes (the committer's own path update included), has its fingerprint
+// among the `count` fingerprints of `verified`, learned out of band (never copied from the
+// staged view). Removals and plain key updates need nothing in the list (`count` 0,
+// `verified` may be NULL). Store `lc_mls_group_export` after a successful merge.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `verified` must be NULL with `count` 0, or valid for reads of `count * 32` bytes.
+//   ISO C before C23 does not convert `uint8_t (*)[32]` to `const uint8_t (*)[32]`
+//   implicitly (GCC's `-pedantic` warns): declare the array `const` or cast.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: a required fingerprint is missing (the commit stays staged, the
+//   epoch and the export are unchanged) or the merge fails (the commit is dropped).
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, `verified` is NULL with a non-zero
+//   count, or no commit is staged.
+int32_t lc_mls_group_merge_staged(lc_mls_group_t *group,
+                                  const uint8_t (*verified)[LC_MLS_FINGERPRINT_LEN],
+                                  size_t count);
+
+// Drops the staged commit. The epoch does not advance and the commit cannot be processed
+// again. Discard only commits the delivery service did not order.
+//
+// # Safety
+//
+// `group` must be a live group handle, not used by another thread during the call.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL or no commit is staged.
+int32_t lc_mls_group_discard_staged(lc_mls_group_t *group);
+
+// Writes to `*staged` whether an incoming commit is staged.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `staged` must be valid for writes of a `bool`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `staged` is NULL.
+int32_t lc_mls_group_has_staged_commit(const lc_mls_group_t *group, bool *staged);
+
+// Writes the number of members on the staged commit's list `list` (`LC_MLS_STAGED_ADDED`,
+// `LC_MLS_STAGED_CHANGED` or `LC_MLS_STAGED_REMOVED`) to `*count`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `count` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `count` is NULL, no commit is staged, or
+//   `list` is not a `LC_MLS_STAGED_*` value.
+int32_t lc_mls_group_staged_count(const lc_mls_group_t *group, uint32_t list, size_t *count);
+
+// Writes member `i` of the staged commit's list `list` to `*member`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `member` must be valid for writes of `sizeof(lc_mls_member_t)` bytes; it is written
+//   only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `member` is NULL, no commit is staged, `list`
+//   is not a `LC_MLS_STAGED_*` value, or `i` is out of range.
+int32_t lc_mls_group_staged_member(const lc_mls_group_t *group,
+                                   uint32_t list,
+                                   size_t i,
+                                   lc_mls_member_t *member);
+
+// Writes the identity of member `i` of the staged commit's list `list` to `out`.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `out_len` is NULL, no commit is staged, `list`
+//   is not a `LC_MLS_STAGED_*` value, `i` is out of range, `out` is NULL with a capacity of
+//   at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_group_staged_member_identity(const lc_mls_group_t *group,
+                                            uint32_t list,
+                                            size_t i,
+                                            uint8_t *out,
+                                            size_t *out_len);
+
+// Writes to `*removes_self` whether the staged commit removes this member.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `removes_self` must be valid for writes of a `bool`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `removes_self` is NULL, or no commit is
+//   staged.
+int32_t lc_mls_group_staged_removes_self(const lc_mls_group_t *group, bool *removes_self);
+
+// Writes the number of current members to `*count`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `count` must be valid for writes of a `size_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: a member has no Basic credential (lunecrypto never admits one).
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `count` is NULL.
+int32_t lc_mls_group_member_count(const lc_mls_group_t *group, size_t *count);
+
+// Writes current member `i` (below `lc_mls_group_member_count`) to `*member`. `i` is a
+// position in the list, not a leaf index.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `member` must be valid for writes of `sizeof(lc_mls_member_t)` bytes; it is written
+//   only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: a member has no Basic credential.
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `member` is NULL, or `i` is out of range.
+int32_t lc_mls_group_member(const lc_mls_group_t *group, size_t i, lc_mls_member_t *member);
+
+// Writes the identity of current member `i` to `out`.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: a member has no Basic credential.
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `out_len` is NULL, `i` is out of range, `out` is
+//   NULL with a capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_group_member_identity(const lc_mls_group_t *group,
+                                     size_t i,
+                                     uint8_t *out,
+                                     size_t *out_len);
+
+// Writes this member's leaf index (what another member passes to `lc_mls_group_remove`) to
+// `*leaf_index`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `leaf_index` must be valid for writes of a `uint32_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `leaf_index` is NULL.
+int32_t lc_mls_group_leaf_index(const lc_mls_group_t *group, uint32_t *leaf_index);
+
+// Writes the current epoch (0 at creation, plus one per merged commit) to `*epoch`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `epoch` must be valid for writes of a `uint64_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `epoch` is NULL.
+int32_t lc_mls_group_epoch(const lc_mls_group_t *group, uint64_t *epoch);
+
+// Writes the group id (equal for every member; what a delivery service routes by) to
+// `out`.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `out_len` is NULL, `out` is NULL with a
+//   capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_group_group_id(const lc_mls_group_t *group, uint8_t *out, size_t *out_len);
+
+// Writes the epoch authenticator (RFC 9420 section 8.7) to `out`: equal for every member
+// in the same epoch of the same group, for an out-of-band comparison over a channel the
+// delivery service does not control.
+//
+// Buffer protocol (B3): as `lc_mls_client_identity` (32 bytes in both suites).
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `out_len` is NULL, `out` is NULL with a
+//   capacity of at least R, or the capacity is below R (`*out_len = R`).
+int32_t lc_mls_group_epoch_authenticator(const lc_mls_group_t *group,
+                                         uint8_t *out,
+                                         size_t *out_len);
+
+// Writes the group's suite (`LC_MLS_SUITE_*`) to `*suite`.
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `suite` must be valid for writes of a `lc_mls_suite_t`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `suite` is NULL.
+int32_t lc_mls_group_suite(const lc_mls_group_t *group, lc_mls_suite_t *suite);
+
+// Writes to `*active` whether this member is still in the group (false after a merged
+// commit removed it).
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `active` must be valid for writes of a `bool`; it is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `group` or `active` is NULL.
+int32_t lc_mls_group_is_active(const lc_mls_group_t *group, bool *active);
+
+// Exports the group (state, signing key copy, credential) as an MLS group envelope v1
+// encrypted under `key`, written to `out` (R bytes, exact). Allowed while this member's own
+// commit is pending (it is part of the state: after an import, `lc_mls_group_has_pending_commit`
+// says so and the commit can be confirmed or discarded); refused while an incoming commit is
+// staged. The outbox and the staged view are not part of the envelope. Replace the stored
+// copy atomically after every call that changes the group, before acting on its output;
+// after add, remove and self-update store it before sending the commit.
+//
+// Buffer protocol: as `lc_mls_client_export` (the envelope is built first, then its length
+// R checked; an export never changes the group).
+//
+// # Safety
+//
+// - `group` must be a live group handle, not used by another thread during the call.
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `out_len` must be valid for reads and writes of a `size_t`; `out` must be NULL or valid
+//   for writes of `*out_len` bytes.
+// - Overlap: `out` and `out_len` must not overlap each other, `key` or the group's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is written.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, an incoming commit is
+//   staged, the state exceeds an envelope bound, or a capacity below R (`*out_len = R`).
+int32_t lc_mls_group_export(const lc_mls_group_t *group,
+                            const lc_aead_key_t *key,
+                            uint8_t *out,
+                            size_t *out_len);
+
+// Restores a group from an envelope made by `lc_mls_group_export` under the same `key` and
+// stores its handle in `*group`, with an empty outbox and no staged commit. If
+// `lc_mls_group_has_pending_commit` then says true, resolve the commit first: ask the
+// delivery service which commit won the epoch, then `lc_mls_group_confirm_commit` or
+// `lc_mls_group_discard_commit`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_aead_key_t)` bytes.
+// - `envelope` must be NULL with length 0, or valid for reads of `envelope_len` bytes.
+// - `group` must be valid for writes of one pointer. It is written only on success; on
+//   failure `*group` keeps its value.
+// - Overlap: `group` must not overlap `key` or `envelope`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the key is wrong, or the envelope is malformed, altered, not a
+//   group envelope or a state that does not load. One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `envelope` with
+//   a non-zero length, or a length above `PTRDIFF_MAX`.
+int32_t lc_mls_group_import(const lc_aead_key_t *key,
+                            const uint8_t *envelope,
+                            size_t envelope_len,
+                            lc_mls_group_t **group);
 
 // Hashes `password` for storage with Argon2id (m = 19456 KiB, t = 2, p = 1) and a fresh
 // random 16-byte salt. Writes the PHC string to store, exactly `LC_PASSWORD_HASH_LEN`
