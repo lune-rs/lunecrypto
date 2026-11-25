@@ -550,3 +550,160 @@ pub struct lc_session_account_t {
 pub struct lc_session_t {
     pub(crate) session: lunecrypto::session::Session,
 }
+
+// ---- mls ----
+
+/// Length in bytes of an MLS member fingerprint (`lc_mls_member_fingerprint`): SHA-256 over
+/// the member's identity and Ed25519 key.
+pub const LC_MLS_FINGERPRINT_LEN: usize = 32;
+
+/// Length in bytes of an MLS member's Ed25519 signature key.
+pub const LC_MLS_SIGNATURE_KEY_LEN: usize = 32;
+
+/// Suite `0x0001`, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`: RFC 9420's mandatory
+/// suite, only to join or create a group that others require in it.
+pub const LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519: lc_mls_suite_t = 0x0001;
+
+/// Suite `0x0003`, `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`: the default.
+pub const LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519: lc_mls_suite_t = 0x0003;
+
+/// `lc_mls_group_process` decrypted an application message: the plaintext is output 0 and
+/// `lc_mls_group_sender` names who sent it.
+pub const LC_MLS_PROCESSED_APPLICATION: lc_mls_processed_t = 1;
+
+/// `lc_mls_group_process` kept a proposal of another member: no output;
+/// `lc_mls_group_sender` names who sent it.
+pub const LC_MLS_PROCESSED_PROPOSAL: lc_mls_processed_t = 2;
+
+/// `lc_mls_group_process` staged a commit: inspect it with the `lc_mls_group_staged_*`
+/// getters, then `lc_mls_group_merge_staged` or `lc_mls_group_discard_staged`.
+pub const LC_MLS_PROCESSED_COMMIT: lc_mls_processed_t = 3;
+
+/// The staged commit's list of members it adds (`lc_mls_group_staged_count`).
+pub const LC_MLS_STAGED_ADDED: u32 = 1;
+
+/// The staged commit's list of members whose credential or signature key it changes (the
+/// committer's own path update included).
+pub const LC_MLS_STAGED_CHANGED: u32 = 2;
+
+/// The staged commit's list of members it removes.
+pub const LC_MLS_STAGED_REMOVED: u32 = 3;
+
+/// An MLS cipher suite: its RFC 9420 code point (`LC_MLS_SUITE_*`).
+pub type lc_mls_suite_t = u16;
+
+/// What `lc_mls_group_process` found in a message (`LC_MLS_PROCESSED_*`).
+pub type lc_mls_processed_t = u32;
+
+/// A group member, or a would-be member, as a fixed struct (D92): its leaf index, its member
+/// fingerprint and its Ed25519 signature key. The identity has a getter of its own (B3).
+/// Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_mls_member_t {
+    /// The member's leaf index in the group (what `lc_mls_group_remove` takes).
+    pub leaf_index: u32,
+    /// The member fingerprint: compare it with one learned out of band.
+    pub fingerprint: [u8; LC_MLS_FINGERPRINT_LEN],
+    /// The Ed25519 signature key.
+    pub signature_key: [u8; LC_MLS_SIGNATURE_KEY_LEN],
+}
+public_impls!(lc_mls_member_t);
+
+impl From<&lunecrypto::mls::Member> for lc_mls_member_t {
+    fn from(member: &lunecrypto::mls::Member) -> Self {
+        Self {
+            leaf_index: member.leaf_index(),
+            fingerprint: member.fingerprint(),
+            signature_key: *member.signature_key(),
+        }
+    }
+}
+
+/// A parsed and validated key package (`lc_mls_parse_key_package`): who it claims to be and
+/// in which suite. Not yet trusted: compare `fingerprint` with one learned out of band,
+/// which `lc_mls_group_add` does with the fingerprint you pass. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_mls_key_package_info_t {
+    /// The member fingerprint of the key package's identity and key.
+    pub fingerprint: [u8; LC_MLS_FINGERPRINT_LEN],
+    /// The Ed25519 signature key.
+    pub signature_key: [u8; LC_MLS_SIGNATURE_KEY_LEN],
+    /// The suite (`LC_MLS_SUITE_*`).
+    pub suite: lc_mls_suite_t,
+}
+public_impls!(lc_mls_key_package_info_t);
+
+/// The bytes a producing call left in a handle (D92): key packages, a commit and its
+/// Welcome, an application message or a decrypted plaintext, plus the sender of a processed
+/// message. Zeroizing; replaced as a whole by the next producing call that succeeds, kept
+/// as it was by one that fails, and wiped when the handle is freed. Reading it
+/// (`lc_mls_*_output`) never runs cryptography again.
+#[derive(Default)]
+pub(crate) struct Outbox {
+    items: Vec<zeroize::Zeroizing<Vec<u8>>>,
+    sender: Option<lunecrypto::mls::Member>,
+}
+
+impl Outbox {
+    /// Replaces the whole outbox; the old items are zeroized as they drop.
+    pub(crate) fn replace(
+        &mut self,
+        items: Vec<zeroize::Zeroizing<Vec<u8>>>,
+        sender: Option<lunecrypto::mls::Member>,
+    ) {
+        *self = Self { items, sender };
+    }
+
+    /// The number of items.
+    pub(crate) fn count(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Item `i`, if there is one.
+    pub(crate) fn item(&self, i: usize) -> Option<&[u8]> {
+        self.items.get(i).map(|item| item.as_slice())
+    }
+
+    /// The sender of the last processed message, if the last producing call was a process.
+    pub(crate) const fn sender(&self) -> Option<&lunecrypto::mls::Member> {
+        self.sender.as_ref()
+    }
+}
+
+impl fmt::Debug for Outbox {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Outbox({} items, [redacted])", self.items.len())
+    }
+}
+
+/// An opaque MLS client handle (D92, D76): one identity, its signing key and its unused key
+/// packages, plus its outbox. Made by `lc_mls_client_generate` or `lc_mls_client_import`,
+/// freed by `lc_mls_client_free`. Holds a private signing key, zeroized when freed. Not for
+/// two threads at once.
+#[derive(Debug)]
+pub struct lc_mls_client_t {
+    pub(crate) client: lunecrypto::mls::Client,
+    pub(crate) outbox: Outbox,
+}
+
+/// An opaque MLS group handle (D92, D76): one member's state of one group, its outbox and,
+/// while a commit is staged, that commit's view. Made by `lc_mls_group_create`,
+/// `lc_mls_pending_join_accept` or `lc_mls_group_import`, freed by `lc_mls_group_free`.
+/// Holds the group's secrets and a signing key, zeroized when freed. Not for two threads at
+/// once.
+#[derive(Debug)]
+pub struct lc_mls_group_t {
+    pub(crate) group: lunecrypto::mls::Group,
+    pub(crate) outbox: Outbox,
+    pub(crate) staged: Option<lunecrypto::mls::CommitView>,
+}
+
+/// An opaque pending-join handle (D92, D76): a Welcome a client processed and has not
+/// accepted. Made by `lc_mls_client_join`, freed by `lc_mls_pending_join_free`. Not for two
+/// threads at once.
+#[derive(Debug)]
+pub struct lc_mls_pending_join_t {
+    pub(crate) pending: lunecrypto::mls::PendingJoin,
+}

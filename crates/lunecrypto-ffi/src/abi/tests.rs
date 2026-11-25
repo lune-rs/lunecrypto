@@ -3163,17 +3163,20 @@ fn the_header_covers_exactly_the_c4_surface() {
 
     // D59: the `_with_rng` twins and `rng::*` are not in the bindings; `mac::Key` is a byte
     // string (any length of at least one byte), not a struct.
-    // The `mls::` paths are excluded until the C ABI for MLS lands (M6 step 8, which removes
-    // this clause and adds the `lc_mls_*` expectations).
-    let excluded =
-        |p: &str| p.ends_with("_with_rng") || p.starts_with("rng::") || p.starts_with("mls::");
+    let excluded = |p: &str| p.ends_with("_with_rng") || p.starts_with("rng::");
     // `session::Bundle` is bytes in C (a bundle is parsed where it is used), and
-    // `session::Accepted` is the three outputs of `lc_session_account_accept`.
+    // `session::Accepted` is the three outputs of `lc_session_account_accept`. D92: an
+    // `mls::TrustedKeyPackage` is key-package bytes plus the expected fingerprint passed to
+    // `lc_mls_group_add`; an `mls::Outgoing` is the group's outbox; an `mls::CommitView` is
+    // the `lc_mls_group_staged_*` getters.
     let byte_string_types = [
         "mac::Key",
         "mac::hmac_sha256::Key",
         "session::Bundle",
         "session::Accepted",
+        "mls::TrustedKeyPackage",
+        "mls::Outgoing",
+        "mls::CommitView",
     ];
     // D76: the session handle is `lc_session_t`, not `lc_session_session_t`.
     let renamed_types = [("session::Session", "lc_session_t")];
@@ -3225,6 +3228,77 @@ fn the_header_covers_exactly_the_c4_surface() {
         want_functions.insert(format!("lc_session_{method}"));
     }
     want_functions.insert("lc_session_bundle_identity_key".to_owned());
+    // D92: the index lists the MLS types, not their methods. Each method of the facade
+    // (except the `_with_rng` twins) is `lc_mls_<handle>_<method>`; the handles add their
+    // frees, the outbox getters and the index getters of their views (members, the sender,
+    // the staged commit's lists), each with an identity getter; `KeyPackageInfo::identity`
+    // is `lc_mls_key_package_identity`.
+    for method in [
+        "generate",
+        "free",
+        "identity",
+        "fingerprint",
+        "key_packages",
+        "key_packages_for_suite",
+        "key_package_count",
+        "forget_key_packages_before",
+        "join",
+        "export",
+        "import",
+        "output_count",
+        "output",
+    ] {
+        want_functions.insert(format!("lc_mls_client_{method}"));
+    }
+    for method in [
+        "free",
+        "inviter",
+        "inviter_identity",
+        "member_count",
+        "member",
+        "member_identity",
+        "accept",
+    ] {
+        want_functions.insert(format!("lc_mls_pending_join_{method}"));
+    }
+    for method in [
+        "create",
+        "create_for_suite",
+        "free",
+        "add",
+        "remove",
+        "self_update",
+        "has_pending_commit",
+        "confirm_commit",
+        "discard_commit",
+        "encrypt",
+        "process",
+        "sender",
+        "sender_identity",
+        "merge_staged",
+        "discard_staged",
+        "has_staged_commit",
+        "staged_count",
+        "staged_member",
+        "staged_member_identity",
+        "staged_removes_self",
+        "member_count",
+        "member",
+        "member_identity",
+        "leaf_index",
+        "epoch",
+        "group_id",
+        "epoch_authenticator",
+        "suite",
+        "is_active",
+        "export",
+        "import",
+        "output_count",
+        "output",
+    ] {
+        want_functions.insert(format!("lc_mls_group_{method}"));
+    }
+    want_functions.insert("lc_mls_key_package_identity".to_owned());
 
     let declared = header_functions(&header);
     let have: std::collections::BTreeSet<String> =
@@ -4574,5 +4648,1257 @@ mod session_abi {
             lc_session_account_free(bob);
         }
         Ok(())
+    }
+}
+
+// ---- mls: handles (D76 H1-H4), the outbox and views (D92), every export ----------------
+
+mod mls_abi {
+    use core::ptr::{NonNull, null, null_mut};
+
+    use lunecrypto::Error;
+    use lunecrypto::mls;
+    use lunecrypto::rng::Rng;
+
+    use super::super::mls::*;
+    use super::super::types::*;
+    use super::super::{input_array, input_list};
+    use super::{CANARY, code};
+
+    type Fp = [u8; LC_MLS_FINGERPRINT_LEN];
+    type Getter<H> = unsafe extern "C" fn(*const H, usize, *mut u8, *mut usize) -> i32;
+    type Bytes<H> = unsafe extern "C" fn(*const H, *mut u8, *mut usize) -> i32;
+
+    /// A pointer value that is never dereferenced: what a constructor must leave untouched.
+    fn sentinel<T>() -> *mut T {
+        NonNull::<T>::dangling().as_ptr()
+    }
+
+    /// A constant Rng: the export of equal state under it is equal bytes (the snapshot).
+    struct Fixed;
+    impl Rng for Fixed {
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Error> {
+            dest.fill(9);
+            Ok(())
+        }
+    }
+
+    fn store_key() -> lc_aead_key_t {
+        lc_aead_key_t { bytes: [0x42; 32] }
+    }
+
+    fn facade_key() -> lunecrypto::aead::Key {
+        lunecrypto::aead::Key::from_bytes([0x42; 32])
+    }
+
+    fn client(id: &[u8]) -> *mut lc_mls_client_t {
+        let mut c = null_mut();
+        // SAFETY: `id` is readable for its length; `c` is a local pointer slot.
+        let s = code(unsafe { lc_mls_client_generate(id.as_ptr(), id.len(), &raw mut c) });
+        assert_eq!(s, 0);
+        assert!(!c.is_null());
+        c
+    }
+
+    fn fingerprint(c: *const lc_mls_client_t) -> Fp {
+        let mut fp = [CANARY; 32];
+        // SAFETY: `c` is a live handle; `fp` a local array.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_fingerprint(c, &raw mut fp) }),
+            0
+        );
+        fp
+    }
+
+    /// Reads one byte output through the full B3 protocol: a size query (NULL, capacity 0),
+    /// a short buffer that must stay untouched, then the exact buffer.
+    fn read_b3(call: &mut dyn FnMut(*mut u8, *mut usize) -> i32) -> Result<Vec<u8>, i32> {
+        let mut len = 0usize;
+        let s = code(call(null_mut(), &raw mut len));
+        if s != 0 && len == 0 {
+            return Err(s);
+        }
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        assert_eq!(s, 3, "a size query with capacity 0 must report the length");
+        let mut short = vec![CANARY; len - 1];
+        let mut short_len = len - 1;
+        assert_eq!(code(call(short.as_mut_ptr(), &raw mut short_len)), 3);
+        assert_eq!(short_len, len, "a short capacity reports the exact length");
+        assert!(
+            short.iter().all(|&b| b == CANARY),
+            "no write on a short capacity"
+        );
+        let mut out = vec![CANARY; len + 7];
+        let mut out_len = out.len();
+        assert_eq!(code(call(out.as_mut_ptr(), &raw mut out_len)), 0);
+        assert_eq!(out_len, len);
+        assert!(out[len..].iter().all(|&b| b == CANARY), "no write past R");
+        out.truncate(len);
+        Ok(out)
+    }
+
+    fn item<H>(h: *const H, i: usize, f: Getter<H>) -> Result<Vec<u8>, i32> {
+        // SAFETY: `h` is a live handle; every buffer `read_b3` passes is valid for its length.
+        read_b3(&mut |out, len| unsafe { f(h, i, out, len) })
+    }
+
+    fn bytes_of<H>(h: *const H, f: Bytes<H>) -> Result<Vec<u8>, i32> {
+        // SAFETY: as `item`.
+        read_b3(&mut |out, len| unsafe { f(h, out, len) })
+    }
+
+    fn client_outputs(c: *const lc_mls_client_t) -> Vec<Vec<u8>> {
+        let mut n = usize::MAX;
+        // SAFETY: `c` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_output_count(c, &raw mut n) }),
+            0
+        );
+        (0..n)
+            .map(|i| item(c, i, lc_mls_client_output).unwrap_or_default())
+            .collect()
+    }
+
+    fn group_outputs(g: *const lc_mls_group_t) -> Vec<Vec<u8>> {
+        let mut n = usize::MAX;
+        // SAFETY: `g` is a live handle; `n` a local.
+        assert_eq!(code(unsafe { lc_mls_group_output_count(g, &raw mut n) }), 0);
+        (0..n)
+            .map(|i| item(g, i, lc_mls_group_output).unwrap_or_default())
+            .collect()
+    }
+
+    fn key_package(c: *mut lc_mls_client_t) -> Vec<u8> {
+        // SAFETY: `c` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_client_key_packages(c, 1) }), 0);
+        client_outputs(c).remove(0)
+    }
+
+    fn create(c: *const lc_mls_client_t) -> *mut lc_mls_group_t {
+        let mut g = null_mut();
+        // SAFETY: `c` is a live handle; `g` a local pointer slot.
+        assert_eq!(code(unsafe { lc_mls_group_create(c, &raw mut g) }), 0);
+        g
+    }
+
+    fn add(g: *mut lc_mls_group_t, packages: &[&[u8]], fps: &[Fp]) -> i32 {
+        let ptrs: Vec<*const u8> = packages.iter().map(|p| p.as_ptr()).collect();
+        let lens: Vec<usize> = packages.iter().map(|p| p.len()).collect();
+        assert_eq!(ptrs.len(), fps.len());
+        // SAFETY: the three arrays hold `count` elements, each package readable for its
+        // length.
+        code(unsafe { lc_mls_group_add(g, ptrs.as_ptr(), lens.as_ptr(), fps.as_ptr(), fps.len()) })
+    }
+
+    fn join(c: *const lc_mls_client_t, welcome: &[u8]) -> (i32, *mut lc_mls_pending_join_t) {
+        let mut p = sentinel();
+        // SAFETY: `c` is a live handle; `welcome` readable; `p` a local slot.
+        let s = code(unsafe { lc_mls_client_join(c, welcome.as_ptr(), welcome.len(), &raw mut p) });
+        (s, p)
+    }
+
+    fn accept(
+        p: *mut lc_mls_pending_join_t,
+        c: *mut lc_mls_client_t,
+        fp: &Fp,
+    ) -> (i32, *mut lc_mls_group_t) {
+        let mut g = sentinel();
+        // SAFETY: `p` and `c` are distinct live handles; `fp` and `g` locals.
+        let s = code(unsafe { lc_mls_pending_join_accept(p, c, fp, &raw mut g) });
+        (s, g)
+    }
+
+    fn process(g: *mut lc_mls_group_t, message: &[u8]) -> (i32, lc_mls_processed_t) {
+        let mut kind: lc_mls_processed_t = 0xA5A5;
+        // SAFETY: `g` is a live handle; `message` readable; `kind` a local.
+        let s = code(unsafe {
+            lc_mls_group_process(g, message.as_ptr(), message.len(), &raw mut kind)
+        });
+        (s, kind)
+    }
+
+    fn epoch(g: *const lc_mls_group_t) -> u64 {
+        let mut e = u64::MAX;
+        // SAFETY: `g` is a live handle; `e` a local.
+        assert_eq!(code(unsafe { lc_mls_group_epoch(g, &raw mut e) }), 0);
+        e
+    }
+
+    fn flag(
+        g: *const lc_mls_group_t,
+        f: unsafe extern "C" fn(*const lc_mls_group_t, *mut bool) -> i32,
+    ) -> bool {
+        let mut b = false;
+        // SAFETY: `g` is a live handle; `b` a local.
+        assert_eq!(code(unsafe { f(g, &raw mut b) }), 0);
+        b
+    }
+
+    fn authenticator(g: *const lc_mls_group_t) -> Vec<u8> {
+        bytes_of(g, lc_mls_group_epoch_authenticator).unwrap_or_default()
+    }
+
+    fn export_group(g: *const lc_mls_group_t) -> Result<Vec<u8>, i32> {
+        let key = store_key();
+        // SAFETY: `g` is a live handle; `key` a local struct; buffers as `read_b3`.
+        read_b3(&mut |out, len| unsafe { lc_mls_group_export(g, &raw const key, out, len) })
+    }
+
+    fn import_group(envelope: &[u8]) -> (i32, *mut lc_mls_group_t) {
+        let key = store_key();
+        let mut g = sentinel();
+        // SAFETY: `key` and `envelope` are readable; `g` a local slot.
+        let s = code(unsafe {
+            lc_mls_group_import(
+                &raw const key,
+                envelope.as_ptr(),
+                envelope.len(),
+                &raw mut g,
+            )
+        });
+        (s, g)
+    }
+
+    /// The client's export under a constant nonce: equal bytes iff equal state.
+    fn client_snapshot(c: *const lc_mls_client_t) -> Vec<u8> {
+        // SAFETY: `c` is a live handle, read only.
+        let c = unsafe { &*c };
+        c.client
+            .export_with_rng(&mut Fixed, &facade_key())
+            .unwrap_or_default()
+    }
+
+    /// The group's export under a constant nonce: equal bytes iff equal state.
+    fn group_snapshot(g: *const lc_mls_group_t) -> Vec<u8> {
+        // SAFETY: `g` is a live handle, read only.
+        let g = unsafe { &*g };
+        g.group
+            .export_with_rng(&mut Fixed, &facade_key())
+            .unwrap_or_default()
+    }
+
+    fn free_all(clients: &[*mut lc_mls_client_t], groups: &[*mut lc_mls_group_t]) {
+        for &c in clients {
+            // SAFETY: each is a live handle freed once.
+            unsafe { lc_mls_client_free(c) };
+        }
+        for &g in groups {
+            // SAFETY: as above.
+            unsafe { lc_mls_group_free(g) };
+        }
+    }
+
+    /// Alice's group with Bob joined through the ABI: (alice, bob, alice's group, bob's
+    /// group, alice's fingerprint, bob's fingerprint).
+    struct Two {
+        alice: *mut lc_mls_client_t,
+        bob: *mut lc_mls_client_t,
+        ga: *mut lc_mls_group_t,
+        gb: *mut lc_mls_group_t,
+        alice_fp: Fp,
+    }
+
+    fn two() -> Two {
+        let alice = client(b"alice");
+        let bob = client(b"bob");
+        let (alice_fp, bob_fp) = (fingerprint(alice), fingerprint(bob));
+        let kp = key_package(bob);
+        let ga = create(alice);
+        assert_eq!(add(ga, &[&kp], &[bob_fp]), 0);
+        let out = group_outputs(ga);
+        assert_eq!(out.len(), 2, "add leaves the commit and the Welcome");
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(ga) }), 0);
+        let (s, p) = join(bob, &out[1]);
+        assert_eq!(s, 0);
+        let (s, gb) = accept(p, bob, &alice_fp);
+        assert_eq!(s, 0);
+        // SAFETY: `p` is a live handle freed once.
+        unsafe { lc_mls_pending_join_free(p) };
+        assert_eq!(authenticator(ga), authenticator(gb));
+        Two {
+            alice,
+            bob,
+            ga,
+            gb,
+            alice_fp,
+        }
+    }
+
+    // -- helpers of mod.rs added for D92 --
+
+    #[test]
+    fn input_array_and_input_list_rules() {
+        // SAFETY: NULL with count 0 is never dereferenced.
+        assert_eq!(unsafe { input_array::<u32>(null(), 0) }, Ok(vec![]));
+        // SAFETY: NULL with a non-zero count is refused before any read.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            unsafe { input_array::<u32>(null(), 1) },
+            Err(Error::InvalidParameter)
+        );
+        let one = [1u32];
+        // SAFETY: a byte size overflowing `isize` is refused before any read.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            unsafe { input_array(one.as_ptr(), usize::MAX / 2) },
+            Err(Error::InvalidParameter)
+        );
+        // An unaligned array of `uint32_t` is read by copy, element by element.
+        let raw = [0u8, 1, 0, 0, 0, 2, 0, 0, 0];
+        #[allow(clippy::cast_ptr_alignment)] // the point: an unaligned `uint32_t` array
+        let unaligned = raw.as_ptr().wrapping_add(1).cast::<u32>();
+        // SAFETY: 8 readable bytes start at `unaligned`; `read_unaligned` needs no alignment.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            unsafe { input_array(unaligned, 2) },
+            Ok(vec![
+                u32::from_ne_bytes([1, 0, 0, 0]),
+                u32::from_ne_bytes([2, 0, 0, 0])
+            ])
+        );
+        let a = [1u8, 2];
+        let ptrs = [a.as_ptr(), null()];
+        let lens = [2usize, 0];
+        // SAFETY: both arrays hold two elements; element 1 is NULL with length 0.
+        let list = unsafe { input_list(ptrs.as_ptr(), lens.as_ptr(), 2) };
+        assert_eq!(list, Ok(vec![&a[..], &[][..]]));
+        let lens = [2usize, 1];
+        // SAFETY: element 1 is NULL with a non-zero length: refused before any read.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            unsafe { input_list(ptrs.as_ptr(), lens.as_ptr(), 2) },
+            Err(Error::InvalidParameter)
+        );
+    }
+
+    #[test]
+    fn the_outbox_is_replaced_whole_and_redacted() {
+        let mut outbox = Outbox::default();
+        assert_eq!((outbox.count(), outbox.item(0)), (0, None));
+        outbox.replace(
+            vec![zeroize::Zeroizing::new(b"SENTINEL-plaintext".to_vec())],
+            None,
+        );
+        assert_eq!(outbox.item(0), Some(&b"SENTINEL-plaintext"[..]));
+        assert!(!format!("{outbox:?}").contains("SENTINEL"));
+        outbox.replace(Vec::new(), None);
+        assert_eq!((outbox.count(), outbox.item(0)), (0, None));
+        assert!(outbox.sender().is_none());
+    }
+
+    #[test]
+    fn struct_layouts() {
+        use core::mem::size_of;
+        assert_eq!(size_of::<lc_mls_member_t>(), 4 + 32 + 32);
+        assert_eq!(size_of::<lc_mls_key_package_info_t>(), 32 + 32 + 2);
+    }
+
+    // -- D92 outbox --
+
+    #[test]
+    fn outbox_reads_are_exact_repeatable_and_bounded() {
+        let c = client(b"carol");
+        // SAFETY: `c` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_client_key_packages(c, 2) }), 0);
+        let first = client_outputs(c);
+        assert_eq!(first.len(), 2);
+        // A retry runs no cryptography: the same bytes, the same key-package count.
+        assert_eq!(client_outputs(c), first);
+        let mut n = 0usize;
+        // SAFETY: `c` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_key_package_count(c, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 2);
+        for kp in &first {
+            assert!(mls::parse_key_package(kp).is_ok());
+        }
+        // Out of range: InvalidParameter, `*out_len = 0`, nothing written.
+        let mut out = [CANARY; 8];
+        let mut len = out.len();
+        // SAFETY: `out` is writable for `len` bytes.
+        let s = code(unsafe { lc_mls_client_output(c, 2, out.as_mut_ptr(), &raw mut len) });
+        assert_eq!((s, len), (3, 0));
+        assert!(out.iter().all(|&b| b == CANARY));
+        // NULL handle and NULL `out_len`.
+        // SAFETY: NULL handle: refused before any read; `out` writable.
+        let s = code(unsafe { lc_mls_client_output(null(), 0, out.as_mut_ptr(), &raw mut len) });
+        assert_eq!(s, 3);
+        // SAFETY: NULL `out_len`: refused before any read or write.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_output(c, 0, out.as_mut_ptr(), null_mut()) }),
+            3
+        );
+        // SAFETY: NULL handle or count: refused.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_output_count(null(), &raw mut n) }),
+            3
+        );
+        // SAFETY: as above.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_output_count(c, null_mut()) }),
+            3
+        );
+        free_all(&[c], &[]);
+    }
+
+    #[test]
+    fn a_producing_call_replaces_the_outbox_and_a_failed_one_keeps_it() {
+        let c = client(b"carol");
+        // SAFETY: `c` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_client_key_packages(c, 2) }), 0);
+        let before = client_outputs(c);
+        // Failures: n = 0, an unknown suite, a NULL handle. The outbox is unchanged.
+        // SAFETY: `c` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_client_key_packages(c, 0) }), 3);
+        // SAFETY: as above.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_key_packages_for_suite(c, 2, 1) }),
+            3
+        );
+        // SAFETY: NULL handle: refused.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_key_packages(null_mut(), 1) }),
+            3
+        );
+        assert_eq!(client_outputs(c), before);
+        // Success replaces the whole outbox.
+        // SAFETY: `c` is a live handle.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe {
+                lc_mls_client_key_packages_for_suite(
+                    c,
+                    LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519,
+                    1,
+                )
+            }),
+            0
+        );
+        let after = client_outputs(c);
+        assert_eq!(after.len(), 1);
+        assert!(!before.contains(&after[0]));
+        let mut info = lc_mls_key_package_info_t {
+            fingerprint: [0; 32],
+            signature_key: [0; 32],
+            suite: 0,
+        };
+        // SAFETY: `after[0]` is readable; `info` a local struct.
+        let s = code(unsafe {
+            lc_mls_parse_key_package(after[0].as_ptr(), after[0].len(), &raw mut info)
+        });
+        assert_eq!((s, info.suite), (0, 0x0001));
+        assert_eq!(info.fingerprint, fingerprint(c));
+        free_all(&[c], &[]);
+    }
+
+    #[test]
+    fn group_outbox_follows_each_producing_call() {
+        let Two {
+            alice,
+            bob,
+            ga,
+            gb,
+            alice_fp,
+        } = two();
+        // Encrypt: one message; a refused encrypt (staged commit on Bob's side later) keeps it.
+        // SAFETY: `ga` is a live handle; the plaintext is readable.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_encrypt(ga, b"hi bob".as_ptr(), 6) }),
+            0
+        );
+        let message = group_outputs(ga);
+        assert_eq!(message.len(), 1);
+        assert_eq!(group_outputs(ga), message, "a retry returns the same bytes");
+        let (s, kind) = process(gb, &message[0]);
+        assert_eq!((s, kind), (0, LC_MLS_PROCESSED_APPLICATION));
+        let plaintext = group_outputs(gb);
+        assert_eq!(plaintext, vec![b"hi bob".to_vec()]);
+        let mut sender = lc_mls_member_t {
+            leaf_index: 9,
+            fingerprint: [0; 32],
+            signature_key: [0; 32],
+        };
+        // SAFETY: `gb` is a live handle; `sender` a local.
+        assert_eq!(code(unsafe { lc_mls_group_sender(gb, &raw mut sender) }), 0);
+        assert_eq!((sender.leaf_index, sender.fingerprint), (0, alice_fp));
+        assert_eq!(
+            bytes_of(gb, lc_mls_group_sender_identity),
+            Ok(b"alice".to_vec())
+        );
+        // A refused process (a one-bit change) keeps the plaintext, the sender and `kind`.
+        let mut bad = message[0].clone();
+        if let Some(last) = bad.last_mut() {
+            *last ^= 1;
+        }
+        let (s, kind) = process(gb, &bad);
+        assert_eq!((s, kind), (1, 0xA5A5));
+        assert_eq!(group_outputs(gb), plaintext);
+        // SAFETY: as above.
+        assert_eq!(code(unsafe { lc_mls_group_sender(gb, &raw mut sender) }), 0);
+        // The next producing call replaces the outbox and clears the sender.
+        // SAFETY: `gb` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_self_update(gb) }), 0);
+        let update = group_outputs(gb);
+        assert_eq!(update.len(), 1, "a self-update leaves the commit only");
+        // SAFETY: as above.
+        assert_eq!(code(unsafe { lc_mls_group_sender(gb, &raw mut sender) }), 3);
+        assert_eq!(bytes_of(gb, lc_mls_group_sender_identity), Err(3));
+        // While the own commit is pending, encrypt is refused and the outbox kept.
+        // SAFETY: `gb` is a live handle.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_encrypt(gb, b"x".as_ptr(), 1) }),
+            3
+        );
+        assert_eq!(group_outputs(gb), update);
+        // SAFETY: `gb` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(gb) }), 0);
+        let (s, kind) = process(ga, &update[0]);
+        assert_eq!((s, kind), (0, LC_MLS_PROCESSED_COMMIT));
+        assert!(group_outputs(ga).is_empty());
+        // SAFETY: `ga` is a live handle; a plain key update needs no fingerprint (NULL, 0).
+        assert_eq!(code(unsafe { lc_mls_group_merge_staged(ga, null(), 0) }), 0);
+        assert_eq!(authenticator(ga), authenticator(gb));
+        free_all(&[alice, bob], &[ga, gb]);
+    }
+
+    // -- views --
+
+    #[test]
+    fn member_views_and_fixed_getters() {
+        let Two {
+            alice,
+            bob,
+            ga,
+            gb,
+            alice_fp,
+        } = two();
+        let bob_fp = fingerprint(bob);
+        let mut n = 0usize;
+        // SAFETY: `gb` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_member_count(gb, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 2);
+        let mut seen = Vec::new();
+        for i in 0..n {
+            let mut m = lc_mls_member_t {
+                leaf_index: 9,
+                fingerprint: [0; 32],
+                signature_key: [0; 32],
+            };
+            // SAFETY: `gb` is a live handle; `m` a local.
+            assert_eq!(code(unsafe { lc_mls_group_member(gb, i, &raw mut m) }), 0);
+            let id = item(gb, i, lc_mls_group_member_identity).unwrap_or_default();
+            assert_eq!(
+                mls::member_fingerprint(&id, &m.signature_key),
+                Ok(m.fingerprint)
+            );
+            seen.push((m.leaf_index, m.fingerprint, id));
+        }
+        seen.sort();
+        assert_eq!(
+            seen,
+            vec![
+                (0, alice_fp, b"alice".to_vec()),
+                (1, bob_fp, b"bob".to_vec())
+            ]
+        );
+        let mut m = lc_mls_member_t {
+            leaf_index: 9,
+            fingerprint: [CANARY; 32],
+            signature_key: [CANARY; 32],
+        };
+        // SAFETY: out of range: refused, `m` untouched.
+        assert_eq!(code(unsafe { lc_mls_group_member(gb, 2, &raw mut m) }), 3);
+        assert_eq!((m.leaf_index, m.fingerprint), (9, [CANARY; 32]));
+        assert_eq!(item(gb, 2, lc_mls_group_member_identity), Err(3));
+        let mut leaf = u32::MAX;
+        // SAFETY: `gb` is a live handle; `leaf` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_leaf_index(gb, &raw mut leaf) }),
+            0
+        );
+        assert_eq!(leaf, 1);
+        let mut suite: lc_mls_suite_t = 0;
+        // SAFETY: as above.
+        assert_eq!(code(unsafe { lc_mls_group_suite(gb, &raw mut suite) }), 0);
+        assert_eq!(suite, LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519);
+        assert_eq!(epoch(gb), 1);
+        assert!(flag(gb, lc_mls_group_is_active));
+        assert!(!flag(gb, lc_mls_group_has_pending_commit));
+        assert!(!flag(gb, lc_mls_group_has_staged_commit));
+        assert_eq!(
+            bytes_of(ga, lc_mls_group_group_id),
+            bytes_of(gb, lc_mls_group_group_id)
+        );
+        assert_eq!(authenticator(ga).len(), 32);
+        assert_eq!(
+            bytes_of(alice, lc_mls_client_identity),
+            Ok(b"alice".to_vec())
+        );
+        // Staged-view getters without a staged commit: refused.
+        // SAFETY: `gb` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_staged_count(gb, LC_MLS_STAGED_ADDED, &raw mut n) }),
+            3
+        );
+        let mut b = false;
+        // SAFETY: as above.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_staged_removes_self(gb, &raw mut b) }),
+            3
+        );
+        // A NULL output of every scalar getter is refused.
+        // SAFETY: NULL outputs are refused before any write.
+        unsafe {
+            assert_eq!(code(lc_mls_group_epoch(gb, null_mut())), 3);
+            assert_eq!(code(lc_mls_group_leaf_index(gb, null_mut())), 3);
+            assert_eq!(code(lc_mls_group_suite(gb, null_mut())), 3);
+            assert_eq!(code(lc_mls_group_is_active(gb, null_mut())), 3);
+            assert_eq!(code(lc_mls_group_member_count(gb, null_mut())), 3);
+            let mut e = 0u64;
+            assert_eq!(code(lc_mls_group_epoch(null(), &raw mut e)), 3);
+        }
+        free_all(&[alice, bob], &[ga, gb]);
+    }
+
+    #[test]
+    fn a_staged_add_shows_its_lists_and_merges_only_with_the_fingerprint() {
+        let Two {
+            alice, bob, ga, gb, ..
+        } = two();
+        let carol = client(b"carol");
+        let carol_fp = fingerprint(carol);
+        let kp = key_package(carol);
+        assert_eq!(add(ga, &[&kp], &[carol_fp]), 0);
+        let out = group_outputs(ga);
+        let (s, kind) = process(gb, &out[0]);
+        assert_eq!((s, kind), (0, LC_MLS_PROCESSED_COMMIT));
+        assert!(flag(gb, lc_mls_group_has_staged_commit));
+        for (list, want) in [
+            (LC_MLS_STAGED_ADDED, 1usize),
+            (LC_MLS_STAGED_CHANGED, 0),
+            (LC_MLS_STAGED_REMOVED, 0),
+        ] {
+            let mut n = usize::MAX;
+            // SAFETY: `gb` is a live handle; `n` a local.
+            assert_eq!(
+                // SAFETY: every pointer is a live handle, a local or NULL where refused.
+                code(unsafe { lc_mls_group_staged_count(gb, list, &raw mut n) }),
+                0
+            );
+            assert_eq!(n, want);
+        }
+        let mut m = lc_mls_member_t {
+            leaf_index: 9,
+            fingerprint: [0; 32],
+            signature_key: [0; 32],
+        };
+        // SAFETY: `gb` is a live handle; `m` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_staged_member(gb, LC_MLS_STAGED_ADDED, 0, &raw mut m) }),
+            0
+        );
+        assert_eq!(m.fingerprint, carol_fp);
+        // SAFETY: as above, with an unknown list and an index out of range.
+        unsafe {
+            assert_eq!(code(lc_mls_group_staged_member(gb, 4, 0, &raw mut m)), 3);
+            assert_eq!(
+                code(lc_mls_group_staged_member(
+                    gb,
+                    LC_MLS_STAGED_ADDED,
+                    1,
+                    &raw mut m
+                )),
+                3
+            );
+        }
+        assert_eq!(
+            // SAFETY: `gb` is a live handle; buffers as `read_b3`.
+            read_b3(&mut |o, l| unsafe {
+                lc_mls_group_staged_member_identity(gb, LC_MLS_STAGED_ADDED, 0, o, l)
+            }),
+            Ok(b"carol".to_vec())
+        );
+        let mut b = true;
+        // SAFETY: `gb` is a live handle; `b` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_staged_removes_self(gb, &raw mut b) }),
+            0
+        );
+        assert!(!b);
+        // Export is refused while staged.
+        assert_eq!(export_group(gb), Err(3));
+        // A refused merge: Rejected, still staged, same epoch.
+        let wrong = [[7u8; 32]];
+        // SAFETY: `gb` is a live handle; `wrong` holds one fingerprint.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_merge_staged(gb, wrong.as_ptr(), 1) }),
+            1
+        );
+        // SAFETY: as above, with no fingerprint at all.
+        assert_eq!(code(unsafe { lc_mls_group_merge_staged(gb, null(), 0) }), 1);
+        // SAFETY: NULL with a non-zero count is a caller mistake.
+        assert_eq!(code(unsafe { lc_mls_group_merge_staged(gb, null(), 1) }), 3);
+        assert!(flag(gb, lc_mls_group_has_staged_commit));
+        assert_eq!(epoch(gb), 1);
+        // SAFETY: `gb` is a live handle; one fingerprint.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_merge_staged(gb, &raw const carol_fp, 1) }),
+            0
+        );
+        assert!(!flag(gb, lc_mls_group_has_staged_commit));
+        // SAFETY: after the merge the view is gone.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_staged_member(gb, LC_MLS_STAGED_ADDED, 0, &raw mut m) }),
+            3
+        );
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(ga) }), 0);
+        assert_eq!(authenticator(ga), authenticator(gb));
+        free_all(&[alice, bob, carol], &[ga, gb]);
+    }
+
+    #[test]
+    fn a_refused_merge_leaves_the_state_unchanged() {
+        // Two copies of Bob's state process the same commit; one refuses merges first. After
+        // both discard the staged commit, their exports under a constant nonce are equal.
+        let Two {
+            alice, bob, ga, gb, ..
+        } = two();
+        let envelope = export_group(gb).unwrap_or_default();
+        let (s, twin) = import_group(&envelope);
+        assert_eq!(s, 0);
+        let carol = client(b"carol");
+        let carol_fp = fingerprint(carol);
+        let kp = key_package(carol);
+        assert_eq!(add(ga, &[&kp], &[carol_fp]), 0);
+        let commit = group_outputs(ga).remove(0);
+        assert_eq!(process(gb, &commit).0, 0);
+        assert_eq!(process(twin, &commit).0, 0);
+        for verified in [&[][..], &[[7u8; 32]][..], &[fingerprint(alice)][..]] {
+            // SAFETY: `gb` is a live handle; `verified` holds its length of fingerprints.
+            let s =
+                code(unsafe { lc_mls_group_merge_staged(gb, verified.as_ptr(), verified.len()) });
+            assert_eq!(s, 1);
+        }
+        // SAFETY: both are live handles.
+        unsafe {
+            assert_eq!(code(lc_mls_group_discard_staged(gb)), 0);
+            assert_eq!(code(lc_mls_group_discard_staged(twin)), 0);
+            assert_eq!(code(lc_mls_group_discard_staged(twin)), 3);
+        }
+        assert_eq!(group_snapshot(gb), group_snapshot(twin));
+        // Instrument check: the snapshot sees state a process changed (the consumed
+        // secret-tree entries), so equality above means something.
+        let (s, fresh) = import_group(&envelope);
+        assert_eq!(s, 0);
+        assert!(!group_snapshot(gb).is_empty());
+        assert_ne!(group_snapshot(fresh), group_snapshot(gb));
+        free_all(&[alice, bob, carol], &[ga, gb, twin, fresh]);
+    }
+
+    // -- trust gates through C --
+
+    #[test]
+    fn add_with_a_wrong_fingerprint_is_refused_and_changes_nothing() {
+        let alice = client(b"alice");
+        let bob = client(b"bob");
+        let bob_fp = fingerprint(bob);
+        let kp = key_package(bob);
+        let ga = create(alice);
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_self_update(ga) }), 0);
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(ga) }), 0);
+        let outbox = group_outputs(ga);
+        let before = group_snapshot(ga);
+        assert_eq!(add(ga, &[&kp], &[[0u8; 32]]), 1);
+        assert_eq!(add(ga, &[&kp[..kp.len() - 1]], &[bob_fp]), 1);
+        assert_eq!(add(ga, &[], &[]), 3);
+        // SAFETY: NULL arrays with a non-zero count are refused before any read.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_add(ga, null(), null(), null(), 1) }),
+            3
+        );
+        assert_eq!(group_snapshot(ga), before);
+        assert_eq!(group_outputs(ga), outbox);
+        assert!(!flag(ga, lc_mls_group_has_pending_commit));
+        assert_eq!(add(ga, &[&kp], &[bob_fp]), 0);
+        assert_eq!(group_outputs(ga).len(), 2);
+        free_all(&[alice, bob], &[ga]);
+    }
+
+    #[test]
+    fn accept_with_the_wrong_inviter_is_refused_and_changes_nothing() {
+        let alice = client(b"alice");
+        let bob = client(b"bob");
+        let (alice_fp, bob_fp) = (fingerprint(alice), fingerprint(bob));
+        let kp = key_package(bob);
+        let ga = create(alice);
+        assert_eq!(add(ga, &[&kp], &[bob_fp]), 0);
+        let welcome = group_outputs(ga).remove(1);
+        let (s, p) = join(bob, &welcome);
+        assert_eq!(s, 0);
+        // The pending join's views.
+        let mut inviter = lc_mls_member_t {
+            leaf_index: 9,
+            fingerprint: [0; 32],
+            signature_key: [0; 32],
+        };
+        // SAFETY: `p` is a live handle; `inviter` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_pending_join_inviter(p, &raw mut inviter) }),
+            0
+        );
+        assert_eq!(inviter.fingerprint, alice_fp);
+        assert_eq!(
+            bytes_of(p, lc_mls_pending_join_inviter_identity),
+            Ok(b"alice".to_vec())
+        );
+        let mut n = 0usize;
+        // SAFETY: as above.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_pending_join_member_count(p, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 2);
+        let mut fps = Vec::new();
+        for i in 0..n {
+            let mut m = inviter;
+            // SAFETY: as above.
+            assert_eq!(
+                // SAFETY: every pointer is a live handle, a local or NULL where refused.
+                code(unsafe { lc_mls_pending_join_member(p, i, &raw mut m) }),
+                0
+            );
+            fps.push(m.fingerprint);
+            assert!(item(p, i, lc_mls_pending_join_member_identity).is_ok());
+        }
+        fps.sort_unstable();
+        let mut want = [alice_fp, bob_fp];
+        want.sort_unstable();
+        assert_eq!(fps, want);
+        // SAFETY: out of range.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_pending_join_member(p, 2, &raw mut inviter) }),
+            3
+        );
+        // The refusal: Rejected, `*group` untouched, the client unchanged, the join usable.
+        let before = client_snapshot(bob);
+        let (s, g) = accept(p, bob, &[0u8; 32]);
+        assert_eq!((s, g), (1, sentinel()));
+        assert_eq!(client_snapshot(bob), before);
+        let (s, g) = accept(p, bob, &bob_fp);
+        assert_eq!((s, g), (1, sentinel()));
+        assert_eq!(client_snapshot(bob), before);
+        // SAFETY: NULL arguments are refused before any read or write.
+        unsafe {
+            let mut g = sentinel();
+            assert_eq!(
+                code(lc_mls_pending_join_accept(p, bob, null(), &raw mut g)),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_pending_join_accept(
+                    null_mut(),
+                    bob,
+                    &raw const alice_fp,
+                    &raw mut g
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_pending_join_accept(
+                    p,
+                    null_mut(),
+                    &raw const alice_fp,
+                    &raw mut g
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_pending_join_accept(
+                    p,
+                    bob,
+                    &raw const alice_fp,
+                    null_mut()
+                )),
+                3
+            );
+            assert_eq!(g, sentinel());
+        }
+        let (s, gb) = accept(p, bob, &alice_fp);
+        assert_eq!(s, 0);
+        assert_ne!(
+            client_snapshot(bob),
+            before,
+            "the join spent the key package"
+        );
+        // Accepted once: a second accept is a caller mistake.
+        let (s, g) = accept(p, bob, &alice_fp);
+        assert_eq!((s, g), (3, sentinel()));
+        // SAFETY: `p` is a live handle freed once.
+        unsafe { lc_mls_pending_join_free(p) };
+        free_all(&[alice, bob], &[ga, gb]);
+    }
+
+    // -- crash recovery (D88 rev 1) --
+
+    #[test]
+    fn export_with_a_pending_commit_survives_free_and_import_then_confirms() {
+        let Two {
+            alice, bob, ga, gb, ..
+        } = two();
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_self_update(ga) }), 0);
+        let commit = group_outputs(ga).remove(0);
+        assert!(flag(ga, lc_mls_group_has_pending_commit));
+        let envelope = export_group(ga).unwrap_or_default();
+        assert!(
+            !envelope.is_empty(),
+            "export succeeds with a pending commit"
+        );
+        // The crash: the handle is gone.
+        // SAFETY: `ga` is a live handle freed once.
+        unsafe { lc_mls_group_free(ga) };
+        let (s, restored) = import_group(&envelope);
+        assert_eq!(s, 0);
+        assert!(flag(restored, lc_mls_group_has_pending_commit));
+        assert!(
+            group_outputs(restored).is_empty(),
+            "the outbox is not in the envelope"
+        );
+        assert_eq!(epoch(restored), 1);
+        // The delivery service accepted it: confirm, and Bob merges the same commit.
+        // SAFETY: `restored` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(restored) }), 0);
+        assert!(!flag(restored, lc_mls_group_has_pending_commit));
+        assert_eq!(epoch(restored), 2);
+        assert_eq!(process(gb, &commit).0, 0);
+        // SAFETY: `gb` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_merge_staged(gb, null(), 0) }), 0);
+        assert_eq!(authenticator(restored), authenticator(gb));
+        // SAFETY: confirm again: nothing pending.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(restored) }), 3);
+        // The other branch: a second import of the same envelope discards instead.
+        let (s, other) = import_group(&envelope);
+        assert_eq!(s, 0);
+        // SAFETY: `other` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_discard_commit(other) }), 0);
+        assert_eq!(epoch(other), 1);
+        free_all(&[alice, bob], &[restored, gb, other]);
+    }
+
+    // -- H1-H4 and the B rules on every constructor --
+
+    #[test]
+    fn constructors_leave_the_out_handle_untouched_on_failure() {
+        let alice = client(b"alice");
+        let key = store_key();
+        // SAFETY: every pointer below is a local or a live handle; NULL where tested.
+        unsafe {
+            let mut c = sentinel();
+            assert_eq!(code(lc_mls_client_generate(null(), 0, &raw mut c)), 3);
+            let long = [b'a'; 1025];
+            assert_eq!(
+                code(lc_mls_client_generate(
+                    long.as_ptr(),
+                    long.len(),
+                    &raw mut c
+                )),
+                3
+            );
+            assert_eq!(code(lc_mls_client_generate(null(), 1, &raw mut c)), 3);
+            assert_eq!(
+                code(lc_mls_client_generate(b"a".as_ptr(), 1, null_mut())),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_client_import(
+                    &raw const key,
+                    b"xx".as_ptr(),
+                    2,
+                    &raw mut c
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_mls_client_import(null(), b"xx".as_ptr(), 2, &raw mut c)),
+                3
+            );
+            assert_eq!(c, sentinel());
+            let mut g = sentinel();
+            assert_eq!(code(lc_mls_group_create(null(), &raw mut g)), 3);
+            assert_eq!(code(lc_mls_group_create_for_suite(alice, 2, &raw mut g)), 3);
+            assert_eq!(code(lc_mls_group_create(alice, null_mut())), 3);
+            assert_eq!(
+                code(lc_mls_group_import(
+                    &raw const key,
+                    b"xx".as_ptr(),
+                    2,
+                    &raw mut g
+                )),
+                1
+            );
+            assert_eq!(
+                code(lc_mls_group_import(&raw const key, null(), 2, &raw mut g)),
+                3
+            );
+            assert_eq!(g, sentinel());
+            let mut p = sentinel();
+            assert_eq!(
+                code(lc_mls_client_join(alice, b"xx".as_ptr(), 2, &raw mut p)),
+                1
+            );
+            assert_eq!(
+                code(lc_mls_client_join(null(), b"xx".as_ptr(), 2, &raw mut p)),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_client_join(alice, b"xx".as_ptr(), 2, null_mut())),
+                3
+            );
+            assert_eq!(p, sentinel());
+        }
+        // A wrong key for a real client envelope: Rejected, out-handle untouched.
+        let envelope =
+            // SAFETY: `alice` is a live handle; buffers as `read_b3`.
+            read_b3(&mut |o, l| unsafe { lc_mls_client_export(alice, &raw const key, o, l) }).unwrap_or_default();
+        let other = lc_aead_key_t { bytes: [1; 32] };
+        let mut c = sentinel();
+        // SAFETY: `other` and `envelope` are readable; `c` a local slot.
+        let s = code(unsafe {
+            lc_mls_client_import(
+                &raw const other,
+                envelope.as_ptr(),
+                envelope.len(),
+                &raw mut c,
+            )
+        });
+        assert_eq!((s, c), (1, sentinel()));
+        // SAFETY: as above with the right key.
+        let s = code(unsafe {
+            lc_mls_client_import(
+                &raw const key,
+                envelope.as_ptr(),
+                envelope.len(),
+                &raw mut c,
+            )
+        });
+        assert_eq!(s, 0);
+        assert_eq!(fingerprint(c), fingerprint(alice));
+        let mut n = usize::MAX;
+        // SAFETY: `c` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_output_count(c, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 0, "an imported client starts with an empty outbox");
+        free_all(&[alice, c], &[]);
+    }
+
+    #[test]
+    fn free_null_is_a_no_op() {
+        // SAFETY: NULL is a no-op for every free.
+        unsafe {
+            lc_mls_client_free(null_mut());
+            lc_mls_group_free(null_mut());
+            lc_mls_pending_join_free(null_mut());
+        }
+    }
+
+    #[test]
+    fn free_functions_match_the_facade() {
+        let key = [3u8; 32];
+        let mut fp = [CANARY; 32];
+        // SAFETY: the identity, key and output are locals.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe {
+                lc_mls_member_fingerprint(b"alice".as_ptr(), 5, &raw const key, &raw mut fp)
+            }),
+            0
+        );
+        assert_eq!(Ok(fp), mls::member_fingerprint(b"alice", &key));
+        let mut untouched = [CANARY; 32];
+        // SAFETY: NULL key or output: refused, nothing written.
+        unsafe {
+            assert_eq!(
+                code(lc_mls_member_fingerprint(
+                    b"a".as_ptr(),
+                    1,
+                    null(),
+                    &raw mut untouched
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_member_fingerprint(
+                    b"a".as_ptr(),
+                    1,
+                    &raw const key,
+                    null_mut()
+                )),
+                3
+            );
+            assert_eq!(
+                code(lc_mls_member_fingerprint(
+                    null(),
+                    1,
+                    &raw const key,
+                    &raw mut untouched
+                )),
+                3
+            );
+        }
+        assert_eq!(untouched, [CANARY; 32]);
+        let bob = client(b"bob");
+        let kp = key_package(bob);
+        let facade = mls::parse_key_package(&kp).unwrap_or_else(|_| unreachable!());
+        let mut info = lc_mls_key_package_info_t {
+            fingerprint: [CANARY; 32],
+            signature_key: [CANARY; 32],
+            suite: 7,
+        };
+        // SAFETY: `kp` readable; `info` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_parse_key_package(kp.as_ptr(), kp.len(), &raw mut info) }),
+            0
+        );
+        assert_eq!(info.fingerprint, facade.fingerprint());
+        assert_eq!(&info.signature_key, facade.signature_key());
+        assert_eq!(info.suite, 0x0003);
+        assert_eq!(
+            // SAFETY: `kp` is readable; buffers as `read_b3`.
+            read_b3(&mut |o, l| unsafe {
+                lc_mls_key_package_identity(kp.as_ptr(), kp.len(), o, l)
+            }),
+            Ok(b"bob".to_vec())
+        );
+        let short = &kp[..kp.len() - 1];
+        let before = info;
+        // SAFETY: `short` readable; `info` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_parse_key_package(short.as_ptr(), short.len(), &raw mut info) }),
+            1
+        );
+        assert_eq!(info, before);
+        let mut out = [CANARY; 8];
+        let mut len = out.len();
+        // SAFETY: `short` readable; `out` writable for `len` bytes.
+        let s = code(unsafe {
+            lc_mls_key_package_identity(short.as_ptr(), short.len(), out.as_mut_ptr(), &raw mut len)
+        });
+        assert_eq!((s, len), (1, 0));
+        assert!(out.iter().all(|&b| b == CANARY));
+        free_all(&[bob], &[]);
+    }
+
+    #[test]
+    fn remove_takes_leaf_indices_and_a_removed_member_learns_it() {
+        let Two {
+            alice, bob, ga, gb, ..
+        } = two();
+        // SAFETY: `ga` is a live handle; NULL with a count, its own leaf, an empty list.
+        unsafe {
+            assert_eq!(code(lc_mls_group_remove(ga, null(), 1)), 3);
+            assert_eq!(code(lc_mls_group_remove(ga, &0u32, 1)), 3);
+            assert_eq!(code(lc_mls_group_remove(ga, null(), 0)), 3);
+            assert_eq!(code(lc_mls_group_remove(ga, &1u32, 1)), 0);
+        }
+        let commit = group_outputs(ga);
+        assert_eq!(commit.len(), 1, "a removal has no Welcome");
+        assert_eq!(process(gb, &commit[0]), (0, LC_MLS_PROCESSED_COMMIT));
+        let mut b = false;
+        // SAFETY: `gb` is a live handle; `b` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_staged_removes_self(gb, &raw mut b) }),
+            0
+        );
+        assert!(b);
+        // SAFETY: as above.
+        assert_eq!(code(unsafe { lc_mls_group_merge_staged(gb, null(), 0) }), 0);
+        assert!(!flag(gb, lc_mls_group_is_active));
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(ga) }), 0);
+        let mut n = 0usize;
+        // SAFETY: as above.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_group_member_count(ga, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 1);
+        free_all(&[alice, bob], &[ga, gb]);
+    }
+
+    #[test]
+    fn forget_key_packages_through_c() {
+        let c = client(b"carol");
+        // SAFETY: `c` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_client_key_packages(c, 3) }), 0);
+        let mut n = usize::MAX;
+        // SAFETY: `c` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_forget_key_packages_before(c, 0, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 0);
+        // SAFETY: as above.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_forget_key_packages_before(c, u64::MAX, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 3);
+        // SAFETY: NULL output: refused, nothing deleted.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_forget_key_packages_before(c, u64::MAX, null_mut()) }),
+            3
+        );
+        // SAFETY: `c` is a live handle; `n` a local.
+        assert_eq!(
+            // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            code(unsafe { lc_mls_client_key_package_count(c, &raw mut n) }),
+            0
+        );
+        assert_eq!(n, 0);
+        free_all(&[c], &[]);
     }
 }
