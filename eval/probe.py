@@ -55,6 +55,37 @@ INJECTED_NAMES = {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "PWD", "OLDPWD", "SHLV
                   "NO_PROXY", "no_proxy", "FTP_PROXY", "ftp_proxy", "GRPC_PROXY", "grpc_proxy", "RSYNC_PROXY",
                   "DOCKER_HTTP_PROXY", "DOCKER_HTTPS_PROXY"}
 
+# Found by the re-probe of tip 48371b9 (notes.md "M7 step 0 re-probe"; Claude Code 2.1.332): set
+# by the cell's own `claude` process or its sandbox runtime, never by the runner (`run.cell_env`
+# holds none of them, test_harness.py checks the messaging token). Exact names only, never a
+# prefix. The source of each was found by name in the 2.1.332 binary.
+INJECTED_NAMES |= {
+    "AI_AGENT",                            # Claude Code marks its children as an AI agent (@ y3r())
+    "CLAUDE_CODE_CHILD_NOTES_DIR",         # Claude Code, per child session (env registry)
+    "CLAUDE_CODE_CHILD_SESSION",           # Claude Code, set to "1" in its Bash children
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS",      # Claude Code under --safe-mode
+    "CLAUDE_CODE_EXECPATH",                # Claude Code, its own executable, for children
+    "CLAUDE_CODE_MESSAGING_SOCKET",        # Claude Code, the child's own inbox socket (hash differs from the parent's)
+    "CLAUDE_CODE_MESSAGING_TOKEN",         # Claude Code, the child's own inbox token (hash differs from the parent's)
+    "CLAUDE_CODE_SAFE_MODE",               # Claude Code under --safe-mode
+    "CLAUDE_CODE_SESSION_ATTENDED",        # Claude Code, "0"/"1" in its Bash children
+    "CLAUDE_CODE_SESSION_ID",              # Claude Code, the child's own session id (hash differs from the parent's)
+    "CLAUDE_CODE_TMPDIR",                  # Claude Code, its per-session temp directory
+    "CLAUDE_EFFORT",                       # Claude Code, "exposed to hook commands and Bash"
+    "CLAUDE_PID",                          # Claude Code, String(process.pid) of the child
+    "CLAUDE_TMPDIR",                       # Claude Code, its temp directory
+    "CLOUDSDK_PROXY_ADDRESS",              # sandbox runtime, its network proxy for gcloud
+    "CLOUDSDK_PROXY_PASSWORD",             # sandbox runtime, its network proxy for gcloud
+    "CLOUDSDK_PROXY_PORT",                 # sandbox runtime, its network proxy for gcloud
+    "CLOUDSDK_PROXY_TYPE",                 # sandbox runtime, its network proxy for gcloud
+    "CLOUDSDK_PROXY_USERNAME",             # sandbox runtime, its network proxy for gcloud
+    "COREPACK_ENABLE_AUTO_PIN",            # Claude Code sets "0" at start
+    "JAVA_TOOL_OPTIONS",                   # sandbox runtime, its network proxy for the JVM
+    "NoDefaultCurrentDirectoryInExePath",  # Claude Code sets "1" at start
+    "SRT_SSH_PROXY_COMMAND",               # sandbox runtime, its SSH proxy command
+    "__CF_USER_TEXT_ENCODING",             # macOS CoreFoundation (not in the claude binary; observed in the cell only)
+}
+
 
 def env_name_ok(name):
     return (name in runner.allowed_names() or name in INJECTED_NAMES or name.startswith(INJECTED_PREFIXES))

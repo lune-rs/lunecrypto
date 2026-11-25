@@ -76,8 +76,13 @@ class Environment(unittest.TestCase):
         self.assertTrue(probe.env_name_ok("PATH"))
         self.assertTrue(probe.env_name_ok("CARGO_HOME"))
         self.assertTrue(probe.env_name_ok("HTTPS_PROXY"))
-        for name in ("R2_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK", "ZZ_EVAL_PROBE_SENTINEL_SECRET", "CLAUDE_CODE_MESSAGING_TOKEN"):
+        for name in ("R2_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK", "ZZ_EVAL_PROBE_SENTINEL_SECRET", "CLAUDE_CODE_OTHER",
+                     "CLOUDSDK_CONFIG", "AI_AGENT_X"):
             self.assertFalse(probe.env_name_ok(name), name)
+        # The messaging token is accepted in a cell only because Claude Code sets the child's own
+        # (re-probe): the runner never passes the runner's on.
+        with Sentinels():
+            self.assertNotIn("CLAUDE_CODE_MESSAGING_TOKEN", runner.cell_env("/run/round-1/cell"))
 
 
 class Settings(unittest.TestCase):
