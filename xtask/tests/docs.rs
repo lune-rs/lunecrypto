@@ -941,6 +941,38 @@ fn the_mls_hazmat_guard_refuses_a_plain_pub_item_in_openmls() -> TestResult {
 }
 
 #[test]
+fn the_mls_hazmat_guard_refuses_an_allow_marked_item() -> TestResult {
+    // The harness-only marker is `expect(unreachable_pub)`, which rustc turns into an error when
+    // the item becomes reachable; `allow(unreachable_pub)` has no such backstop and does not
+    // exempt a plain `pub` item.
+    let repo = Repo::new("mls-hazmat-allow-marker")?;
+    repo.write(
+        MLS_PROVIDER,
+        &format!(
+            "{}\n#[cfg_attr(not(feature = \"upstream-harness\"), allow(unreachable_pub))]\npub struct Allowed(pub(crate) u8);\n",
+            repo.read(MLS_PROVIDER)?
+        ),
+    )?;
+    assert_eq!(
+        repo.generate_then_check()?,
+        [format!(
+            "{MLS_PROVIDER}: `pub` item `Allowed` in the openmls module: use `pub(crate)` (it could be re-exported)"
+        )]
+    );
+    // The same item with `expect` is the marked form and is accepted.
+    let repo = Repo::new("mls-hazmat-expect-marker")?;
+    repo.write(
+        MLS_PROVIDER,
+        &format!(
+            "{}\n#[cfg_attr(not(feature = \"upstream-harness\"), expect(unreachable_pub))]\npub struct Marked(pub(crate) u8);\n",
+            repo.read(MLS_PROVIDER)?
+        ),
+    )?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn the_mls_hazmat_guard_refuses_the_reexport_chain() -> TestResult {
     // The M5 F4 shape: the adapter re-exports an engine type with a plain `pub use`, and the
     // crate root re-exports it from the private module.

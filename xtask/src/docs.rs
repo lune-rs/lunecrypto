@@ -848,15 +848,18 @@ fn has_harness_cfg(attrs: &[syn::Attribute]) -> bool {
         .any(|a| a.path().is_ident("cfg") && attr_tokens(a) == "feature=\"upstream-harness\"")
 }
 
-/// Whether `attrs` mark an item as `pub` only for the harness: the `cfg_attr` the MLS crate
-/// puts on the items its harness provider's associated types name, which are `pub` because a
+/// Whether `attrs` mark an item as `pub` only for the harness: the `cfg_attr` (with `expect`, never
+/// `allow`) the MLS crate puts on the items its harness provider's associated types name, which are `pub` because a
 /// trait impl needs them so (E0446) and are `unreachable_pub` without the feature.
 fn harness_only_marker(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         let tokens = attr_tokens(a);
+        // Only `expect`: rustc then reports `unfulfilled_lint_expectations` (an error under the
+        // Check's `-D warnings`) when the item becomes reachable, for instance through a private
+        // type alias in a public signature, which the name-based re-export check cannot see.
+        // `allow` has no such backstop and is not accepted.
         a.path().is_ident("cfg_attr")
-            && (tokens.starts_with("not(feature=\"upstream-harness\"),expect(unreachable_pub")
-                || tokens.starts_with("not(feature=\"upstream-harness\"),allow(unreachable_pub"))
+            && tokens.starts_with("not(feature=\"upstream-harness\"),expect(unreachable_pub")
     })
 }
 
