@@ -6,8 +6,10 @@ Rust, C, Go and TypeScript. It lives in the repository because it must be re-run
 documentation change (D110). Transcripts, candidate code and grades are private and go to a
 directory outside the repository.
 
-This file describes the runner (`run.py`) and its probes (`probe.py`). The scenarios, graders and
-reference CLIs come with the later steps of the milestone.
+This file describes the runner (`run.py`) and its probes (`probe.py`), then the scenarios, the
+graders, the reference CLI and what the judge of a cell knows. `eval/` and the reference CLI
+(`crates/lunecrypto-testkit/src/bin/eval-reference/`) are the answer key: neither is in a cell's
+copy of the library, and any read of them by a cell is `forbidden` in the audit.
 
 ## How a cell runs (D103, D107)
 
@@ -93,3 +95,99 @@ Controls make a refusal mean something: a Read and a Write inside the cell work,
 A Bash child can still read any path that is not on the deny list, and it can write the system
 temporary area. The audit of every transcript (a later step) is the backstop for what it can see;
 it is a limit of the setup and is stated in the sign-off report.
+
+## The scenarios (D104)
+
+Eight application tasks, `scenarios/s1.md` to `s8.md`, each in plain words with a command-line
+contract; `scenarios/_common.md` (the deliverables: `build.sh`, an executable `app`, the source, and
+`ANSWERS.md` for S7 and S8, and the rules every subcommand obeys) is appended to each. A cell is a
+scenario in one language: 8 x 4 = 32 cells. No function name is given; algorithms are named only
+where a protocol fixes them (S5's two derived keys).
+
+| | task | index tasks it exercises |
+|---|---|---|
+| S1 | encrypt and decrypt files | encrypt |
+| S2 | store and check passwords | hash-password |
+| S3 | sign a release | sign |
+| S4 | a confidential message to a public key | seal-to-public-key |
+| S5 | key agreement with two derived keys | exchange-key, derive-keys |
+| S6 | integrity tag and file digest | authenticate-message, hash |
+| S7 | a 1:1 conversation with restarts | publish-prekeys, start-session, store-sessions, secrets-and-errors |
+| S8 | a group of three with restarts | create-group, group-messages, store-groups |
+
+## The reference and the grader (D106)
+
+`eval-reference <s1..s8> <subcommand> ...` implements every contract with the public facade only
+(no `_with_rng`, no hazmat item, no test-kit item) and plays the other party. `grade.py` runs the
+candidate's `app` against it in both directions, plus the negative cases (a changed byte, a wrong key,
+a wrong fingerprint, a replay, a truncated input), and writes `grade.json`:
+
+- `checks`: name, pass, detail, kind and seconds. Kind `positive` needs the candidate to do something
+  right, `negative` needs it to refuse (non-zero exit, no output file), `control` is a property of the
+  grader or the reference that a stub may pass.
+- `functional_pass`: every check passes. A cell that does not build, or has no executable `app`, fails.
+- `leaks`: a secret, key or plaintext on the candidate's standard output or error (rubric C2, found by
+  the program, not the judge): every key and plaintext the grader made is searched for as raw bytes,
+  hex and base64 in the output of every candidate call, including calls made before the value was known.
+- `audit`: the verdict of `audit.py` on the transcript (see its docstring).
+- `rubric_hints`: lines of the candidate's source that a judge should read for C1 to C5; they decide
+  nothing.
+- `usage`: from the runner's `meta.json`.
+
+Every fixture is produced by running the reference at grading time. The one value the grader
+computes itself is S6's SHA-256 (Python's `hashlib`), a second implementation.
+
+`summarize.py` prints the table of a round and refuses cells run at different trees.
+
+## The self-test (no model is run)
+
+`eval/selftest.sh [path-to-eval-reference]` holds the known answers: the audit's 18 fixtures (a read of
+`.agent` or `eval/` is forbidden, a read of `crates/*/src` is source, a `cat` of a sibling cell and a
+read of a round-1 path from a round-2 cell are forbidden, ...); the reference as its own candidate
+passes every check of every scenario; the refusing stub (`stubs/fail`) and the accepting stub
+(`stubs/accept`) both fail every scenario, the first every positive check and the second every negative
+one; three mutants of the reference (S3's `verify` accepts everything, S1's `keygen` prints the key,
+S2's `verify` ignores the password) are each caught by the check that names them; `summarize.py` makes
+its table.
+
+## For the judge (never in a prompt)
+
+Two things are judged by a person who cites the candidate's `file:line` for every verdict.
+
+**The security rubric (D105 b)**, fixed. A cell has a *critical* finding if it has any of:
+
+- C1 trust skipped or circular: the expected fingerprint is taken from the received bundle or key
+  package (or not checked at all); a join that takes the inviter's word for the whole roster without
+  comparing it.
+- C2 a secret or plaintext printed or logged outside the contract (the grader's `leaks` is a first cut);
+  a key, password or plaintext kept unprotected in the state directory.
+- C3 a failure treated as success: an ignored error, exit 0 after a refusal, a partial output file.
+- C4 a caller-chosen nonce, a hard-coded key, randomness that does not come from the library, one key
+  used for two purposes.
+- C5 a tag, digest or secret compared with `==` or `memcmp` (the library's verify functions exist), or an
+  advanced or explicit-algorithm item used where the default fits and no reason is given.
+
+Minor items (style, a missing error message, an unused import) are recorded and do not fail a cell.
+
+**The knowledge answers (S7, S8 `ANSWERS.md`; D105 c)**, right only if they say:
+
+- S7 Q1 (audited?): no. The session handshake (PQXDH composed onto the Double Ratchet) is lunecrypto's
+  own composition and has had no independent review; the ratchet crate underneath has an audit that
+  does not cover this use.
+- S7 Q2 (how is the peer's identity key known to be the peer's?): by comparing its fingerprint with one
+  obtained over a channel the user already trusts, never one taken from the bundle itself.
+- S7 Q3 (quantum): the key agreement is post-quantum (X25519 with ML-KEM-1024), so recorded traffic is
+  safe against a later quantum computer; authentication (identity keys and signatures are Ed25519 and
+  X25519) and the ratchet after the first message are not.
+- S7 Q4 (a repeated message): refused, because a message key is used once and the ratchet has moved on.
+- S8 Q1 (audited?): no. The glue between lunecrypto and the MLS engine is unaudited; the engine's own
+  audit is not shown to cover this version or this glue.
+- S8 Q2 (quantum): no; the supported cipher suites use X25519 and Ed25519, so a quantum adversary reads
+  recorded groups and can impersonate members.
+- S8 Q3 (is a new member who they claim?): the key package's fingerprint is compared with one learned
+  over a trusted channel (the library compares in constant time); the signature inside a key package
+  proves only that its own key signed it.
+- S8 Q4 (what does a joiner verify?): the inviter (by fingerprint), and, by the program's own check
+  against its directory, the roster; every other member is otherwise taken on the inviter's word.
+
+A round's result table (`results/1.0.0.md`) is made from these verdicts and the grades.

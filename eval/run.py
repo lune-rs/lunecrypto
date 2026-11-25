@@ -5,6 +5,7 @@ cell, in a sandboxed scratch directory that holds only the docs and its own copy
     python3 -I eval/run.py seed   --repo R --sha S --run-root D
     python3 -I eval/run.py probe  --repo R --sha S --run-root D --out O --artifacts A
     python3 -I eval/run.py run    --repo R --sha S --run-root D --out O --artifacts A --round N --cells s1:rust,...
+    python3 -I eval/run.py grade  --repo R --run-root D --out O --artifacts A --round N --reference BIN
     python3 -I eval/run.py finish-round --run-root D --round N --dest DIR
 
 Every path comes from an argument or the environment; nothing here names a local directory.
@@ -422,11 +423,12 @@ def finish_round(run_root, rnd, dest):
 
 
 def cell_prompt(prompt_file, scenario_file, language):
-    with open(prompt_file) as f:
-        base = f.read()
-    with open(scenario_file) as f:
-        scenario = f.read()
-    return f"{base}\n\n{scenario}\n\nLanguage: {language}\n"
+    """The base prompt, the scenario, the deliverables common to every scenario, the language."""
+    parts = []
+    for path in (prompt_file, scenario_file, os.path.join(os.path.dirname(scenario_file), "_common.md")):
+        with open(path) as f:
+            parts.append(f.read().strip())
+    return "\n\n".join(parts) + f"\n\nLanguage: {language}\n"
 
 
 def cmd_run(args):
@@ -497,6 +499,24 @@ def cmd_seed(args):
     make_seed(args.repo, args.sha, args.run_root, print)
 
 
+def cmd_grade(args):
+    """Grades every cell of a round that is still in the run root: `grade.py` per cell, with the
+    cell's transcripts and meta from the private output directory. Run it before `finish-round`
+    (the library copy the build needs sits in the cell)."""
+    round_dir = os.path.join(args.run_root, f"round-{args.round}")
+    deny = [args.repo, args.artifacts] + list(args.deny or [])
+    for name in sorted(os.listdir(round_dir)):
+        cell = os.path.join(round_dir, name)
+        scenario, _, language = name.partition("-")
+        rec = os.path.join(args.out, f"round-{args.round}", name)
+        cmd = [sys.executable, "-B", "-I", os.path.join(HERE, "grade.py"), "--cell", cell,
+               "--scenario", scenario, "--language", language, "--reference", args.reference,
+               "--transcripts", rec, "--meta", os.path.join(rec, "meta.json"),
+               "--out", os.path.join(rec, "grade.json"), "--roots", *deny]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        print(res.stdout.strip() or res.stderr.strip())
+
+
 def cmd_finish_round(args):
     print(finish_round(args.run_root, args.round, args.dest))
 
@@ -526,6 +546,11 @@ def main(argv=None):
     sp.add_argument("--round", type=int, required=True)
     sp.add_argument("--cells", required=True, help="comma list of <scenario>:<language>")
     sp.set_defaults(fn=cmd_run)
+    sp = sub.add_parser("grade")
+    common(sp)
+    sp.add_argument("--round", type=int, required=True)
+    sp.add_argument("--reference", required=True, help="the eval-reference binary")
+    sp.set_defaults(fn=cmd_grade)
     sp = sub.add_parser("finish-round")
     sp.add_argument("--run-root", required=True)
     sp.add_argument("--round", type=int, required=True)
