@@ -5368,6 +5368,7 @@ mod mls_abi {
         // SAFETY: `gb` is a live handle; one fingerprint.
         assert_eq!(
             // SAFETY: every pointer is a live handle, a local or NULL where refused.
+            // SAFETY: `gb` is live; `carol_fp` is one readable fingerprint.
             code(unsafe { lc_mls_group_merge_staged(gb, &raw const carol_fp, 1) }),
             0
         );
@@ -5864,6 +5865,59 @@ mod mls_abi {
         );
         assert_eq!(n, 1);
         free_all(&[alice, bob], &[ga, gb]);
+    }
+
+    /// The member list is cached between reads and dropped by every call that can change it
+    /// (F2): a read before and a read after a change must show the change, on both sides of
+    /// the commit (merge on the receiver, confirm on the committer) and after a removal.
+    #[test]
+    fn the_member_getters_follow_the_group_after_every_change() {
+        let Two {
+            alice, bob, ga, gb, ..
+        } = two();
+        let count = |g: *const lc_mls_group_t| {
+            let mut n = 0usize;
+            // SAFETY: `g` is a live handle; `n` a local.
+            assert_eq!(code(unsafe { lc_mls_group_member_count(g, &raw mut n) }), 0);
+            n
+        };
+        let identity = |g: *const lc_mls_group_t, i: usize| {
+            // SAFETY: `g` is a live handle; buffers as `read_b3`.
+            read_b3(&mut |o, l| unsafe { lc_mls_group_member_identity(g, i, o, l) })
+        };
+        // Warm the caches of both groups, then read again from the cache.
+        assert_eq!((count(ga), count(gb), count(ga)), (2, 2, 2));
+        assert!(identity(ga, 0).is_ok() && identity(ga, 1).is_ok());
+        assert_eq!(identity(ga, 2), Err(3));
+        // Alice adds Carol: the committer's list changes at confirm, the receiver's at merge.
+        let carol = client(b"carol");
+        let carol_fp = fingerprint(carol);
+        let kp = key_package(carol);
+        assert_eq!(add(ga, &[&kp], &[carol_fp]), 0);
+        let commit = group_outputs(ga);
+        assert_eq!(process(gb, &commit[0]), (0, LC_MLS_PROCESSED_COMMIT));
+        assert_eq!(count(gb), 2, "a staged commit changes nobody yet");
+        assert_eq!(
+            // SAFETY: `gb` is a live handle; the verified list is one fingerprint.
+            code(unsafe { lc_mls_group_merge_staged(gb, &raw const carol_fp, 1) }),
+            0
+        );
+        assert_eq!(count(gb), 3, "the receiver's list after the merge");
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(ga) }), 0);
+        assert_eq!(count(ga), 3, "the committer's list after the confirm");
+        let names: Vec<Vec<u8>> = (0..3)
+            .map(|i| identity(ga, i).unwrap_or_default())
+            .collect();
+        assert!(names.contains(&b"carol".to_vec()));
+        // Alice removes Bob (leaf 1): the committer's list drops him at confirm.
+        // SAFETY: `ga` is a live handle; one leaf index.
+        assert_eq!(code(unsafe { lc_mls_group_remove(ga, &1u32, 1) }), 0);
+        assert_eq!(count(ga), 3, "a pending removal changes nobody yet");
+        // SAFETY: `ga` is a live handle.
+        assert_eq!(code(unsafe { lc_mls_group_confirm_commit(ga) }), 0);
+        assert_eq!(count(ga), 2, "the committer's list after the removal");
+        free_all(&[alice, bob, carol], &[ga, gb]);
     }
 
     #[test]

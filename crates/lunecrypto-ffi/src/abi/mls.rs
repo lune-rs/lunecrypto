@@ -23,6 +23,8 @@
 //! signature key), each with a B3 identity getter. Fingerprint lists are
 //! `const uint8_t (*)[32]` with a count.
 
+use core::cell::RefCell;
+
 use lunecrypto::Error;
 use lunecrypto::aead::Key;
 use lunecrypto::mls::{
@@ -87,6 +89,31 @@ impl lc_mls_group_t {
             group,
             outbox: Outbox::default(),
             staged: None,
+            members: RefCell::new(None),
+        }
+    }
+
+    /// Drops the cached member list. Every call that can change the group's state (and so its
+    /// members) calls this first; a refused call that changed nothing loses the cache too,
+    /// which costs one recomputation and shows nothing stale.
+    fn forget_members(&mut self) {
+        *self.members.get_mut() = None;
+    }
+
+    /// Runs `f` over the current member list, computing it on the first read after a change
+    /// (`Group::members` walks the tree and hashes every member, so the getters of one roster
+    /// read share one computation).
+    fn with_members<T, E: From<Error>>(
+        &self,
+        f: impl FnOnce(&[Member]) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut cache = self.members.borrow_mut();
+        if cache.is_none() {
+            *cache = Some(self.group.members()?);
+        }
+        match cache.as_deref() {
+            Some(members) => f(members),
+            None => Err(Error::InvalidParameter.into()),
         }
     }
 
@@ -1081,6 +1108,7 @@ pub unsafe extern "C" fn lc_mls_group_add(
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         // SAFETY: the caller guarantees both arrays hold `count` elements and each element
         // follows the byte-input rules.
         let packages = unsafe { input_list(key_packages, key_package_lens, count) }?;
@@ -1125,6 +1153,7 @@ pub unsafe extern "C" fn lc_mls_group_remove(
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         // SAFETY: the caller guarantees `leaf_indices` holds `count` readable elements.
         let indices = unsafe { input_array(leaf_indices, count) }?;
         let out = group.group.remove(&indices)?;
@@ -1150,6 +1179,7 @@ pub unsafe extern "C" fn lc_mls_group_self_update(group: *mut lc_mls_group_t) ->
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         let out = group.group.self_update()?;
         group.outbox.replace(outgoing_items(&out), None);
         Ok(())
@@ -1198,6 +1228,7 @@ pub unsafe extern "C" fn lc_mls_group_confirm_commit(group: *mut lc_mls_group_t)
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         group.group.confirm_commit()
     })())
 }
@@ -1218,6 +1249,7 @@ pub unsafe extern "C" fn lc_mls_group_discard_commit(group: *mut lc_mls_group_t)
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         group.group.discard_commit()
     })())
 }
@@ -1246,6 +1278,7 @@ pub unsafe extern "C" fn lc_mls_group_encrypt(
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         // SAFETY: the caller guarantees `plaintext` is NULL with length 0, or readable for
         // its length.
         let plaintext = unsafe { input(plaintext, plaintext_len) }?;
@@ -1297,6 +1330,7 @@ pub unsafe extern "C" fn lc_mls_group_process(
         let kind_out = out_struct(kind)?;
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         // SAFETY: the caller guarantees `message` is NULL with length 0, or readable for its
         // length.
         let message = unsafe { input(message, message_len) }?;
@@ -1412,6 +1446,7 @@ pub unsafe extern "C" fn lc_mls_group_merge_staged(
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         // SAFETY: the caller guarantees `verified` holds `count` readable elements.
         let verified = unsafe { input_array(verified, count) }?;
         let result = group.group.merge_staged(&verified);
@@ -1435,6 +1470,7 @@ pub unsafe extern "C" fn lc_mls_group_discard_staged(group: *mut lc_mls_group_t)
     status((|| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_mut(group) }?;
+        group.forget_members();
         let result = group.group.discard_staged();
         group.sync_staged();
         result
@@ -1605,7 +1641,7 @@ pub unsafe extern "C" fn lc_mls_group_member_count(
         let out = out_struct(count)?;
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_ref(group) }?;
-        let n = group.group.members()?.len();
+        let n = group.with_members(|members| Ok(members.len()))?;
         // SAFETY: `out` is non-NULL and the caller guarantees it is writable for a `size_t`.
         unsafe { write_value(out, n) };
         Ok(())
@@ -1635,8 +1671,8 @@ pub unsafe extern "C" fn lc_mls_group_member(
         let out = out_struct(member)?;
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_ref(group) }?;
-        let members = group.group.members()?;
-        let value = lc_mls_member_t::from(member_at(&members, i)?);
+        let value =
+            group.with_members(|members| Ok(lc_mls_member_t::from(member_at(members, i)?)))?;
         // SAFETY: `out` is non-NULL and the caller guarantees one writable struct.
         unsafe { write_value(out, value) };
         Ok(())
@@ -1669,8 +1705,7 @@ pub unsafe extern "C" fn lc_mls_group_member_identity(
     let body = |buf: &OutBuf| {
         // SAFETY: the caller guarantees `group` is NULL or a live handle used only here.
         let group = unsafe { handle_ref(group) }?;
-        let members = group.group.members()?;
-        write_exact(buf, member_at(&members, i)?.identity())
+        group.with_members(|members| write_exact(buf, member_at(members, i)?.identity()))
     };
     // SAFETY: the caller guarantees the `(out, out_len)` rules of `with_out`.
     unsafe { with_out(out, out_len, body) }

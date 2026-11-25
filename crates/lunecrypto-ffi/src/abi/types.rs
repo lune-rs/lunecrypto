@@ -698,6 +698,9 @@ pub struct lc_mls_group_t {
     pub(crate) group: lunecrypto::mls::Group,
     pub(crate) outbox: Outbox,
     pub(crate) staged: Option<lunecrypto::mls::CommitView>,
+    /// The current member list, computed on the first read after a change (the member getters
+    /// of one roster read share it) and dropped by every call that can change the group.
+    pub(crate) members: core::cell::RefCell<Option<Vec<lunecrypto::mls::Member>>>,
 }
 
 /// An opaque pending-join handle (D92, D76): a Welcome a client processed and has not
