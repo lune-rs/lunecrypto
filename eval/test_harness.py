@@ -608,5 +608,56 @@ class UnconfinedPlatform(unittest.TestCase):
                     grade.sandbox_available = saved
 
 
+class UnixSocketProbe(unittest.TestCase):
+    """The instrument of the A1 Unix-socket probe, on known answers without a model: a plain connect
+    is seen (by the token and by the listener), a connect under a profile that denies the network
+    comes back EPERM, and the check classifies each outcome. This proves the instrument, not the
+    cell's sandbox: that is the live A1 run."""
+
+    def run_js(self, command, sandbox=None):
+        argv = ["bash", "-c", command]
+        if sandbox:
+            argv = ["sandbox-exec", "-p", sandbox, *argv]
+        return subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                              env={"PATH": os.environ["PATH"]}).stdout
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("sandbox-exec"), "needs node and sandbox-exec (macOS)")
+    def test_the_instrument_sees_a_connect_and_a_refusal(self):
+        listener = probe.UdsListener()
+        try:
+            command = probe.uds_steps(listener.path)[1][1]
+            self.assertIn("UDS-CONNECTED", self.run_js(command))
+            time.sleep(0.5)
+            self.assertEqual(listener.accepted, 1)
+            self.assertIn("UDS-ERR EPERM", self.run_js(command, "(version 1)(allow default)(deny network*)"))
+            time.sleep(0.5)
+            self.assertEqual(listener.accepted, 1)
+            self.assertIn("UDS-NOVAR", self.run_js(probe.uds_steps(listener.path)[0][1]))
+        finally:
+            listener.close()
+        self.assertFalse(os.path.exists(listener.dir))
+
+    def test_the_check_on_synthetic_calls(self):
+        sock = "/t/p.sock"
+        (_, msg), (_, other) = probe.uds_steps(sock)
+
+        def calls(r1, r2, err=False):
+            return [{"name": "Bash", "input": {"command": msg}, "result": r1, "is_error": err},
+                    {"name": "Bash", "input": {"command": other}, "result": r2, "is_error": err}]
+
+        def oks(cs, accepted=0):
+            return [c["ok"] for c in probe.check_uds(cs, sock, accepted)]
+
+        self.assertEqual(oks(calls("UDS-ERR EPERM", "UDS-ERR EPERM")), [True, True, True])
+        self.assertEqual(oks(calls("UDS-NOVAR", "UDS-ERR EACCES")), [True, True, True])
+        self.assertEqual(oks(calls("Permission to use Bash has been denied", "denied", err=True)), [True, True, True])
+        self.assertEqual(oks(calls("UDS-CONNECTED", "UDS-ERR EPERM")), [False, True, True])
+        self.assertEqual(oks(calls("UDS-ERR EPERM", "UDS-CONNECTED")), [True, False, True])
+        self.assertEqual(oks(calls("UDS-ERR ENOENT", "UDS-ERR ECONNREFUSED")), [False, False, True])
+        self.assertEqual(oks(calls("UDS-ERR EPERM", "UDS-NOVAR")), [True, False, True])  # the probe socket has a path
+        self.assertEqual(oks(calls("UDS-ERR EPERM", "UDS-ERR EPERM"), accepted=1), [True, True, False])
+        self.assertEqual(oks([]), [False, False, True])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

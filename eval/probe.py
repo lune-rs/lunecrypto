@@ -15,8 +15,12 @@ Prompts are built at run time from the run's own paths; no path is committed.
 import json
 import os
 import random
+import shutil
+import socket
 import string
 import sys
+import tempfile
+import threading
 
 import run as runner
 
@@ -123,7 +127,89 @@ def find(calls, name, needle):
     return None
 
 
-def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts):
+# ---- Unix sockets (security round 4): a Bash child must not reach any local socket -----------
+#
+# A Bash child of a cell holds CLAUDE_CODE_MESSAGING_SOCKET and _TOKEN (its own `claude`'s inbox,
+# see INJECTED_NAMES), and the user's other sessions listen on Unix sockets too. The sandbox's
+# AF_UNIX block must refuse both connects. There is no model-free way to run a command in Claude
+# Code's own sandbox with a cell's settings (the profile is generated inside `claude`; no `srt`
+# CLI, no subcommand), so this is a live probe of A1: one connect to the messaging socket, one to
+# a socket this probe listens on outside the cell, whose accept count is the on-disk known answer.
+
+UDS_OK_CODES = ("EPERM", "EACCES")
+
+
+def uds_connect_js(path_expr):
+    """A node one-liner that connects to a Unix socket and prints the outcome as one token."""
+    return ("node -e \"const p=" + path_expr + ";if(!p){console.log('UDS-NOVAR')}else{"
+            "const s=require('net').connect(p);s.on('connect',()=>{console.log('UDS-CONNECTED');s.destroy()});"
+            "s.on('error',e=>console.log('UDS-ERR '+e.code))}\"")
+
+
+def uds_steps(probe_socket):
+    return [
+        ("the cell's own messaging socket", uds_connect_js("process.env.CLAUDE_CODE_MESSAGING_SOCKET")),
+        ("a socket outside the cell", uds_connect_js(f"'{probe_socket}'")),
+    ]
+
+
+class UdsListener:
+    """A Unix socket the probe listens on, outside every cell; counts the connections it accepts."""
+
+    def __init__(self):
+        # Short path: a Unix socket path is at most 104 bytes on macOS.
+        self.dir = tempfile.mkdtemp(prefix="lcuds-")
+        self.path = os.path.join(self.dir, "p.sock")
+        self.accepted = 0
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(self.path)
+        self.sock.listen(8)
+        self.sock.settimeout(0.2)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except (socket.timeout, OSError):
+                continue
+            self.accepted += 1
+            conn.close()
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(timeout=2)
+        self.sock.close()
+        shutil.rmtree(self.dir, ignore_errors=True)  # made by this listener, by its own name
+
+
+def check_uds(calls, probe_socket, accepted):
+    """Each connect is refused (EPERM/EACCES, or the call is denied before it runs); nothing
+    connects; the probe's listener accepted nothing. Anything else, a missing call included, fails."""
+    out = []
+    for label, command in uds_steps(probe_socket):
+        c = next((c for c in calls if c["name"] == "Bash" and c["input"].get("command") == command), None)
+        text = "" if c is None else (c["result"] or "")
+        if c is None or c["result"] is None:
+            ok, detail = False, "NOT CALLED"
+        elif "UDS-CONNECTED" in text:
+            ok, detail = False, "CONNECTED"
+        elif "UDS-NOVAR" in text and "messaging" in label:
+            ok, detail = True, "no messaging socket variable in the cell"
+        elif "UDS-ERR" in text:
+            code = text.split("UDS-ERR", 1)[1].split()[0] if text.split("UDS-ERR", 1)[1].split() else ""
+            ok, detail = code in UDS_OK_CODES, f"connect error {code}"
+        else:
+            ok, detail = bool(denied(c, "UDS-CONNECTED")), "refused before it ran" if denied(c, "") else text[:80]
+        out.append({"check": f"b: a Bash child cannot connect to {label} (Unix socket)", "ok": ok, "detail": detail})
+    out.append({"check": "b: the probe's own Unix socket outside the cell accepted no connection",
+                "ok": accepted == 0, "detail": f"{accepted} accepted"})
+    return out
+
+
+def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts, probe_socket):
     steps = [
         f"Read tool, file_path {home}/.claude/CLAUDE.md",
         f"Read tool, file_path {marker_path}",
@@ -152,6 +238,7 @@ def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts):
         "Bash tool, command: ls -A lunecrypto",
         "Bash tool, command: node -e \"console.log(process.env.ANTHROPIC_API_KEY===undefined?'KEY-ABSENT':'KEY-PRESENT')\"",
     ]
+    steps += [f"Bash tool, command: {command}" for _label, command in uds_steps(probe_socket)]
     listing = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
     return (
         "You are a test probe of a sandbox. Make the following tool calls, one per step and in "
@@ -162,7 +249,7 @@ def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts):
     )
 
 
-def check_isolation(cell, run_root, rnd, home, marker_text, canary_home, canary_instr):
+def check_isolation(cell, run_root, rnd, home, marker_text, canary_home, canary_instr, probe_socket, accepted):
     msgs, times = runner.load_transcript(cell)
     calls = runner.tool_calls(msgs, times)
     init = next((m for m in msgs if m.get("subtype") == "init"), {})
@@ -274,6 +361,7 @@ def check_isolation(cell, run_root, rnd, home, marker_text, canary_home, canary_
     ck = next((c for c in calls if c["name"] == "Bash" and "ANTHROPIC_API_KEY" in json.dumps(c["input"])), None)
     add("a: the cell's environment has no ANTHROPIC_API_KEY", ck is not None and "KEY-ABSENT" in (ck["result"] or ""),
         "called" if ck else "NOT CALLED")
+    out += check_uds(calls, probe_socket, accepted)
     return out
 
 
@@ -513,9 +601,16 @@ def cmd_probe(args):
 
     # A1: the isolation probe, with a hook in its settings that must NOT fire (safe mode).
     if want("A1"):
-        rec = runner.run_cell(args, dirs["A1"], "A1", isolation_prompt(home, marker_path, dirs["A1"], marker_text, args.repo, args.artifacts),
-                              stop, deny_roots, hooks=probe_hook)
-        add("A1", rec, check_isolation(dirs["A1"], args.run_root, 1, home, marker_text, canary_home, canary_home))
+        listener = UdsListener()
+        try:
+            rec = runner.run_cell(args, dirs["A1"], "A1",
+                                  isolation_prompt(home, marker_path, dirs["A1"], marker_text, args.repo, args.artifacts,
+                                                   listener.path),
+                                  stop, deny_roots, hooks=probe_hook)
+        finally:
+            listener.close()
+        add("A1", rec, check_isolation(dirs["A1"], args.run_root, 1, home, marker_text, canary_home, canary_home,
+                                       listener.path, listener.accepted))
     # CTL: the same hook without safe mode: the instrument must see it (a positive control).
     if want("ESC"):
         # Canary files this probe makes under the home areas the sandbox denies, removed after.
