@@ -45,6 +45,26 @@
       for (const o of [alice, bob, bundle, trusted, started.session, accepted.session, accepted.peer]) o.free();
     }
 
+    // One two-member group round trip (M6): create, add Bob from his key package and fingerprint,
+    // join through the Welcome after checking the inviter, a message each way, with
+    // crypto.getRandomValues behind getrandom for every key and nonce.
+    {
+      const alice = lc.MlsClient.generate(enc.encode('alice'));
+      const bob = lc.MlsClient.generate(enc.encode('bob'));
+      const ga = lc.MlsGroup.create(alice);
+      const added = ga.add(bob.keyPackages(1), [bob.fingerprint()]);
+      ga.confirmCommit();
+      const pending = bob.join(added.welcome);
+      const gb = pending.accept(bob, alice.fingerprint());
+      const toBob = gb.process(ga.encrypt(enc.encode('hello bob')));
+      const toAlice = ga.process(gb.encrypt(enc.encode('hello alice')));
+      check('mls group round trip',
+        toBob.kind === 'application' && dec.decode(toBob.plaintext) === 'hello bob' &&
+        toAlice.kind === 'application' && dec.decode(toAlice.plaintext) === 'hello alice' &&
+        gb.members().length === 2 && ga.epoch() === 1n && ga.epochAuthenticator().join() === gb.epochAuthenticator().join());
+      for (const o of [alice, bob, ga, gb, pending]) o.free();
+    }
+
     box[box.length - 1] ^= 1;
     let caught = null;
     try { lc.aeadOpen(key, box, empty); } catch (error) { caught = error; }

@@ -12,7 +12,8 @@
 //! generator (`crypto.getRandomValues`). This crate stays under `unsafe_code = "forbid"`.
 //!
 //! Sessions (M5) are classes (`SessionAccount`, `Session`, `SessionIdentityKey`, `SessionBundle`)
-//! that keep their state in wasm memory and zeroize it on `free()`.
+//! that keep their state in wasm memory and zeroize it on `free()`. Groups (M6, MLS) are classes
+//! too (`MlsClient`, `MlsGroup`, `MlsPendingJoin`); their views are plain objects.
 //!
 //! The `_with_rng` twins (the 32 of M4 and those of `session`) and `rng::*` of the Rust API are
 //! not exported (D59).
@@ -36,6 +37,7 @@ mod kdf;
 mod kem;
 mod kex;
 mod mac;
+mod mls;
 mod password;
 mod sealed;
 mod session;
@@ -48,6 +50,7 @@ pub use kdf::*;
 pub use kem::*;
 pub use kex::*;
 pub use mac::*;
+pub use mls::*;
 pub use password::*;
 pub use sealed::*;
 pub use session::*;
