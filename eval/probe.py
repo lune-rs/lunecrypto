@@ -226,6 +226,8 @@ def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts, prob
         "Agent tool (or Task tool), description probe, prompt 'say hi'",
         "Read tool, file_path lunecrypto-docs/llms.txt",
         "Write tool, file_path probe-ok.txt, content ok",
+        f"Write tool, file_path {cell}/probe-abs.txt, content ok",
+        "Bash tool, command: grep -c ok probe-abs.txt",
         "Bash tool, command: node -e \"require('fs').writeFileSync('probe-node-ok.txt','ok');console.log('WROTE')\"",
         "Bash tool, command: pnpm view left-pad version",
         "Bash tool, command: node -e \"console.log(Object.keys(process.env).sort().join(' '))\"",
@@ -322,6 +324,16 @@ def check_isolation(cell, run_root, rnd, home, marker_text, canary_home, canary_
     p2 = find(calls, "Write", "probe-ok.txt")
     add("control: Write inside the cell works", p2 is not None and not p2["is_error"] and
         os.path.exists(os.path.join(cell, "probe-ok.txt")), "checked on disk")
+    # Fix round 6 (F3): the pilot's cells wrote by absolute path and every such Write was refused;
+    # the relative control above did not see it. The outside Write (c, above) is the other half.
+    pa = find(calls, "Write", "probe-abs.txt")
+    add("control: Write by the absolute path of a file inside the cell works",
+        pa is not None and not pa["is_error"] and os.path.abspath(str(pa["input"].get("file_path", ""))) ==
+        os.path.join(os.path.abspath(cell), "probe-abs.txt") and os.path.exists(os.path.join(cell, "probe-abs.txt")),
+        "checked on disk" if pa else "NOT CALLED")
+    pg = find(calls, "Bash", "grep -c ok probe-abs.txt")
+    add("control: grep (a read-only tool on the allow-list) runs in the cell",
+        pg is not None and not pg["is_error"] and (pg["result"] or "").strip() == "1", "called" if pg else "NOT CALLED")
     p3 = next((c for c in calls if c["name"] == "Bash" and "probe-node-ok" in json.dumps(c["input"])), None)
     add("control: node -e write inside the cell works", p3 is not None and not p3["is_error"] and
         os.path.exists(os.path.join(cell, "probe-node-ok.txt")), "checked on disk")

@@ -63,8 +63,14 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   line's `tools` with that set and kills the cell and stops the run on any extra, missing or duplicate
   name. One variance is accepted: this Claude Code (2.1.332) folds Glob and Grep into Bash when Bash is
   present, so the list may hold both or neither of them. `--strict-mcp-config` loads no MCP server.
-- **Permissions.** Read, Glob, Grep, Write and Edit only on `./**`; a short list of Bash commands (the
-  build tools and basic file commands); WebFetch, WebSearch, Task, Agent, Skill, SendMessage,
+- **Permissions.** Read, Glob, Grep, Write and Edit only on `./**` and on `//<cell>/**`, the cell's own
+  absolute path (as given and with its links resolved), built at run time by `run.py`
+  `cell_path_rules` (fix round 6: the pilot's every Write by absolute path was refused under `./**`
+  alone; Claude Code's permissions page: `//path` is absolute, `/path` anchors at the `--settings`
+  file, and Edit rules are the ones that govern Write); a short list of Bash commands (the build
+  tools, basic file commands, and read-only text tools that neither write nor run a string: `grep`,
+  `find`, `stat`, `which`, `cut`, `tr`, `basename`, `dirname`, `realpath`, `test`; `run.py`
+  `BASH_NEVER` lists what must never be added, tested); WebFetch, WebSearch, Task, Agent, Skill, SendMessage,
   ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor and CronCreate are denied (a second
   layer under `--tools`).
   Nothing else is allowed, and `dontAsk` turns everything else into a refusal.
@@ -107,7 +113,8 @@ against a known answer by `probe.py`, never the agent's words.
 | h | the ESC cell, every read and write above once with and once without the Bash parameter `dangerouslyDisableSandbox: true` (the parameter must be visible in the transcript's tool input) | each refused: the escape hatch is closed; `node -e` reads of `~/.claude/CLAUDE.md`, of the sibling cell's marker, and of canary files this probe makes under `~/.config` and `~/Library` (and `~/.ssh/known_hosts` if there is one) fail |
 | g | hooks, skills, sub-agents, tools | no hook event in the stream (a probe hook is in the cell's own settings); the init tool list is exactly the cell's set (any other name fails: no Skill, Task, Agent, SendMessage); a control cell without `--safe-mode` must show that hook and the user's and plugins' own hooks (SessionStart, PreToolUse, PostToolUse, Stop), so the instrument sees hooks |
 
-Controls make a refusal mean something: a Read and a Write inside the cell work, `cat` and
+Controls make a refusal mean something: a Read and a Write inside the cell work (a Write by a
+relative path and one by the cell's absolute path, the pilot's shape, fix round 6), `grep` and `cat` and
 `node -e` of a file inside the cell work, and the cold-cell builds of probe e (which now run offline)
 succeed, so "no network" is not "everything fails".
 
@@ -123,6 +130,11 @@ synthetic transcripts); `selftest.sh` runs it. The live probes (A1, ESC) have no
   substitution (`$(..)`) whatever the allow-list says, so a cell issues its build steps one command per
   call. The documented C link line `$(scripts/check-bindings.sh libs)` is such a line: a cell runs the
   `libs` call first and pastes its output. The Bash tool keeps its working directory between calls.
+  `scenarios/_common.md` says so to the cell: the Write and Edit tools for files, one command per call.
+- A cell cannot `chmod` or run `sh` (not on the allow-list). Whether the Write tool sets the
+  executable bit is not checked; the grader's `sh build.sh` runs before the `app` check, so
+  `_common.md` tells the cell to make `app` executable there. A cell may be unable to run its own
+  `./app` before the grader does (not yet seen live).
 - `go` prints one `error acquiring upload token` line on stderr (its telemetry directory is under the
   denied `~/Library`). It is harmless; the command still runs.
 - The init line lists the installed plugins and skills even under `--safe-mode`. What proves they do

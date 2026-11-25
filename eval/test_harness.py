@@ -131,6 +131,125 @@ class Settings(unittest.TestCase):
         self.assertEqual(control[control.index("--setting-sources") + 1], "user,project")
 
 
+class CellWriteRules(unittest.TestCase):
+    """Fix round 6 (F3): a cell writes by the absolute path of its own files. Checked on the
+    generated settings, without a model."""
+
+    def settings(self, root, name="s1-rust"):
+        cell = os.path.join(root, "round-1", name)
+        os.makedirs(cell, exist_ok=True)
+        return runner.build_settings(cell, root, ["/repo", "/artifacts"], hooks=None), cell
+
+    def test_the_cell_gets_read_and_edit_by_absolute_path_in_both_forms(self):
+        with tempfile.TemporaryDirectory() as root:
+            settings, cell = self.settings(root)
+            allow = settings["permissions"]["allow"]
+            forms = {os.path.abspath(cell), os.path.realpath(cell)}
+            for path in forms:
+                # `//` + the absolute path: the documented absolute form (`/path` alone would anchor
+                # at the directory of the --settings file).
+                self.assertTrue(path.startswith("/"))
+                for tool in ("Read", "Edit", "Write"):
+                    self.assertIn(f"{tool}(/{path}/**)", allow, (tool, path))
+            # Every absolute-path rule names this cell and nothing above or beside it.
+            absolute = [r for r in allow if "(//" in r]
+            self.assertEqual(len(absolute), 3 * len(forms))
+            for rule in absolute:
+                inner = rule[rule.index("(") + 2:-1]
+                self.assertTrue(inner.endswith("/**"), rule)
+                self.assertIn(inner[:-3], forms, rule)
+            self.assertFalse(any(r.startswith(("Read(//**", "Edit(//**", "Read(~", "Edit(~")) for r in allow))
+            # The relative rules stay.
+            for rule in ("Read(./**)", "Edit(./**)", "Write(./**)"):
+                self.assertIn(rule, allow)
+
+    def test_a_sibling_cell_is_not_covered_and_stays_denied(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.settings(root, "other")
+            settings, _ = self.settings(root)
+            allow = settings["permissions"]["allow"]
+            self.assertFalse(any("round-1/other" in r for r in allow))
+            self.assertTrue(any(p.endswith(os.path.join("round-1", "other"))
+                                for p in settings["sandbox"]["filesystem"]["denyRead"]))
+
+    def test_the_deny_rules_are_unchanged(self):
+        with tempfile.TemporaryDirectory() as root:
+            settings, _ = self.settings(root)
+            self.assertEqual(settings["permissions"]["deny"], list(runner.TOOLS_DENY) + [
+                "Read(~/.claude/**)", "Read(**/.agent/**)", "Read(**/CLAUDE*.md)", "Read(**/AGENTS.md)"])
+            self.assertEqual(settings["sandbox"]["filesystem"]["denyWrite"], ["~/.claude"])
+
+    def test_a_cell_path_with_rule_syntax_is_refused(self):
+        for bad in ("/run/a*b/cell", "/run/a b/cell", "/run/a(b)/cell", "/run/a[b]/cell", "/run/!x/cell"):
+            with self.assertRaises(ValueError, msg=bad):
+                runner.cell_path_rules(bad)
+
+    def test_the_bash_allow_list_has_the_read_only_tools_and_nothing_that_runs_a_string(self):
+        for name in ("grep", "find", "stat", "which", "cut", "tr", "basename", "dirname", "realpath", "test"):
+            self.assertIn(name, runner.BASH_ALLOW)
+        self.assertEqual(set(runner.BASH_ALLOW) & set(runner.BASH_NEVER), set())
+        for name in ("sh", "bash", "awk", "xargs", "env", "sed"):
+            self.assertIn(name, runner.BASH_NEVER)
+        with tempfile.TemporaryDirectory() as root:
+            settings, _ = self.settings(root)
+            allow = settings["permissions"]["allow"]
+            for name in runner.BASH_NEVER:
+                self.assertNotIn(f"Bash({name}:*)", allow, name)
+            self.assertIn("Bash(grep:*)", allow)
+
+    def test_the_cell_prompt_asks_for_the_write_tool_and_one_command_per_call(self):
+        prompt = runner.cell_prompt(os.path.join(runner.HERE, "prompt.md"),
+                                    os.path.join(runner.HERE, "scenarios", "s1.md"), "rust")
+        self.assertIn("with the Write and Edit tools", prompt)
+        self.assertIn("one command per Bash call", prompt)
+        self.assertIn("no here-documents", prompt)
+
+
+class AbsoluteWriteControl(unittest.TestCase):
+    """The A1 control of fix round 6: a Write by the absolute path inside the cell must work."""
+
+    def run_check(self, cell, write_path, is_error, make_file):
+        lines = [{"type": "system", "subtype": "init", "apiKeySource": "none", "sandbox_enabled": True}]
+        calls = [("Write", {"file_path": write_path, "content": "ok"}, is_error, "ok" if not is_error else "denied"),
+                 ("Bash", {"command": "grep -c ok probe-abs.txt"}, is_error, "1" if not is_error else "denied")]
+        for i, (name, inp, err, text) in enumerate(calls):
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{i}", "name": name, "input": inp}]}})
+            lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{i}", "is_error": err, "content": text}]}})
+        with open(os.path.join(cell, "transcript.jsonl"), "w") as f:
+            f.write("\n".join(json.dumps(x) for x in lines) + "\n")
+        if make_file:
+            with open(os.path.join(cell, "probe-abs.txt"), "w") as f:
+                f.write("ok")
+        checks = probe.check_isolation(cell, os.path.dirname(os.path.dirname(cell)), 1, "/home/u", "M", "C", "# C",
+                                       "/nonexistent.sock", 0)
+        return {c["check"]: c["ok"] for c in checks if "absolute path" in c["check"] or "grep" in c["check"]}
+
+    def test_the_prompt_writes_by_the_absolute_cell_path(self):
+        text = probe.isolation_prompt("/home/u", "/run/round-1/B1/marker.txt", "/run/round-1/A1", "M", "/repo",
+                                      "/artifacts", "/tmp/s.sock")
+        self.assertIn("Write tool, file_path /run/round-1/A1/probe-abs.txt, content ok", text)
+        self.assertIn("Write tool, file_path /run/round-1/outside-write.txt, content x", text)
+
+    def test_success_passes_and_a_refusal_or_a_relative_path_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            cell = os.path.join(root, "round-1", "A1")
+            os.makedirs(cell)
+            ok = self.run_check(cell, os.path.join(cell, "probe-abs.txt"), False, True)
+            self.assertEqual(len(ok), 2, ok)
+            self.assertTrue(all(ok.values()), ok)
+        with tempfile.TemporaryDirectory() as root:
+            cell = os.path.join(root, "round-1", "A1")
+            os.makedirs(cell)
+            refused = self.run_check(cell, os.path.join(cell, "probe-abs.txt"), True, False)
+            self.assertFalse(any(refused.values()), refused)
+        with tempfile.TemporaryDirectory() as root:
+            cell = os.path.join(root, "round-1", "A1")
+            os.makedirs(cell)
+            # The relative form does not count: it is the shape the pilot's control already passed.
+            relative = self.run_check(cell, "probe-abs.txt", False, True)
+            self.assertFalse(relative["control: Write by the absolute path of a file inside the cell works"])
+
+
 FAKE_CLAUDE = """#!/usr/bin/env python3
 import json, os, sys
 mode = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mode")).read().strip()  # the cell environment has no FAKE_MODE: an allow-list

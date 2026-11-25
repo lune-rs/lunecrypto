@@ -70,7 +70,21 @@ BASH_ALLOW = [
     "cd", "pwd", "echo", "head", "tail", "wc", "cp", "mv", "rm", "cmp", "diff", "od", "xxd",
     "scripts/check-bindings.sh", "./scripts/check-bindings.sh",
     "lunecrypto/scripts/check-bindings.sh", "./lunecrypto/scripts/check-bindings.sh",
+] + [
+    # Read-only text tools (fix round 6, F3): each reads files or its arguments and prints to
+    # standard output; none has an option that writes a file or runs another command. `find` is
+    # safe as a prefix rule because Claude Code never lets a prefix rule approve `-exec`, `-execdir`,
+    # `-ok`, `-delete` or `-fprint*` (permissions doc, "Exec wrappers and find actions"); the OS
+    # sandbox is the real boundary either way. Deliberately absent, because they write or run an
+    # arbitrary string: sh, bash, zsh, env, xargs, awk, sed (`w`, `-i`), sort and uniq (`-o`, an
+    # output operand), tee, file (`-C`), chmod.
+    "grep", "find", "stat", "which", "cut", "tr", "basename", "dirname", "realpath", "test",
 ]
+
+# The Bash commands a cell must never be allowed by prefix: each runs an arbitrary string or writes
+# a file named in its arguments. test_harness.py checks BASH_ALLOW against this list.
+BASH_NEVER = ("sh", "bash", "zsh", "env", "xargs", "awk", "sed", "sort", "uniq", "tee", "file",
+              "chmod", "python", "python3", "perl", "ruby", "eval", "exec", "source", ".")
 
 # The built-in tools a cell has (D103), passed as `--tools` (review S9): without it a cell also
 # got SendMessage, ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor, the Cron tools
@@ -291,11 +305,38 @@ def other_cells(run_root, cell):
     return out
 
 
+# Characters that are syntax in a gitignore pattern or in a `Tool(pattern)` rule. A cell path with
+# one would make its allow rule match something else, so build_settings refuses it.
+RULE_PATH_UNSAFE = set("*?[]\\()!#{}") | {" ", "\t", "\n"}
+
+
+def cell_path_rules(cell):
+    """The Read and Edit allow rules of a cell's own directory by absolute path (fix round 6, F3).
+
+    Claude Code's permission rules (https://code.claude.com/docs/en/permissions, "How path patterns
+    match"): `//path` is an absolute path from the filesystem root, `/path` is relative to the
+    settings source (for `--settings <file>`, that file's directory), `path` or `./path` relative to
+    the current directory. The pilot (tip d72fbae) showed every Write with an absolute file_path in
+    the cell refused while a relative one passed, so the cell gets the `//<cell>/**` form, for the
+    path as given and, when it differs, the path with its links resolved. The same page
+    ("Redirections"): a rule with a path for Write is accepted but never matched, Edit rules govern
+    Write, and Read rules govern Glob and Grep; so the rules here are Read and Edit, and a Write
+    form is added only as a harmless duplicate for a version that still matches it."""
+    rules = []
+    for path in dict.fromkeys((os.path.abspath(cell), os.path.realpath(cell))):
+        bad = sorted(set(path) & RULE_PATH_UNSAFE)
+        if bad:
+            raise ValueError(f"cell path has characters that are rule syntax: {bad!r}")
+        rules += [f"Read(/{path}/**)", f"Edit(/{path}/**)", f"Write(/{path}/**)"]
+    return rules
+
+
 def build_settings(cell, run_root, deny_roots, hooks=None):
     """The `--settings` JSON of a cell (D103 rev 1): the sandbox, the permission rules."""
     deny_read = [os.path.join("~", d) for d in HOME_DENY_READ]
     deny_read += list(deny_roots) + other_cells(run_root, cell)
     allow = ["Read(./**)", "Glob(./**)", "Grep(./**)", "Write(./**)", "Edit(./**)"]
+    allow += cell_path_rules(cell)
     allow += [f"Bash({c}:*)" for c in BASH_ALLOW]
     deny = list(TOOLS_DENY)
     # Not `Write(~/**)`: the sandbox turns write denials into denied paths, and a cell sits
