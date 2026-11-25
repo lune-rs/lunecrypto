@@ -72,8 +72,25 @@ BASH_ALLOW = [
     "lunecrypto/scripts/check-bindings.sh", "./lunecrypto/scripts/check-bindings.sh",
 ]
 
-# Tools a cell never has (no web, no sub-agents, no skills).
-TOOLS_DENY = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "NotebookEdit"]
+# The built-in tools a cell has (D103), passed as `--tools` (review S9): without it a cell also
+# got SendMessage, ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor, the Cron tools
+# and more, and SendMessage reaches any local Claude session without a prompt. The knowledge
+# cell K (D105 rev 1) reads `llms.txt` and nothing else: Read only, no Bash.
+CELL_TOOLS = ("Read", "Glob", "Grep", "Write", "Edit", "Bash")
+K_TOOLS = ("Read",)
+
+# Claude Code 2.1.332 folds Glob and Grep into Bash (`find`, `grep` via its embedded search) when
+# Bash is present: its base tool list drops them (binary @325734450, `[k2,E2].filter(n =>
+# !$K().has(n.name))`, `$K()` = {Glob, Grep} when the embedded search is on). The A1 init line of
+# the re-probe has neither. So a launch with Bash may list the requested set with or without
+# exactly these two; any other difference stops the run.
+EMBEDDED_SEARCH_TOOLS = frozenset({"Glob", "Grep"})
+
+# Tools a cell never has (no web, no sub-agents, no skills, no messaging): a second layer under
+# `--tools`, as deny rules in the cell's settings.
+TOOLS_DENY = ["WebFetch", "WebSearch", "Task", "Agent", "Skill", "NotebookEdit",
+              "SendMessage", "ListAgents", "RemoteTrigger", "PushNotification", "Workflow", "Monitor",
+              "CronCreate"]
 
 # The environment of a cell is built from nothing (review S1): these names from the runner's
 # environment, the `LC_*` locale variables, and what the runner sets itself. Everything else the
@@ -294,22 +311,60 @@ class Stop:
         self.reason = ""
 
 
-def launch_ok(init):
-    """The launch guard: the subscription is the account and the sandbox is on."""
-    return init.get("apiKeySource") == "none" and init.get("sandbox_enabled") is True
+def expected_tool_sets(tools):
+    """The init tool lists a launch with `--tools <tools>` may report: exactly the requested set,
+    or, when Bash is in it, the same set without Glob and Grep (see EMBEDDED_SEARCH_TOOLS)."""
+    want = frozenset(tools)
+    sets = [want]
+    if "Bash" in want and want & EMBEDDED_SEARCH_TOOLS:
+        sets.append(want - EMBEDDED_SEARCH_TOOLS)
+    return sets
 
 
-def launch_problem(init):
+def tools_ok(init, tools):
+    """Whether the init line's tool list is exactly one of the expected sets (no extra name, no
+    missing one, no duplicate). A missing or malformed list fails."""
+    have = init.get("tools")
+    if not isinstance(have, list) or not all(isinstance(t, str) for t in have) or len(set(have)) != len(have):
+        return False
+    return frozenset(have) in expected_tool_sets(tools)
+
+
+def launch_ok(init, tools=CELL_TOOLS):
+    """The launch guard: the subscription is the account, the sandbox is on and the cell has
+    exactly the tools it was given (S3, S9)."""
+    return init.get("apiKeySource") == "none" and init.get("sandbox_enabled") is True and tools_ok(init, tools)
+
+
+def launch_problem(init, tools=CELL_TOOLS):
     if init.get("apiKeySource") != "none":
         return f"apiKeySource is {init.get('apiKeySource')!r}, not 'none'"
-    return f"sandbox_enabled is {init.get('sandbox_enabled')!r}, not True: the cell would run unsandboxed"
+    if init.get("sandbox_enabled") is not True:
+        return f"sandbox_enabled is {init.get('sandbox_enabled')!r}, not True: the cell would run unsandboxed"
+    have = init.get("tools")
+    if not isinstance(have, list):
+        return f"the init line has no tool list ({type(have).__name__}), so the cell's tools are unchecked"
+    names = [str(t) for t in have]
+    if len(set(names)) != len(have) or not all(isinstance(t, str) for t in have):
+        return f"the tool list has duplicate or non-text names: {sorted(names)}"
+    sets = expected_tool_sets(tools)
+    # Compare with the folded set when the list has neither Glob nor Grep, else with the full one.
+    want = sets[-1] if not set(names) & EMBEDDED_SEARCH_TOOLS else sets[0]
+    extra = sorted(set(names) - want)
+    missing = sorted(want - set(names))
+    return (f"the tool list is not the expected one: extra {extra}, missing {missing}"
+            f" (allowed: {sorted(tools)}; Glob and Grep may be folded into Bash, both or neither)")
 
 
-def claude_command(claude, model, prompt, settings, safe_mode=True, extra=(), sources="project"):
+def claude_command(claude, model, prompt, settings, safe_mode=True, extra=(), sources="project", tools=CELL_TOOLS):
     cmd = [claude, "-p", prompt]
     if safe_mode:
         cmd.append("--safe-mode")
     cmd += [
+        # Only these built-in tools exist in the cell (review S9); the launch guard checks the
+        # init line against them. No MCP server from any configuration either.
+        "--tools", ",".join(tools),
+        "--strict-mcp-config",
         "--model", model,
         "--no-session-persistence",
         "--output-format", "stream-json",
@@ -325,12 +380,14 @@ def claude_command(claude, model, prompt, settings, safe_mode=True, extra=(), so
     return cmd
 
 
-def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None, sources="project"):
-    """Runs `claude -p` in `cell`; returns its record. Stops the run on a billed key."""
+def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None, sources="project",
+             tools=CELL_TOOLS):
+    """Runs `claude -p` in `cell`; returns its record. Stops the run on a billed key, a cell
+    without the sandbox, or a tool list other than `tools`."""
     if stop.event.is_set():
         raise Abort(stop.reason)
     settings = build_settings(cell, args.run_root, deny_roots, hooks)
-    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode, sources=sources)
+    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode, sources=sources, tools=tools)
     transcript = os.path.join(cell, "transcript.jsonl")
     times = os.path.join(cell, "transcript.times")
     # A cell run again (a probe repeats a step the agent skipped) keeps the earlier attempts.
@@ -364,10 +421,10 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
                     continue
                 if msg.get("type") == "system" and msg.get("subtype") == "init":
                     record["init"] = msg
-                    ok = launch_ok(msg)
+                    ok = launch_ok(msg, tools)
                     record["key_ok"] = ok
                     if not ok:
-                        stop.reason = f"cell {name}: {launch_problem(msg)}"
+                        stop.reason = f"cell {name}: {launch_problem(msg, tools)}"
                         stop.event.set()
                         proc.kill()
                 elif msg.get("type") == "result":

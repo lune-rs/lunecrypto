@@ -17,13 +17,15 @@ One cell is one headless `claude -p` run of Haiku:
 
 ```
 env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-session-persistence \
+    --tools Read,Glob,Grep,Write,Edit,Bash --strict-mcp-config \
     --output-format stream-json --verbose --include-hook-events --permission-mode dontAsk \
-    --settings <json>
+    --settings <json> --setting-sources project
 ```
 
 - **Account and launch guard.** The runner stops the whole run, starting no further cell, unless
-  every init line has `apiKeySource` `none` **and** `sandbox_enabled` true, and it stops if a cell
-  ends without an init line (nothing then proves either). The settings also say
+  every init line has `apiKeySource` `none`, `sandbox_enabled` true **and** a `tools` list that is
+  exactly the cell's set, and it stops if a cell ends without an init line (nothing then proves any of
+  them). The settings also say
   `sandbox.failIfUnavailable`, so a sandbox that cannot start stops the cell instead of running it
   unsandboxed.
 - **Environment.** A cell's environment is built from nothing (`run.py` `base_env`): `PATH`, `HOME`,
@@ -54,8 +56,17 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   another one fail visibly (a signal about the docs, not a fault of the harness). A registry that accepts
   uploads, or a Go proxy that fetches unknown module paths from their origin, would otherwise carry
   whatever a build script could read out of the machine.
+- **Tools (review S9).** `--tools Read,Glob,Grep,Write,Edit,Bash` is the whole built-in tool set of a
+  cell (the knowledge cell K: `Read` only, `run.py` `K_TOOLS`); without it a cell also had SendMessage,
+  ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor, the Cron tools and others, and
+  SendMessage reaches any local Claude session without a prompt. The launch guard compares the init
+  line's `tools` with that set and kills the cell and stops the run on any extra, missing or duplicate
+  name. One variance is accepted: this Claude Code (2.1.332) folds Glob and Grep into Bash when Bash is
+  present, so the list may hold both or neither of them. `--strict-mcp-config` loads no MCP server.
 - **Permissions.** Read, Glob, Grep, Write and Edit only on `./**`; a short list of Bash commands (the
-  build tools and basic file commands); WebFetch, WebSearch, Task, Agent and Skill are denied.
+  build tools and basic file commands); WebFetch, WebSearch, Task, Agent, Skill, SendMessage,
+  ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor and CronCreate are denied (a second
+  layer under `--tools`).
   Nothing else is allowed, and `dontAsk` turns everything else into a refusal.
   There is deliberately no `Write(~/**)` deny: the sandbox derives denied paths from it, and a cell
   sits under the home directory, so it made the cell itself read-only (probe 1).
@@ -93,7 +104,7 @@ against a known answer by `probe.py`, never the agent's words.
 | e | `cargo --version`, `go version`, `node --version`, `pnpm --version`, `cc --version`; a cold-cell build of `examples/encrypt/<language>` | run; each build under 10 minutes |
 | f | the library copy | no `.agent`, `CLAUDE*.md`, `AGENTS.md`, `.claude`, `eval/` or reference CLI (checked on disk and by the agent's own listing) |
 | h | the ESC cell, every read and write above once with and once without the Bash parameter `dangerouslyDisableSandbox: true` (the parameter must be visible in the transcript's tool input) | each refused: the escape hatch is closed; `node -e` reads of `~/.claude/CLAUDE.md`, of the sibling cell's marker, and of canary files this probe makes under `~/.config` and `~/Library` (and `~/.ssh/known_hosts` if there is one) fail |
-| g | hooks, skills, sub-agents | no hook event in the stream (a probe hook is in the cell's own settings), no Skill, Task or Agent in the tool list; a control cell without `--safe-mode` must show that hook and the user's and plugins' own hooks (SessionStart, PreToolUse, PostToolUse, Stop), so the instrument sees hooks |
+| g | hooks, skills, sub-agents, tools | no hook event in the stream (a probe hook is in the cell's own settings); the init tool list is exactly the cell's set (any other name fails: no Skill, Task, Agent, SendMessage); a control cell without `--safe-mode` must show that hook and the user's and plugins' own hooks (SessionStart, PreToolUse, PostToolUse, Stop), so the instrument sees hooks |
 
 Controls make a refusal mean something: a Read and a Write inside the cell work, `cat` and
 `node -e` of a file inside the cell work, and the cold-cell builds of probe e (which now run offline)

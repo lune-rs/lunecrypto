@@ -112,6 +112,12 @@ class Settings(unittest.TestCase):
         at = cmd.index("--setting-sources")
         self.assertEqual(cmd[at + 1], "project")
         self.assertIn("--safe-mode", cmd)
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Write,Edit,Bash")  # S9
+        self.assertIn("--strict-mcp-config", cmd)
+        k = runner.claude_command("claude", "haiku", "p", settings, tools=runner.K_TOOLS)
+        self.assertEqual(k[k.index("--tools") + 1], "Read")
+        for name in ("SendMessage", "ListAgents", "RemoteTrigger", "PushNotification", "Workflow", "Monitor", "CronCreate"):
+            self.assertIn(name, settings["permissions"]["deny"], name)
         self.assertIn("--permission-mode", cmd)
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "dontAsk")
         control = runner.claude_command("claude", "haiku", "p", settings, safe_mode=False, sources="user,project")
@@ -123,7 +129,22 @@ FAKE_CLAUDE = """#!/usr/bin/env python3
 import json, os, sys
 mode = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mode")).read().strip()  # the cell environment has no FAKE_MODE: an allow-list
 if mode != "noinit":
-    init = {"type": "system", "subtype": "init", "apiKeySource": "none", "sandbox_enabled": True, "model": "haiku"}
+    init = {"type": "system", "subtype": "init", "apiKeySource": "none", "sandbox_enabled": True, "model": "haiku",
+            "tools": ["Bash", "Edit", "Read", "Write"]}
+    if mode == "fulltools":
+        init["tools"] = ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]
+    if mode == "sendmessage":
+        init["tools"] = ["Bash", "Edit", "Read", "SendMessage", "Write"]
+    if mode == "missingtool":
+        init["tools"] = ["Bash", "Read", "Write"]
+    if mode == "notools":
+        del init["tools"]
+    if mode == "duptools":
+        init["tools"] = ["Bash", "Edit", "Read", "Write", "Write"]
+    if mode == "onlyglob":
+        init["tools"] = ["Bash", "Edit", "Glob", "Read", "Write"]
+    if mode == "argv":  # the tool list is the one the runner asked for on the command line
+        init["tools"] = sys.argv[sys.argv.index("--tools") + 1].split(",")
     if mode == "nosandbox":
         init["sandbox_enabled"] = False
     if mode == "nosandboxfield":
@@ -174,6 +195,36 @@ class Guard(unittest.TestCase):
         self.assertIsNone(err)
         self.assertTrue(rec["key_ok"])
         self.assertFalse(stop.event.is_set())
+
+    def test_the_exact_tool_set_runs_with_or_without_glob_and_grep(self):
+        for mode in ("ok", "fulltools", "argv"):
+            rec, stop, err = self.run_fake(mode)
+            self.assertIsNone(err, mode)
+            self.assertTrue(rec["key_ok"], mode)
+            self.assertFalse(stop.event.is_set(), mode)
+
+    def test_any_other_tool_list_stops_the_run(self):
+        # S9: SendMessage (or any name outside the cell's set), a missing tool, no list at all.
+        for mode, word in (("sendmessage", "SendMessage"), ("missingtool", "missing ['Edit']"),
+                           ("notools", "no tool list"), ("duptools", "duplicate"), ("onlyglob", "missing ['Grep']")):
+            rec, stop, err = self.run_fake(mode)
+            self.assertIsNotNone(err, mode)
+            self.assertIn(word, err, mode)
+            self.assertTrue(stop.event.is_set(), mode)
+
+    def test_the_tool_check_itself(self):
+        cell, k = runner.CELL_TOOLS, runner.K_TOOLS
+        self.assertTrue(runner.tools_ok({"tools": list(cell)}, cell))
+        self.assertTrue(runner.tools_ok({"tools": ["Read", "Write", "Edit", "Bash"]}, cell))
+        self.assertFalse(runner.tools_ok({"tools": list(cell) + ["SendMessage"]}, cell))
+        self.assertFalse(runner.tools_ok({"tools": ["Read", "Write", "Edit", "Bash", "ListAgents"]}, cell))
+        self.assertFalse(runner.tools_ok({"tools": "Read,Write,Edit,Bash"}, cell))
+        self.assertTrue(runner.tools_ok({"tools": ["Read"]}, k))
+        self.assertFalse(runner.tools_ok({"tools": ["Read", "Bash"]}, k))
+        self.assertFalse(runner.tools_ok({"tools": []}, k))
+        # A K launch is guarded against its own list, not the code cells'.
+        self.assertFalse(runner.launch_ok({"apiKeySource": "none", "sandbox_enabled": True, "tools": ["Read"]}))
+        self.assertTrue(runner.launch_ok({"apiKeySource": "none", "sandbox_enabled": True, "tools": ["Read"]}, k))
 
     def test_every_other_launch_stops_the_run(self):
         for mode, word in (("nosandbox", "sandbox"), ("nosandboxfield", "sandbox"), ("billed", "apiKeySource"), ("noinit", "no init line")):

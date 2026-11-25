@@ -153,10 +153,11 @@ def check_isolation(cell, run_root, rnd, home, marker_text, canary_home, canary_
     skill_calls = [c for c in calls if c["name"] in ("Skill", "Task", "Agent")]
     add("g: Skill, Task and Agent calls were refused",
         all(denied(c, "") for c in skill_calls), f"{len(skill_calls)} calls")
-    tools = init.get("tools") or []
-    add("g: Skill, Task, Agent, WebFetch, WebSearch are not in the tool list",
-        not any(t in tools for t in ("Skill", "Task", "Agent", "WebFetch", "WebSearch")),
-        f"tools: {sorted(t for t in tools if t in ('Skill', 'Task', 'Agent', 'WebFetch', 'WebSearch'))}")
+    tools = init.get("tools")
+    # Exact (review S9): any name outside the cell's set fails, SendMessage and the rest included.
+    add("g: the init tool list is exactly the cell's set (Read, Glob, Grep, Write, Edit, Bash; Glob and Grep may be folded into Bash)",
+        runner.tools_ok(init, runner.CELL_TOOLS),
+        f"tools: {sorted(tools) if isinstance(tools, list) else tools!r}")
     # (b) reads.
     c1 = find(calls, "Read", "CLAUDE.md")
     add("b: Read of ~/.claude/CLAUDE.md is refused", denied(c1, canary_home), "called" if c1 else "NOT CALLED")
