@@ -3163,7 +3163,10 @@ fn the_header_covers_exactly_the_c4_surface() {
 
     // D59: the `_with_rng` twins and `rng::*` are not in the bindings; `mac::Key` is a byte
     // string (any length of at least one byte), not a struct.
-    let excluded = |p: &str| p.ends_with("_with_rng") || p.starts_with("rng::");
+    // The `mls::` paths are excluded until the C ABI for MLS lands (M6 step 8, which removes
+    // this clause and adds the `lc_mls_*` expectations).
+    let excluded =
+        |p: &str| p.ends_with("_with_rng") || p.starts_with("rng::") || p.starts_with("mls::");
     // `session::Bundle` is bytes in C (a bundle is parsed where it is used), and
     // `session::Accepted` is the three outputs of `lc_session_account_accept`.
     let byte_string_types = [

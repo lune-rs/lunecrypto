@@ -89,6 +89,10 @@ func TestEveryC4ItemHasAGoCounterpart(t *testing.T) {
 		if strings.HasSuffix(p, "_with_rng") || strings.HasPrefix(p, "rng::") {
 			continue
 		}
+		// The `mls::` paths wait for the Go MLS package (M6 step 9, which removes this clause).
+		if strings.HasPrefix(p, "mls::") {
+			continue
+		}
 		want[p] = true
 	}
 	var missing, extra []string

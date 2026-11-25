@@ -108,5 +108,20 @@ name = "store-sessions"
 path = "../../examples/store-sessions/rust/main.rs"
 required-features = ["session"]
 
+[[example]]
+name = "create-group"
+path = "../../examples/create-group/rust/main.rs"
+required-features = ["mls"]
+
+[[example]]
+name = "group-messages"
+path = "../../examples/group-messages/rust/main.rs"
+required-features = ["mls"]
+
+[[example]]
+name = "store-groups"
+path = "../../examples/store-groups/rust/main.rs"
+required-features = ["mls"]
+
 [lints]
 workspace = true

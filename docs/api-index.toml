@@ -14,7 +14,9 @@
 # not under [advanced]. A task in `rust_only` has none of these (D59, D64).
 
 # Tasks that exist only in Rust: no C, Go or TypeScript names or examples (D59).
-rust_only = ["inject-randomness"]
+# The three MLS tasks are Rust-only until the bindings arrive (M6 steps 8-10), which remove them
+# from this list.
+rust_only = ["inject-randomness", "create-group", "group-messages", "store-groups"]
 
 # PATTERN FOR M2: later algorithm families copy this row: a default task whose paths are the
 # facade's default functions, an explicit-algorithm task if a standard names one, and an example
@@ -937,6 +939,50 @@ example_go = "examples/store-sessions/go/main.go"
 example_ts = "examples/store-sessions/ts/main.ts"
 
 [[task]]
+id = "create-group"
+title = "Create an end-to-end encrypted group and add members"
+when = "Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`."
+not_when = "The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519 and is not post-quantum), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service."
+rust = [
+  "mls::Client",
+  "mls::Group",
+  "mls::PendingJoin",
+  "mls::KeyPackageInfo",
+  "mls::TrustedKeyPackage",
+  "mls::Member",
+  "mls::Outgoing",
+  "mls::Suite",
+  "mls::member_fingerprint",
+  "mls::parse_key_package",
+]
+example_rust = "examples/create-group/rust/main.rs"
+
+[[task]]
+id = "group-messages"
+title = "Send, receive and change an end-to-end encrypted group"
+when = "You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`."
+not_when = "You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had."
+rust = [
+  "mls::Group",
+  "mls::Processed",
+  "mls::CommitView",
+  "mls::Member",
+  "mls::Outgoing",
+]
+example_rust = "examples/group-messages/rust/main.rs"
+
+[[task]]
+id = "store-groups"
+title = "Store clients and groups between runs, and recover from a crash"
+when = "A process restarts and must continue its groups: export the client and each group as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically after every call that changes state, before acting on its output, and store a commit's state before sending the commit; on reload `has_pending_commit` says the commit is unresolved. Feature `mls`."
+not_when = "You want the envelope readable by anyone but the key holder, or you would keep several copies of one member's group: restoring an older copy repeats message keys and resurrects spent key packages. The storage key is not managed here. An incoming commit that is staged is not stored: export refuses until it is merged or discarded."
+rust = [
+  "mls::Client",
+  "mls::Group",
+]
+example_rust = "examples/store-groups/rust/main.rs"
+
+[[task]]
 id = "inject-randomness"
 title = "Inject randomness in tests"
 when = "A test needs reproducible keys and nonces, or must exercise the randomness-failure path (`Error::Rng`). Every function that draws randomness has a `_with_rng` twin."
@@ -976,6 +1022,8 @@ rust = [
   "kem::mlkem1024::encapsulate_with_rng",
   "session::Account",
   "session::Session",
+  "mls::Client",
+  "mls::Group",
 ]
 example_rust = "examples/inject-randomness/rust/main.rs"
 

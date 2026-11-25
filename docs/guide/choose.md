@@ -376,6 +376,50 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/store-sessions/go/main.go`](../../examples/store-sessions/go/main.go)
 - **Example (TypeScript):** [`examples/store-sessions/ts/main.ts`](../../examples/store-sessions/ts/main.ts)
 
+<a id="create-group"></a>
+
+## Create an end-to-end encrypted group and add members
+
+- **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519 and is not post-quantum), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Items:**
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
+  - `lunecrypto::mls::PendingJoin`
+  - `lunecrypto::mls::KeyPackageInfo`
+  - `lunecrypto::mls::TrustedKeyPackage`
+  - `lunecrypto::mls::Member`
+  - `lunecrypto::mls::Outgoing`
+  - `lunecrypto::mls::Suite`
+  - `lunecrypto::mls::member_fingerprint`
+  - `lunecrypto::mls::parse_key_package`
+- **Example:** [`examples/create-group/rust/main.rs`](../../examples/create-group/rust/main.rs)
+
+<a id="group-messages"></a>
+
+## Send, receive and change an end-to-end encrypted group
+
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`.
+- **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
+- **Items:**
+  - `lunecrypto::mls::Group`
+  - `lunecrypto::mls::Processed`
+  - `lunecrypto::mls::CommitView`
+  - `lunecrypto::mls::Member`
+  - `lunecrypto::mls::Outgoing`
+- **Example:** [`examples/group-messages/rust/main.rs`](../../examples/group-messages/rust/main.rs)
+
+<a id="store-groups"></a>
+
+## Store clients and groups between runs, and recover from a crash
+
+- **Use when:** A process restarts and must continue its groups: export the client and each group as encrypted envelopes under a key you hold, and import them again. Replace the stored copy atomically after every call that changes state, before acting on its output, and store a commit's state before sending the commit; on reload `has_pending_commit` says the commit is unresolved. Feature `mls`.
+- **Do not use when:** You want the envelope readable by anyone but the key holder, or you would keep several copies of one member's group: restoring an older copy repeats message keys and resurrects spent key packages. The storage key is not managed here. An incoming commit that is staged is not stored: export refuses until it is merged or discarded.
+- **Items:**
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
+- **Example:** [`examples/store-groups/rust/main.rs`](../../examples/store-groups/rust/main.rs)
+
 <a id="inject-randomness"></a>
 
 ## Inject randomness in tests
@@ -417,6 +461,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
+  - `lunecrypto::mls::Client`
+  - `lunecrypto::mls::Group`
 - **Example:** [`examples/inject-randomness/rust/main.rs`](../../examples/inject-randomness/rust/main.rs)
 
 <a id="secrets-and-errors"></a>

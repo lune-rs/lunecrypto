@@ -404,6 +404,14 @@ pub fn parse_key_package<P: MlsPrimitives>(bytes: &[u8]) -> Result<KeyPackageInf
 /// assert_eq!(trusted.member().identity(), b"bob");
 /// # Ok::<(), lunecrypto_core::Error>(())
 /// ```
+///
+/// It has no `Default` and no other constructor:
+///
+/// ```compile_fail,E0599
+/// use lunecrypto_mls::TrustedKeyPackage;
+///
+/// let _ = TrustedKeyPackage::default();
+/// ```
 pub struct TrustedKeyPackage {
     key_package: ValidKeyPackage,
     member: Member,
