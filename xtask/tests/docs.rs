@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use xtask::docs::{Mode, run_with};
+use xtask::docs::{LLMS_SECURITY_FACTS, Mode, llms_security_problems, run_with};
 
 type TestResult = Result<(), String>;
 
@@ -133,6 +133,112 @@ fn a_clean_fixture_passes() -> TestResult {
         "the example source is inline"
     );
     assert!(full.contains("<!-- file: docs/guide/security.md -->"));
+    Ok(())
+}
+
+/// The four facts of the `llms.txt` security statement with the key phrase each is matched by,
+/// written out here independently of the generator's table: reword a phrase there and these
+/// tests fail until the key phrase is deliberately changed here too.
+const SECURITY_FACTS: [(&str, &str); 4] = [
+    (
+        "unaudited session composition",
+        "lunecrypto's own unaudited composition",
+    ),
+    (
+        "MLS is not post-quantum",
+        "MLS groups here are not post-quantum",
+    ),
+    (
+        "unaudited dependencies",
+        "several dependencies are unaudited",
+    ),
+    (
+        "fingerprint compared out of band",
+        "compared over a channel you already trust",
+    ),
+];
+
+fn fact_message(label: &str, phrase: &str) -> String {
+    format!("llms.txt: the security statement lacks the fact `{label}` (key phrase `{phrase}`)")
+}
+
+#[test]
+fn the_llms_security_statement_sits_near_the_status_line_with_its_four_facts() -> TestResult {
+    let repo = Repo::new("llms-facts")?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let llms = repo.read("llms.txt")?;
+    let status = llms.find("Status: ").ok_or("no status line")?;
+    let guides = llms.find("## Guides").ok_or("no Guides section")?;
+    for (label, phrase) in SECURITY_FACTS {
+        let at = llms
+            .find(phrase)
+            .ok_or_else(|| format!("`{label}`: key phrase `{phrase}` is not in llms.txt"))?;
+        assert!(
+            status < at && at < guides,
+            "`{label}` is not between the status line and the first section"
+        );
+    }
+    // The generator's own table says the same four things.
+    let table: Vec<(&str, &str)> = LLMS_SECURITY_FACTS
+        .iter()
+        .map(|f| (f.label, f.phrase))
+        .collect();
+    assert_eq!(table, SECURITY_FACTS);
+    for fact in &LLMS_SECURITY_FACTS {
+        assert!(
+            fact.line.contains(fact.phrase),
+            "the line of `{}` does not contain its own key phrase",
+            fact.label
+        );
+    }
+    // The wording of the pre-1.0 era is gone (spelled in pieces so a grep for it stays empty).
+    assert!(!llms.contains(&["pre-", "release"].concat()) && !llms.contains(&["0", ".x"].concat()));
+    Ok(())
+}
+
+#[test]
+fn an_llms_text_without_any_one_security_fact_fails_the_check() -> TestResult {
+    let repo = Repo::new("llms-facts-fn")?;
+    repo.run(Mode::Write)?;
+    let clean = repo.read("llms.txt")?;
+    assert_eq!(llms_security_problems(&clean), Vec::<String>::new());
+    for (label, phrase) in SECURITY_FACTS {
+        assert!(
+            clean.contains(phrase),
+            "`{phrase}` not in the generated text"
+        );
+        let broken = clean.replacen(phrase, "", 1);
+        assert_eq!(
+            llms_security_problems(&broken),
+            [fact_message(label, phrase)],
+            "removing `{label}` must give exactly its problem"
+        );
+    }
+    // A statement with nothing at all fails all four.
+    assert_eq!(llms_security_problems("# lunecrypto\n").len(), 4);
+    Ok(())
+}
+
+#[test]
+fn removing_any_one_security_fact_from_the_file_on_disk_fails_docs_check() -> TestResult {
+    for (n, (label, phrase)) in SECURITY_FACTS.into_iter().enumerate() {
+        let repo = Repo::new(&format!("llms-facts-disk-{n}"))?;
+        repo.run(Mode::Write)?;
+        repo.edit("llms.txt", phrase, "")?;
+        let problems = repo.run(Mode::Check)?;
+        assert!(
+            problems.contains(&fact_message(label, phrase)),
+            "{label}: {problems:?}"
+        );
+        assert_eq!(
+            problems
+                .iter()
+                .filter(|p| p.contains("security statement"))
+                .count(),
+            1,
+            "{label}: only the removed fact is reported: {problems:?}"
+        );
+    }
     Ok(())
 }
 

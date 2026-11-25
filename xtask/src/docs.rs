@@ -26,7 +26,9 @@
 //!   export is in some task or under `[advanced]`; every `lc_*` function of the header has
 //!   `Safety` and `Errors` comment sections; every export of the `.d.ts` has a JSDoc comment;
 //!   the example files a task names exist, and (once `REQUIRE_BINDING_EXAMPLES` is on) every
-//!   task that is not Rust-only has all three.
+//!   task that is not Rust-only has all three;
+//! - (i): `llms.txt` carries the four security facts of its statement (M7 step 3): each is
+//!   matched by a fixed key phrase ([`LLMS_SECURITY_FACTS`]).
 //!
 //! The functions take the repository root, the `cargo metadata` text and the boundary table
 //! text, so fixtures can drive them.
@@ -73,6 +75,58 @@ const HAND_WRITTEN: [(&str, &str); 4] = [
     (SECURITY, "Dependencies and security status"),
     (BINDINGS, "Using lunecrypto from C, Go and JavaScript"),
 ];
+
+/// One fact `llms.txt` must state before an agent reads anything else: what it is called in a
+/// problem message, the line the generator emits, and the fixed key phrase `--check` looks for
+/// in the file (so rewording a line without keeping its phrase fails the check).
+#[derive(Debug)]
+pub struct SecurityFact {
+    /// The fact's name in a problem message.
+    pub label: &'static str,
+    /// The line the generator writes into `llms.txt`.
+    pub line: &'static str,
+    /// The fixed phrase `--check` matches in `llms.txt`.
+    pub phrase: &'static str,
+}
+
+/// The security statement of `llms.txt` (M7 step 3), emitted right after the status line.
+pub const LLMS_SECURITY_FACTS: [SecurityFact; 4] = [
+    SecurityFact {
+        label: "unaudited session composition",
+        line: "- Sessions: the 1:1 session handshake (PQXDH composed onto vodozemac's Double Ratchet) is lunecrypto's own unaudited composition.",
+        phrase: "lunecrypto's own unaudited composition",
+    },
+    SecurityFact {
+        label: "MLS is not post-quantum",
+        line: "- Groups: MLS groups here are not post-quantum.",
+        phrase: "MLS groups here are not post-quantum",
+    },
+    SecurityFact {
+        label: "unaudited dependencies",
+        line: "- Dependencies: several dependencies are unaudited; the [security page](docs/guide/security.md) says which, with sources.",
+        phrase: "several dependencies are unaudited",
+    },
+    SecurityFact {
+        label: "fingerprint compared out of band",
+        line: "- Trust: a peer's identity key or a new group member is trusted only after its fingerprint is compared over a channel you already trust, never one taken from the received bundle or key package.",
+        phrase: "compared over a channel you already trust",
+    },
+];
+
+/// (i): the problems of an `llms.txt` text: one per security fact whose key phrase is missing.
+#[must_use]
+pub fn llms_security_problems(llms: &str) -> Vec<String> {
+    LLMS_SECURITY_FACTS
+        .iter()
+        .filter(|fact| !llms.contains(fact.phrase))
+        .map(|fact| {
+            format!(
+                "llms.txt: the security statement lacks the fact `{}` (key phrase `{}`)",
+                fact.label, fact.phrase
+            )
+        })
+        .collect()
+}
 
 /// A generated file: its path and its text.
 pub type Generated = BTreeMap<String, String>;
@@ -445,8 +499,13 @@ fn render_llms(index: &Index) -> String {
     );
     let _ = writeln!(
         out,
-        "Status: pre-release (0.x). It wraps third-party cryptography crates; several have no independent audit, and the security page says which, with sources. Read the rules first, then pick a task.\n"
+        "Status: 1.0. The Rust, C, Go and JavaScript interfaces and every wire format are stable: later 1.x versions only add, and a break needs a new major version. It wraps third-party cryptography crates. Read the rules first, then pick a task.\n"
     );
+    let _ = writeln!(out, "Read before you use it:\n");
+    for fact in &LLMS_SECURITY_FACTS {
+        let _ = writeln!(out, "{}", fact.line);
+    }
+    let _ = writeln!(out);
     let _ = writeln!(out, "## Guides\n");
     let _ = writeln!(
         out,
@@ -1557,5 +1616,14 @@ pub fn run_with(
     check_bindings(root, &index, require_examples, &mut problems)?;
     let metadata = Metadata::parse(metadata_json)?;
     check_security(root, &metadata, &Table::parse(table_text)?, &mut problems)?;
+    // (i): what a reader gets is the file on disk in a check, the file about to be written
+    // otherwise (an unreadable file is already reported by (a)).
+    let llms = match mode {
+        Mode::Check => std::fs::read_to_string(root.join("llms.txt")).ok(),
+        Mode::Write => generated.get("llms.txt").cloned(),
+    };
+    if let Some(llms) = llms {
+        problems.extend(llms_security_problems(&llms));
+    }
     Ok(problems)
 }

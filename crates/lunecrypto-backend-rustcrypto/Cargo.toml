@@ -1,6 +1,6 @@
 [package]
 name = "lunecrypto-backend-rustcrypto"
-version = "0.0.0"
+version.workspace = true
 description = "lunecrypto backend adapter over the RustCrypto crates."
 edition.workspace = true
 rust-version.workspace = true

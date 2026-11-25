@@ -10,8 +10,9 @@ from the operating system (a session's ratchet draws some itself, see below). Th
 in [which function do I use](choose.md); a runnable example of every task in each language is in
 [`examples/`](../../examples/) (`examples/<task>/c/main.c`, `go/main.go`, `ts/main.ts`).
 
-Everything here is 0.x: names, struct layouts and the buffer protocol may change until the
-freeze, and nothing is published (no crates.io, Go proxy or npm release yet).
+Everything here is stable at 1.0: names, struct layouts and the buffer protocol only gain items
+in 1.x, and a break needs a new major version. Nothing is published (no crates.io, Go proxy or
+npm release yet).
 
 Read the [rules](rules.md) first; every rule there holds in every language. What differs is the
 form: a key is a typed struct in C (the HMAC key is a byte buffer), a typed value in Go and a class in TypeScript, a failure is

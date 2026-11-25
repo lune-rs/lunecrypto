@@ -201,7 +201,7 @@ long as they fit these bounds; changing a bound is a documented behaviour change
 byte-level definition of its objects: an implementation written from it, the PQXDH specification
 (§2–§3), the Double Ratchet specification (§3.3, §7.1) and the Olm specification
 (`gitlab.matrix.org/matrix-org/olm`, `docs/olm.md`) interoperates with the library. All the
-formats stay 0.x until the M7 freeze; a change after it is a new suite id.
+formats are frozen at 1.0; a change is a new suite id.
 
 Suite `0x0004` is: PQXDH over X25519, SHA-256 and ML-KEM-1024; Ed25519 + X25519 identities;
 XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0.11.2 with the
@@ -520,8 +520,7 @@ things in it are lunecrypto's own and are defined here: the **member fingerprint
 envelopes** that persist a client and a group. Everything the protocol puts on the wire (key
 packages, Welcomes, commits, application messages) is a plain RFC 9420 `MLSMessage` with no
 lunecrypto header and no suite id, so any MLS implementation reads and writes it; this page does
-not version it. The two definitions below stay 0.x until the M7 freeze; a change after it is a
-new suite id.
+not version it. The two definitions below are frozen at 1.0; a change is a new suite id.
 
 The default cipher suite of a group is MLS `0x0003`
 (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
@@ -682,5 +681,5 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
 | `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
 
-M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout stays 0.x until the M7 freeze. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts are frozen at 1.0. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout is frozen at 1.0. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.

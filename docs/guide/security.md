@@ -65,7 +65,7 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   version is yanked (crates.io, queried per version on the same day).
 - **Newer releases.** crates.io's newest stable release of every crate in the table is the version
   in use (the two `hpke` rows are the 0.15.1 pin and vodozemac's 0.14.1). The only newer
-  versions are pre-releases of the MLS engine: `openmls` 0.10.0-rc.1 and `openmls_traits`
+  versions are release candidates of the MLS engine: `openmls` 0.10.0-rc.1 and `openmls_traits`
   0.7.0-rc.1, both published 2026-11-23. The 0.10.0 changelog (as tagged in the repository) lists no
   security fix that 0.9.2 lacks: its security entries (GHSA-p276-g3f3-wwgh, GHSA-94v4-rg25-x625,
   GHSA-gc79-23g3-8g52) are the ones already patched in 0.9.1 and 0.9.2. It also raises openmls's

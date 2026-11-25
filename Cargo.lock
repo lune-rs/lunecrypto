@@ -599,7 +599,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunecrypto"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-backend-rustcrypto"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -637,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-core"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto",
  "subtle",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-ffi"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto",
  "zeroize",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-mls"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-session"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-wasm"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "lunecrypto",

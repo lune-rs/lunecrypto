@@ -5,7 +5,9 @@ A wrapper over audited, stable cryptography crates — encryption (including
 end-to-end), native post-quantum cryptography, hashing and key derivation —
 with documentation designed to be read and used correctly by AI agents.
 
-Status: pre-release (0.x). In: AEAD (XChaCha20-Poly1305 by default, AES-256-GCM explicitly), hashes,
+Status: 1.0. The Rust, C, Go and JavaScript interfaces and every wire format are stable: later
+1.x versions only add, and a break needs a new major version. Minimum Rust version raises are
+minor releases. Nothing is published yet (no crates.io, Go proxy or npm release). In: AEAD (XChaCha20-Poly1305 by default, AES-256-GCM explicitly), hashes,
 HMAC-SHA-256, HKDF-SHA-256, Argon2id passwords, signatures (ML-DSA, Ed25519), key encapsulation
 (X-Wing by default, ML-KEM), **sealed boxes** (encrypt a message to a public key: HPKE with X-Wing)
 and **key exchange** (`kex`: HPKE with X-Wing and a caller context; neither side is authenticated).
