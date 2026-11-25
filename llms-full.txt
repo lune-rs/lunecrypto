@@ -1215,6 +1215,156 @@ The session cross-language file `goldens/session_cross_language_v1.txt` has the 
 Until M5 merges to `main` the two session goldens are unpublished: a confirmed defect in the
 producer may be corrected in place with the user's decision; after the merge, never.
 
+## MLS state envelopes and member fingerprints (suite `0x0005`)
+
+`lunecrypto::mls` (feature `mls`, milestone M6) runs RFC 9420 groups through openmls 0.9.2. Two
+things in it are lunecrypto's own and are defined here: the **member fingerprint** and the **state
+envelopes** that persist a client and a group. Everything the protocol puts on the wire (key
+packages, Welcomes, commits, application messages) is a plain RFC 9420 `MLSMessage` with no
+lunecrypto header and no suite id, so any MLS implementation reads and writes it; this page does
+not version it. The two definitions below stay 0.x until the M7 freeze; a change after it is a
+new suite id.
+
+The default cipher suite of a group is MLS `0x0003`
+(`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
+(`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
+and interoperate. Neither is post-quantum. Do not confuse the MLS code point (a protocol value)
+with lunecrypto's suite id `0x0005` (the envelope format below).
+
+Notation: `‖` is concatenation. Integers are big-endian.
+
+### Member fingerprint
+
+```
+member_fingerprint = SHA-256( "lunecrypto-mls-member-v1" ‖ u32(len identity) ‖ identity
+                              ‖ u16(0x0807) ‖ ed25519 public key (32) )
+```
+
+32 bytes. `identity` is the application identity of the member's Basic credential (1 to 1024 bytes
+for a client; the function itself accepts any length below 2³²); `0x0807` is the MLS signature
+scheme code of Ed25519; the key is the member's raw Ed25519 public key. Every trust decision of
+the API compares a fingerprint the caller learned out of band with this value in constant time:
+`TrustedKeyPackage::verify` before an add, `PendingJoin::accept` before a join (the inviter) and
+`Group::merge_staged` before an incoming commit that adds a member or changes one's credential or
+key. The fingerprint covers the identity and the signing key only, so it survives a new key
+package.
+
+`goldens/mls_v1.json` holds nine fingerprint cases (fixed identity and key patterns, and clients
+generated under `FixedRng` seeds), each with `identity`, `signature_key` and `fingerprint` in hex;
+`reference/mls_fingerprint_v1.py` (Python standard library only) recomputes every one from this
+definition alone.
+
+### Envelope (kinds `0x01` and `0x02`)
+
+Every envelope starts with the 4-byte header `0x01 ‖ 0x0005 ‖ kind`:
+
+| Kind | Object |
+|---|---|
+| `0x01` | client envelope |
+| `0x02` | group envelope |
+
+```
+envelope = header (4) ‖ AEAD box v1 (suite 0x0001, XChaCha20-Poly1305)
+box      = seal(key = the caller's aead::Key, plaintext = inner, caller aad = header)
+```
+
+The AEAD aad is `01 00 01 ‖ header` (box header, then the envelope header). `import` refuses a
+wrong key, any changed byte, an envelope of the other kind, and an inner layout that is not exactly
+the one below, always with the single error `Rejected`; the inner layout is parsed only after the
+box opens, and an envelope longer than a box around a maximal inner layout is refused before
+anything is read.
+
+```
+inner = inner_version u8 = 1 ‖ storage_version u16 = 1 ‖ signing seed (32, Ed25519)
+        ‖ identity_len u16 (1..=1024) ‖ identity
+        ‖ [group envelope only: group_id_len u16 ‖ group_id]
+        ‖ entry_count u32 ‖ entry*
+entry = table u8 ‖ key_len u32 ‖ key ‖ value_len u32 ‖ value
+```
+
+An entry is one record of the store behind openmls's storage trait (storage version 1, the
+`StorageProvider<1>` of openmls 0.9); `key` and `value` are openmls's own `serde_json` bytes.
+`table` is one of:
+
+| `table` | Records | `table` | Records |
+|---|---|---|---|
+| 1 | join config | 10 | message secrets |
+| 2 | own leaf nodes | 11 | resumption PSK |
+| 3 | queued proposal | 12 | own leaf index |
+| 4 | proposal queue refs | 13 | epoch secrets |
+| 5 | tree | 14 | signature key pair |
+| 6 | interim transcript hash | 15 | encryption key pair |
+| 7 | group context | 16 | epoch key pairs |
+| 8 | confirmation tag | 17 | key package |
+| 9 | group state | 18 | PSK |
+
+The form is canonical: entries are strictly increasing by `(table, key)`, keys compared as bytes,
+so `encode(decode(x)) = x`. A duplicate or out-of-order entry, an unknown table, a
+`storage_version` other than 1, a truncation, a trailing byte and any bound below are `Rejected`:
+
+| Bound | Value |
+|---|---|
+| inner layout | at most 32 MiB |
+| entries | at most 1 048 576 |
+| key | at most 64 KiB |
+| value | at most 16 MiB |
+| key packages in one client | at most 2048 |
+
+A client envelope holds the client's signing key, its identity and its unused key packages. A group
+envelope holds one group's state, its own copy of the signing key and credential, and the group id.
+A key package moves from the client to the group's store when a join succeeds (the client is
+exported again afterwards).
+
+**Export rules.** A group exports while its own outgoing commit is pending: the pending commit is
+part of the stored state, so an import can confirm it or discard it (`has_pending_commit`). It
+does not export while an incoming commit is staged (`InvalidParameter`): a staged commit is
+transient, and the previous export plus the same message from the delivery service is the recovery.
+The outgoing commit and Welcome bytes themselves are not stored.
+
+**Stored private keys.** The X25519 HPKE private keys in the entries are in the clamped form that
+the `hpke` crate (0.15) serializes. It differs from the unclamped private key RFC 9180 appendix A.1
+lists for the same `ikm`; the public key is the same, and either form opens a ciphertext sealed to
+it. Only public keys are exchanged with other implementations, and an envelope is read only by
+lunecrypto.
+
+### What a golden pins, and what it cannot
+
+openmls reads the clock and, on native targets, encrypts the nodes of an update path in parallel
+(rayon), each one a draw from the injected `Rng` in scheduler order. So, under a fixed `Rng`:
+
+- the group state carries a timestamp (`added_at`, in the message-secrets entry), so no two
+  exports are byte-equal;
+- a commit that carries an update path differs between runs on native targets, and so does
+  everything derived from it: later application messages, the epoch secrets, the confirmation tag
+  and the transcript hash;
+- a key package and its leaf node depend on the clock through their lifetime, which runs from one
+  hour before it was made for about 84 days.
+
+MLS bytes are therefore **compared by behaviour, never byte for byte**, between runs, and between
+native and wasm. No golden, vector line or test compares a commit, Welcome, key package,
+application message or envelope that a run produced.
+
+- **Deterministic goldens** (`goldens/mls_v1.json`): the member fingerprints, the two envelope
+  headers, and negative parser cases. A negative case names a fixture field and a mutation
+  (flip the format, suite or kind byte, flip a body byte, truncate, empty, add a trailing byte) and
+  the importer it goes to; the mutated bytes are not stored. Every one is `Rejected`, and each
+  envelope given to the importer of the other kind is too.
+- **A recorded fixture** (`goldens/mls_fixture_v1.json`): recorded once by
+  `write-goldens --record-mls-fixture`, which refuses when the file exists, and never regenerated.
+  It holds three clients and a three-member group (Alice creates it, adds Bob and Carol in one
+  commit, both join): the three client envelopes and the three group envelopes at epoch 1, an
+  application message from Alice and one from Carol with their plaintexts, and two commits made
+  from epoch 1: Carol's self-update (with her envelope while it was pending) and Alice's removal of
+  Carol (with her envelope while it was pending, and Bob's after he merged it), each with the epoch
+  authenticator every member reaches. It also holds the key package Bob left unused, which expires
+  and so is only ever mutated. Tests import every envelope and process every message and commit,
+  and the group continues from the restored state. The same file is imported by the wasm binding.
+- **The MLS cross-language file** (`goldens/mls_cross_language_v1.txt`) has the line format of
+  `cross_language_v1.txt` and the ops `mls_member_fingerprint`, `mls_key_package_info`,
+  `mls_group_process` and `rt_mls`; its header states each op's arguments and expectation. Every
+  MLS byte string in it comes from the fixture, and every `mls_key_package_info` line is a
+  refusal.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -1234,7 +1384,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
 | `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
 
-M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. Id `0x0005` is assigned to the MLS state envelopes of M6; the layout is written with the envelopes (a later M6 step) and stays 0.x until the M7 freeze. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts stay 0.x until the M7 freeze. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout stays 0.x until the M7 freeze. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.
 
 ---

@@ -1,0 +1,109 @@
+{
+  "format": "mls_v1",
+  "fingerprints": [
+    {
+      "id": "one-byte-identity-zero-key",
+      "source": "formula",
+      "seed": "",
+      "identity": "61",
+      "signature_key": "0000000000000000000000000000000000000000000000000000000000000000", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "09c6e5d72ce0a353081a76018c0f6ea549e4b90b06262b314a0236092eec3fcc"
+    },
+    {
+      "id": "alice-ff-key",
+      "source": "formula",
+      "seed": "",
+      "identity": "616c696365",
+      "signature_key": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "4b2af0807b369232539c4371cc8c90d2cd4b432a855bf0fd468f11e7f55d7d06"
+    },
+    {
+      "id": "empty-identity",
+      "source": "formula",
+      "seed": "",
+      "identity": "",
+      "signature_key": "01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979c", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "96bdb0440f0d9b4053533e7385ae03e29a56cbc16247be9254a6f89184361d05"
+    },
+    {
+      "id": "bob-pattern-key",
+      "source": "formula",
+      "seed": "",
+      "identity": "626f62",
+      "signature_key": "070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989da2", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "3e9260d4d053827b2f2d4942d5a1e57fead7da684dddff4e702992caac8355a5"
+    },
+    {
+      "id": "max-identity",
+      "source": "formula",
+      "seed": "",
+      "identity": "03080d12171c21262b30353a3f44494e53585d62676c71767b80858a8f94999ea3a8adb2b7bcc1c6cbd0d5dadfe4e9eef3f8fd02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989da2a7acb1b6bbc0c5cacfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979ca1a6abb0b5babfc4c9ced3d8dde2e7ecf1f6fb00050a0f14191e23282d32373c41464b50555a5f64696e73787d82878c91969ba0a5aaafb4b9bec3c8cdd2d7dce1e6ebf0f5faff04090e13181d22272c31363b40454a4f54595e63686d72777c81868b90959a9fa4a9aeb3b8bdc2c7ccd1d6dbe0e5eaeff4f9fe03080d12171c21262b30353a3f44494e53585d62676c71767b80858a8f94999ea3a8adb2b7bcc1c6cbd0d5dadfe4e9eef3f8fd02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989da2a7acb1b6bbc0c5cacfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979ca1a6abb0b5babfc4c9ced3d8dde2e7ecf1f6fb00050a0f14191e23282d32373c41464b50555a5f64696e73787d82878c91969ba0a5aaafb4b9bec3c8cdd2d7dce1e6ebf0f5faff04090e13181d22272c31363b40454a4f54595e63686d72777c81868b90959a9fa4a9aeb3b8bdc2c7ccd1d6dbe0e5eaeff4f9fe03080d12171c21262b30353a3f44494e53585d62676c71767b80858a8f94999ea3a8adb2b7bcc1c6cbd0d5dadfe4e9eef3f8fd02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989da2a7acb1b6bbc0c5cacfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979ca1a6abb0b5babfc4c9ced3d8dde2e7ecf1f6fb00050a0f14191e23282d32373c41464b50555a5f64696e73787d82878c91969ba0a5aaafb4b9bec3c8cdd2d7dce1e6ebf0f5faff04090e13181d22272c31363b40454a4f54595e63686d72777c81868b90959a9fa4a9aeb3b8bdc2c7ccd1d6dbe0e5eaeff4f9fe03080d12171c21262b30353a3f44494e53585d62676c71767b80858a8f94999ea3a8adb2b7bcc1c6cbd0d5dadfe4e9eef3f8fd02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989da2a7acb1b6bbc0c5cacfd4d9dee3e8edf2f7fc01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979ca1a6abb0b5babfc4c9ced3d8dde2e7ecf1f6fb00050a0f14191e23282d32373c41464b50555a5f64696e73787d82878c91969ba0a5aaafb4b9bec3c8cdd2d7dce1e6ebf0f5faff04090e13181d22272c31363b40454a4f54595e63686d72777c81868b90959a9fa4a9aeb3b8bdc2c7ccd1d6dbe0e5eaeff4f9fe",
+      "signature_key": "090e13181d22272c31363b40454a4f54595e63686d72777c81868b90959a9fa4", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "a3b1d28eba69cf04620c3ebe18b080b90b170ccc5de237ee6f859791aaf88a3d"
+    },
+    {
+      "id": "non-ascii-identity",
+      "source": "formula",
+      "seed": "",
+      "identity": "6361726f6c20c3a9e4b8ad",
+      "signature_key": "c8cdd2d7dce1e6ebf0f5faff04090e13181d22272c31363b40454a4f54595e63", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "f6e5a073806cc8debc557c82f8369cf1859daaa523009cda6d90dbfabf2bdc3d"
+    },
+    {
+      "id": "client-0",
+      "source": "client",
+      "seed": "d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8",
+      "identity": "616c696365",
+      "signature_key": "cbc43af420fe9d9129c3bb1895caa13f96dffaff054d9cf1ada3a8594d9e2624", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "7a2ec842f658f4c38385d6c264047077b3cc052eb8d230bdae7e922f562232b0"
+    },
+    {
+      "id": "client-1",
+      "source": "client",
+      "seed": "d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9",
+      "identity": "626f62",
+      "signature_key": "3e9cbdba5e208da8055eadff71198003b0cc7147e729befa1825f0ecbce49f25", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "59d4960a5e037174c9af97031353490296f9e9488bb11b6de2d982a71b9cae08"
+    },
+    {
+      "id": "client-2",
+      "source": "client",
+      "seed": "dadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadada",
+      "identity": "610062",
+      "signature_key": "0a0ee3654f3da62364aeeaf3be7cbac901ad20c84c59a39878927b15982c93c2", "signature_key_note": "public Ed25519 key of a test client, not a secret; gitleaks:allow",
+      "fingerprint": "707e414c2b0ab55a77351ca71d84e5c8cf86662c4abd69dbba28a0e3631d73d9"
+    }
+  ],
+  "headers": [
+    { "kind": "client", "header": "01000501" },
+    { "kind": "group", "header": "01000502" }
+  ],
+  "negatives": [
+    { "id": "alice_client_envelope-flip-format", "source": "alice_client_envelope", "mutation": "flip-format", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-flip-suite-high", "source": "alice_client_envelope", "mutation": "flip-suite-high", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-flip-suite-low", "source": "alice_client_envelope", "mutation": "flip-suite-low", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-flip-kind", "source": "alice_client_envelope", "mutation": "flip-kind", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-flip-body-first", "source": "alice_client_envelope", "mutation": "flip-body-first", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-flip-middle", "source": "alice_client_envelope", "mutation": "flip-middle", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-flip-last", "source": "alice_client_envelope", "mutation": "flip-last", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-truncate-1", "source": "alice_client_envelope", "mutation": "truncate-1", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-truncate-3", "source": "alice_client_envelope", "mutation": "truncate-3", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-truncate-header", "source": "alice_client_envelope", "mutation": "truncate-header", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-empty", "source": "alice_client_envelope", "mutation": "empty", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-trailing-byte", "source": "alice_client_envelope", "mutation": "trailing-byte", "import_as": "client", "expect": "ERR:1" },
+    { "id": "alice_client_envelope-as-group", "source": "alice_client_envelope", "mutation": "none", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-format", "source": "alice_group_envelope", "mutation": "flip-format", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-suite-high", "source": "alice_group_envelope", "mutation": "flip-suite-high", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-suite-low", "source": "alice_group_envelope", "mutation": "flip-suite-low", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-kind", "source": "alice_group_envelope", "mutation": "flip-kind", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-body-first", "source": "alice_group_envelope", "mutation": "flip-body-first", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-middle", "source": "alice_group_envelope", "mutation": "flip-middle", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-flip-last", "source": "alice_group_envelope", "mutation": "flip-last", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-truncate-1", "source": "alice_group_envelope", "mutation": "truncate-1", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-truncate-3", "source": "alice_group_envelope", "mutation": "truncate-3", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-truncate-header", "source": "alice_group_envelope", "mutation": "truncate-header", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-empty", "source": "alice_group_envelope", "mutation": "empty", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-trailing-byte", "source": "alice_group_envelope", "mutation": "trailing-byte", "import_as": "group", "expect": "ERR:1" },
+    { "id": "alice_group_envelope-as-client", "source": "alice_group_envelope", "mutation": "none", "import_as": "client", "expect": "ERR:1" }
+  ]
+}

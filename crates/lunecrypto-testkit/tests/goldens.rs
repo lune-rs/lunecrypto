@@ -1362,3 +1362,538 @@ mod session {
         Ok(())
     }
 }
+
+// ---- MLS v1 (M6) and the MLS fixture (D95 rev 2, D97) ---------------------------------------
+
+mod mls {
+    use std::path::Path;
+
+    use lunecrypto::mls::{Client, Group, Processed, member_fingerprint};
+    use lunecrypto::{Error, aead};
+    use lunecrypto_testkit::goldens::{self, MlsFile, MlsFixture};
+    use lunecrypto_testkit::rng::FixedRng;
+    use serde::Deserialize;
+
+    type TestResult = Result<(), String>;
+
+    fn hex_of(label: &str, text: &str) -> Result<Vec<u8>, String> {
+        hex::decode(text).map_err(|e| format!("{label}: {e}"))
+    }
+
+    fn load() -> Result<(String, MlsFile), String> {
+        let path = goldens::mls_path();
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = serde_json::from_str(&text).map_err(|e| format!("MLS goldens: {e}"))?;
+        Ok((text, file))
+    }
+
+    fn fixture() -> Result<MlsFixture, String> {
+        goldens::load_mls_fixture()
+    }
+
+    fn key_of(fixture: &MlsFixture) -> Result<aead::Key, String> {
+        aead::Key::try_from_slice(&hex_of("store_key", &fixture.store_key)?)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The fixture field `name` as bytes.
+    fn field(fixture: &MlsFixture, name: &str) -> Result<Vec<u8>, String> {
+        let value = match name {
+            "alice_client_envelope" => &fixture.alice_client_envelope,
+            "bob_client_envelope" => &fixture.bob_client_envelope,
+            "carol_client_envelope" => &fixture.carol_client_envelope,
+            "alice_group_envelope" => &fixture.alice_group_envelope,
+            "bob_group_envelope" => &fixture.bob_group_envelope,
+            "carol_group_envelope" => &fixture.carol_group_envelope,
+            "carol_group_envelope_pending_update" => &fixture.carol_group_envelope_pending_update,
+            "alice_group_envelope_pending_removal" => &fixture.alice_group_envelope_pending_removal,
+            "bob_group_envelope_after_removal" => &fixture.bob_group_envelope_after_removal,
+            "bob_key_package" => &fixture.bob_key_package,
+            other => return Err(format!("`{other}` is not a fixture field")),
+        };
+        hex_of(name, value)
+    }
+
+    /// D95 rev 2: the goldens file holds only deterministic producers, so the library writes it
+    /// byte for byte. (The fixture is an input here, never an output.)
+    #[test]
+    fn the_mls_file_is_what_the_library_writes() -> TestResult {
+        let (text, file) = load()?;
+        let regenerated = goldens::generate_mls().map_err(|e| e.to_string())?;
+        assert_eq!(
+            file, regenerated,
+            "the library no longer produces the MLS goldens (a format change, hard rule 9: bump the version)"
+        );
+        assert_eq!(goldens::mls_to_text(&regenerated)?, text);
+        let again = goldens::generate_mls().map_err(|e| e.to_string())?;
+        assert_eq!(goldens::mls_to_text(&again)?, text, "two runs differ");
+        assert_eq!(file.format, "mls_v1");
+        Ok(())
+    }
+
+    /// The independent reference (`reference/mls_fingerprint_v1.py`, standard library only)
+    /// recomputed every fingerprint and checked every header from the format text alone.
+    #[test]
+    fn the_python_reference_agrees_with_every_fingerprint_and_header() -> TestResult {
+        #[derive(Deserialize)]
+        struct Fingerprint {
+            id: String,
+            fingerprint: String,
+        }
+        #[derive(Deserialize)]
+        struct Header {
+            kind: String,
+            header: String,
+        }
+        #[derive(Deserialize)]
+        struct FixtureHeader {
+            field: String,
+            kind: String,
+            header: String,
+        }
+        #[derive(Deserialize)]
+        struct Reference {
+            format: String,
+            fingerprints_verified: Vec<Fingerprint>,
+            headers_verified: Vec<Header>,
+            fixture_headers_verified: Vec<FixtureHeader>,
+        }
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/mls_fingerprint_v1.out.json");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let reference: Reference =
+            serde_json::from_str(&text).map_err(|e| format!("reference: {e}"))?;
+        assert_eq!(reference.format, "mls_fingerprint_v1_reference");
+        let (_, file) = load()?;
+        let golden: Vec<(&str, &str)> = file
+            .fingerprints
+            .iter()
+            .map(|c| (c.id.as_str(), c.fingerprint.as_str()))
+            .collect();
+        let python: Vec<(&str, &str)> = reference
+            .fingerprints_verified
+            .iter()
+            .map(|c| (c.id.as_str(), c.fingerprint.as_str()))
+            .collect();
+        assert_eq!(
+            python, golden,
+            "Python verified exactly the golden fingerprints"
+        );
+        let golden: Vec<(&str, &str)> = file
+            .headers
+            .iter()
+            .map(|h| (h.kind.as_str(), h.header.as_str()))
+            .collect();
+        let python: Vec<(&str, &str)> = reference
+            .headers_verified
+            .iter()
+            .map(|h| (h.kind.as_str(), h.header.as_str()))
+            .collect();
+        assert_eq!(python, golden);
+        // Python checked the header of every fixture envelope: the same fields the Rust side
+        // lists, with the header of their kind.
+        let fixture = fixture()?;
+        for entry in &reference.fixture_headers_verified {
+            let bytes = field(&fixture, &entry.field)?;
+            assert_eq!(
+                hex::encode(bytes.get(..4).ok_or("short envelope")?),
+                entry.header
+            );
+            let kind = file
+                .headers
+                .iter()
+                .find(|h| h.kind == entry.kind)
+                .ok_or("unknown kind")?;
+            assert_eq!(kind.header, entry.header, "{}", entry.field);
+        }
+        assert_eq!(reference.fixture_headers_verified.len(), 9);
+        Ok(())
+    }
+
+    /// Every fingerprint case goes through the facade's own function, and a `client` case is
+    /// the client generated under its seed.
+    #[test]
+    fn every_fingerprint_case_agrees_with_the_facade() -> TestResult {
+        let (_, file) = load()?;
+        assert!(file.fingerprints.len() >= 9);
+        for case in &file.fingerprints {
+            let identity = hex_of("identity", &case.identity)?;
+            let key: [u8; 32] = hex_of("key", &case.signature_key)?
+                .as_slice()
+                .try_into()
+                .map_err(|_| "a public key is 32 bytes".to_string())?;
+            let want = hex::encode(member_fingerprint(&identity, &key).map_err(|e| e.to_string())?);
+            assert_eq!(want, case.fingerprint, "{}", case.id);
+            if case.source == "client" {
+                let seed: [u8; 32] = hex_of("seed", &case.seed)?
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "a seed is 32 bytes".to_string())?;
+                let mut rng = FixedRng::new(seed);
+                let client =
+                    Client::generate_with_rng(&mut rng, &identity).map_err(|e| e.to_string())?;
+                assert_eq!(
+                    hex::encode(client.fingerprint().map_err(|e| e.to_string())?),
+                    case.fingerprint,
+                    "{}",
+                    case.id
+                );
+            }
+        }
+        // A different identity, or a different key, is a different fingerprint.
+        let first = file.fingerprints.first().ok_or("no case")?;
+        let identity = hex_of("identity", &first.identity)?;
+        let key: [u8; 32] = hex_of("key", &first.signature_key)?
+            .as_slice()
+            .try_into()
+            .map_err(|_| "key".to_string())?;
+        let other_identity = [identity.clone(), vec![0]].concat();
+        let mut other_key = key;
+        other_key[0] ^= 1;
+        for fingerprint in [
+            member_fingerprint(&other_identity, &key),
+            member_fingerprint(&identity, &other_key),
+        ] {
+            assert_ne!(
+                hex::encode(fingerprint.map_err(|e| e.to_string())?),
+                first.fingerprint
+            );
+        }
+        Ok(())
+    }
+
+    /// The header of a fresh export is the golden's: `01 0005 <kind>`. Only the header is
+    /// compared, never the rest of an envelope.
+    #[test]
+    fn the_headers_are_the_goldens_and_fresh_exports_carry_them() -> TestResult {
+        let (_, file) = load()?;
+        let key = key_of(&fixture()?)?;
+        let mut rng = FixedRng::new([0x5a; 32]);
+        let client = Client::generate_with_rng(&mut rng, b"header").map_err(|e| e.to_string())?;
+        let group = Group::create_with_rng(&mut rng, &client).map_err(|e| e.to_string())?;
+        for (kind, envelope) in [
+            ("client", client.export_with_rng(&mut rng, &key)),
+            ("group", group.export_with_rng(&mut rng, &key)),
+        ] {
+            let envelope = envelope.map_err(|e| e.to_string())?;
+            let golden = file
+                .headers
+                .iter()
+                .find(|h| h.kind == kind)
+                .ok_or("no header")?;
+            assert_eq!(
+                hex::encode(envelope.get(..4).ok_or("short")?),
+                golden.header
+            );
+        }
+        assert_eq!(
+            file.headers
+                .iter()
+                .map(|h| h.header.as_str())
+                .collect::<Vec<_>>(),
+            ["01000501", "01000502"]
+        );
+        Ok(())
+    }
+
+    /// Every negative case names a mutation of recorded fixture bytes, and its importer
+    /// refuses the result with the single `Rejected`. The unmutated source is first imported
+    /// by its own importer: a refusal is a finding about the mutation, not about the file.
+    #[test]
+    fn every_mutated_fixture_envelope_is_rejected() -> TestResult {
+        let (_, file) = load()?;
+        let fixture = fixture()?;
+        let key = key_of(&fixture)?;
+        let import = |import_as: &str, bytes: &[u8]| -> Result<(), Error> {
+            match import_as {
+                "client" => Client::import(&key, bytes).map(|_| ()),
+                _ => Group::import(&key, bytes).map(|_| ()),
+            }
+        };
+        assert_eq!(
+            file.negatives.len(),
+            2 * (goldens::MLS_MUTATIONS.len() + 1),
+            "every mutation of both envelopes, and each envelope as the other kind"
+        );
+        for case in &file.negatives {
+            let source = field(&fixture, &case.source)?;
+            let own = if case.source.contains("client") {
+                "client"
+            } else {
+                "group"
+            };
+            assert_eq!(
+                import(own, &source),
+                Ok(()),
+                "{}: the source imports",
+                case.id
+            );
+            let bytes = if case.mutation == "none" {
+                source
+            } else {
+                goldens::mls_mutation(&source, &case.mutation)?
+            };
+            assert_eq!(case.expect, "ERR:1");
+            assert_eq!(
+                import(&case.import_as, &bytes),
+                Err(Error::Rejected),
+                "{}",
+                case.id
+            );
+        }
+        // Every mutation really changes the bytes (a no-op would pass the check above for
+        // the wrong reason).
+        let source = field(&fixture, "alice_group_envelope")?;
+        for name in goldens::MLS_MUTATIONS {
+            assert_ne!(goldens::mls_mutation(&source, name)?, source, "{name}");
+        }
+        assert!(goldens::mls_mutation(&source, "no-such-mutation").is_err());
+        // A wrong key is the same single error.
+        let other = aead::Key::try_from_slice(&[9u8; 32]).map_err(|e| e.to_string())?;
+        assert_eq!(
+            Group::import(&other, &source).map(|_| ()),
+            Err(Error::Rejected)
+        );
+        Ok(())
+    }
+
+    fn application(group: &mut Group, message: &[u8]) -> Result<Vec<u8>, Error> {
+        match group.process(message)? {
+            Processed::Application { plaintext, .. } => Ok(plaintext.expose_secret().to_vec()),
+            Processed::Proposal { .. } | Processed::Commit(_) => Err(Error::Rejected),
+        }
+    }
+
+    /// Processes and merges a commit that needs no verified fingerprints; returns whether it
+    /// removes this member.
+    fn merge(group: &mut Group, commit: &[u8]) -> Result<bool, Error> {
+        match group.process(commit)? {
+            Processed::Commit(view) => {
+                let removes_self = view.removes_self();
+                group.merge_staged(&[])?;
+                Ok(removes_self)
+            }
+            _ => Err(Error::Rejected),
+        }
+    }
+
+    fn lib<T>(result: Result<T, Error>) -> Result<T, String> {
+        result.map_err(|e| format!("{e:?}"))
+    }
+
+    /// D97: the fixture is checked by importing and processing only. It is never compared with
+    /// a fresh producer run: two runs differ (openmls's clock, rayon's order).
+    #[test]
+    #[allow(clippy::too_many_lines)] // one scenario over the recorded states
+    fn the_mls_fixture_imports_processes_and_continues() -> TestResult {
+        let f = fixture()?;
+        assert_eq!(f.format, "mls_fixture_v1");
+        assert_eq!(f.suite, 3);
+        let key = key_of(&f)?;
+        let group = |name: &str| -> Result<Group, String> {
+            Group::import(&key, &field(&f, name)?).map_err(|e| format!("{name}: {e:?}"))
+        };
+        let epoch1 = hex_of("epoch1", &f.epoch1_authenticator)?;
+        let fingerprints = [
+            &f.alice_fingerprint,
+            &f.bob_fingerprint,
+            &f.carol_fingerprint,
+        ]
+        .map(|text| hex_of("fingerprint", text));
+
+        // The client envelopes import, with the identities, fingerprints and key packages left.
+        for (name, identity, fingerprint, left) in [
+            (
+                "alice_client_envelope",
+                &f.alice_identity,
+                &f.alice_fingerprint,
+                0,
+            ),
+            (
+                "bob_client_envelope",
+                &f.bob_identity,
+                &f.bob_fingerprint,
+                f.bob_key_packages_left,
+            ),
+            (
+                "carol_client_envelope",
+                &f.carol_identity,
+                &f.carol_fingerprint,
+                f.carol_key_packages_left,
+            ),
+        ] {
+            let client =
+                Client::import(&key, &field(&f, name)?).map_err(|e| format!("{name}: {e:?}"))?;
+            assert_eq!(client.identity(), hex_of("identity", identity)?.as_slice());
+            assert_eq!(hex::encode(lib(client.fingerprint())?), *fingerprint);
+            assert_eq!(client.key_package_count(), left, "{name}");
+        }
+        assert_eq!((f.bob_key_packages_left, f.carol_key_packages_left), (1, 0));
+
+        // The three group envelopes: one group, epoch 1, three members, one authenticator.
+        let (mut alice, mut bob, mut carol) = (
+            group("alice_group_envelope")?,
+            group("bob_group_envelope")?,
+            group("carol_group_envelope")?,
+        );
+        for g in [&alice, &bob, &carol] {
+            assert_eq!(hex::encode(g.group_id()), f.group_id);
+            assert_eq!((g.epoch(), g.suite().id(), g.is_active()), (1, 3, true));
+            assert_eq!(g.epoch_authenticator(), epoch1);
+            assert!(!g.has_pending_commit() && !g.has_staged_commit());
+            let mut found: Vec<String> = lib(g.members())?
+                .iter()
+                .map(|m| hex::encode(m.fingerprint()))
+                .collect();
+            found.sort();
+            let mut want: Vec<String> = fingerprints
+                .iter()
+                .map(|r| r.clone().map(hex::encode))
+                .collect::<Result<_, _>>()?;
+            want.sort();
+            assert_eq!(found, want);
+        }
+        assert_eq!(carol.leaf_index(), f.carol_leaf_index);
+
+        // The recorded messages, read by the other members and refused by their sender.
+        let (alice_msg, alice_plain) = (
+            hex_of("alice message", &f.alice_message)?,
+            hex_of("alice plaintext", &f.alice_message_plaintext)?,
+        );
+        let (carol_msg, carol_plain) = (
+            hex_of("carol message", &f.carol_message)?,
+            hex_of("carol plaintext", &f.carol_message_plaintext)?,
+        );
+        assert_eq!(lib(application(&mut bob, &alice_msg))?, alice_plain);
+        assert_eq!(lib(application(&mut carol, &alice_msg))?, alice_plain);
+        assert_eq!(lib(application(&mut alice, &carol_msg))?, carol_plain);
+        let mut bob = group("bob_group_envelope")?;
+        assert_eq!(lib(application(&mut bob, &carol_msg))?, carol_plain);
+        let mut alice_again = group("alice_group_envelope")?;
+        assert_eq!(
+            application(&mut alice_again, &alice_msg),
+            Err(Error::Rejected)
+        );
+
+        // Branch A: Carol's update. Alice and Bob merge it; Carol, restored from her envelope
+        // with the commit pending, confirms it. All three reach one epoch and one authenticator.
+        let update = hex_of("update", &f.update_commit)?;
+        let update_auth = hex_of("update authenticator", &f.update_authenticator)?;
+        let (mut alice, mut bob) = (group("alice_group_envelope")?, group("bob_group_envelope")?);
+        assert!(!lib(merge(&mut alice, &update))?);
+        assert!(!lib(merge(&mut bob, &update))?);
+        let mut carol = group("carol_group_envelope_pending_update")?;
+        assert!(
+            carol.has_pending_commit(),
+            "the pending commit survives the export"
+        );
+        lib(carol.confirm_commit())?;
+        for g in [&alice, &bob, &carol] {
+            assert_eq!(
+                (g.epoch(), g.epoch_authenticator()),
+                (2, update_auth.clone())
+            );
+        }
+        // ... and the group continues, by messages both ways between restored members.
+        for (sender, receivers) in [(&mut carol, [&mut alice, &mut bob])] {
+            let message = lib(sender.encrypt(b"after the update"))?;
+            for r in receivers {
+                assert_eq!(lib(application(r, &message))?, b"after the update");
+            }
+        }
+        let message = lib(alice.encrypt(b"welcome back"))?;
+        assert_eq!(lib(application(&mut bob, &message))?, b"welcome back");
+        assert_eq!(lib(application(&mut carol, &message))?, b"welcome back");
+
+        // Branch B: Alice's removal of Carol, from the same epoch 1.
+        let removal = hex_of("removal", &f.remove_commit)?;
+        let removal_auth = hex_of("removal authenticator", &f.removal_authenticator)?;
+        let mut bob = group("bob_group_envelope")?;
+        assert!(!lib(merge(&mut bob, &removal))?);
+        assert_eq!(
+            (bob.epoch(), bob.epoch_authenticator()),
+            (2, removal_auth.clone())
+        );
+        let mut alice = group("alice_group_envelope_pending_removal")?;
+        assert!(alice.has_pending_commit());
+        lib(alice.confirm_commit())?;
+        assert_eq!(
+            (alice.epoch(), alice.epoch_authenticator()),
+            (2, removal_auth.clone())
+        );
+        assert_eq!(lib(alice.members())?.len(), 2);
+        // Bob's envelope exported after merging is the same state.
+        let mut after = group("bob_group_envelope_after_removal")?;
+        assert_eq!(
+            (after.epoch(), after.epoch_authenticator()),
+            (2, removal_auth)
+        );
+        // Carol learns she is out, from her epoch-1 envelope, or after discarding her own
+        // pending update that lost to the removal (D88 rev 1: discard, then process the winner).
+        let mut carol = group("carol_group_envelope")?;
+        assert!(lib(merge(&mut carol, &removal))?);
+        assert!(!carol.is_active());
+        let mut carol = group("carol_group_envelope_pending_update")?;
+        lib(carol.discard_commit())?;
+        assert!(lib(merge(&mut carol, &removal))?);
+        assert!(!carol.is_active());
+        // The restored members continue; Carol's old message and epoch-1 traffic do not read.
+        let message = lib(alice.encrypt(b"two members"))?;
+        assert_eq!(lib(application(&mut after, &message))?, b"two members");
+        assert_eq!(application(&mut after, &carol_msg), Err(Error::Rejected));
+        let mut after = group("bob_group_envelope_after_removal")?;
+        assert_eq!(application(&mut after, &alice_msg), Err(Error::Rejected));
+        Ok(())
+    }
+
+    /// The clock does not age the fixture: nothing it exercises reads a lifetime. A key package's
+    /// lifetime ends 84 days after the recording, so the fixture's key package is only ever
+    /// mutated, and every mutation is refused whether or not the original has expired.
+    #[test]
+    fn the_fixture_key_package_is_refused_in_every_mutation() -> TestResult {
+        let f = fixture()?;
+        let package = field(&f, "bob_key_package")?;
+        for name in goldens::MLS_MUTATIONS {
+            let bytes = goldens::mls_mutation(&package, name)?;
+            assert_ne!(bytes, package, "{name}");
+            assert_eq!(
+                lunecrypto::mls::parse_key_package(&bytes).map(|_| ()),
+                Err(Error::Rejected),
+                "{name}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The flag refuses to overwrite: it exits non-zero and leaves the file untouched.
+    #[test]
+    fn record_mls_fixture_refuses_an_existing_file() -> TestResult {
+        let path = goldens::mls_fixture_path();
+        assert!(Path::new(&path).exists(), "the fixture is committed");
+        let before = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_write-goldens"))
+            .arg("--record-mls-fixture")
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(
+            !output.status.success(),
+            "the flag overwrote an existing fixture"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("recorded once"),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(&path).map_err(|e| e.to_string())?, before);
+        // The flag takes no other argument.
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_write-goldens"))
+            .args(["--record-mls-fixture", "--record-ratchet-fixture"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(!output.status.success());
+        assert_eq!(std::fs::read(&path).map_err(|e| e.to_string())?, before);
+        Ok(())
+    }
+}

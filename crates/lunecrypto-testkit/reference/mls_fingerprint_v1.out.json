@@ -1,0 +1,98 @@
+{
+  "fingerprints_verified": [
+    {
+      "fingerprint": "09c6e5d72ce0a353081a76018c0f6ea549e4b90b06262b314a0236092eec3fcc",
+      "id": "one-byte-identity-zero-key"
+    },
+    {
+      "fingerprint": "4b2af0807b369232539c4371cc8c90d2cd4b432a855bf0fd468f11e7f55d7d06",
+      "id": "alice-ff-key"
+    },
+    {
+      "fingerprint": "96bdb0440f0d9b4053533e7385ae03e29a56cbc16247be9254a6f89184361d05",
+      "id": "empty-identity"
+    },
+    {
+      "fingerprint": "3e9260d4d053827b2f2d4942d5a1e57fead7da684dddff4e702992caac8355a5",
+      "id": "bob-pattern-key"
+    },
+    {
+      "fingerprint": "a3b1d28eba69cf04620c3ebe18b080b90b170ccc5de237ee6f859791aaf88a3d",
+      "id": "max-identity"
+    },
+    {
+      "fingerprint": "f6e5a073806cc8debc557c82f8369cf1859daaa523009cda6d90dbfabf2bdc3d",
+      "id": "non-ascii-identity"
+    },
+    {
+      "fingerprint": "7a2ec842f658f4c38385d6c264047077b3cc052eb8d230bdae7e922f562232b0",
+      "id": "client-0"
+    },
+    {
+      "fingerprint": "59d4960a5e037174c9af97031353490296f9e9488bb11b6de2d982a71b9cae08",
+      "id": "client-1"
+    },
+    {
+      "fingerprint": "707e414c2b0ab55a77351ca71d84e5c8cf86662c4abd69dbba28a0e3631d73d9",
+      "id": "client-2"
+    }
+  ],
+  "fixture_headers_verified": [
+    {
+      "field": "alice_client_envelope",
+      "header": "01000501",
+      "kind": "client"
+    },
+    {
+      "field": "alice_group_envelope",
+      "header": "01000502",
+      "kind": "group"
+    },
+    {
+      "field": "alice_group_envelope_pending_removal",
+      "header": "01000502",
+      "kind": "group"
+    },
+    {
+      "field": "bob_client_envelope",
+      "header": "01000501",
+      "kind": "client"
+    },
+    {
+      "field": "bob_group_envelope",
+      "header": "01000502",
+      "kind": "group"
+    },
+    {
+      "field": "bob_group_envelope_after_removal",
+      "header": "01000502",
+      "kind": "group"
+    },
+    {
+      "field": "carol_client_envelope",
+      "header": "01000501",
+      "kind": "client"
+    },
+    {
+      "field": "carol_group_envelope",
+      "header": "01000502",
+      "kind": "group"
+    },
+    {
+      "field": "carol_group_envelope_pending_update",
+      "header": "01000502",
+      "kind": "group"
+    }
+  ],
+  "format": "mls_fingerprint_v1_reference",
+  "headers_verified": [
+    {
+      "header": "01000501",
+      "kind": "client"
+    },
+    {
+      "header": "01000502",
+      "kind": "group"
+    }
+  ]
+}

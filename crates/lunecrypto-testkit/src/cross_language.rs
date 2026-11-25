@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use lunecrypto::kem::{self, mlkem768, mlkem1024, xwing};
+use lunecrypto::mls::{self, Processed};
 use lunecrypto::session::{
     Account, Bundle, IdentityKey, Session, identity_fingerprint, message_session_id,
 };
@@ -1826,4 +1827,359 @@ pub fn generate_session() -> Result<String, String> {
     session_fixture_family(&mut b, &fixture, first, &key)?;
     session_round_trips(&mut b);
     Ok(b.text_with(SESSION_HEADER))
+}
+
+// ---- The MLS file (D97 rev 2) ------------------------------------------------------------------
+
+/// Where the committed MLS file lives.
+#[must_use]
+pub fn mls_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/mls_cross_language_v1.txt")
+}
+
+/// The comment header of the MLS file. The line rules are those of `cross_language_v1.txt`;
+/// every runner reads this header as the specification of its dispatcher.
+const MLS_HEADER: &str = "\
+# lunecrypto MLS cross-language vectors, format v1 (D97). Frozen: a change of library behaviour
+# is a format change (hard rule 9); never regenerate this file to make a runner pass.
+# Written by `cargo run -p lunecrypto-testkit --bin write-cross-language` from the facade
+# (`lunecrypto::mls`), the committed goldens/mls_v1.json and the committed
+# goldens/mls_fixture_v1.json only.
+#
+# LINE RULES: the same as goldens/cross_language_v1.txt.
+#       <op> <case-id> <arg>... <expect>
+#   A byte argument is lowercase hex or '-' for no bytes; <expect> is lowercase hex, '-', OK or
+#   ERR:<decimal code>. A runner fails on an unknown op, a wrong token count, a mismatch, and
+#   when the number of cases it ran differs from the number of non-comment lines. Every ERR is
+#   ERR:1 (Rejected): the runner compares the code only.
+#
+# NO BYTE OF AN MLS OBJECT IS COMPARED. Key packages, Welcomes, commits, application messages
+# and envelopes depend on openmls's clock and, on native targets, on rayon's scheduling, so two
+# runs never produce equal bytes (D95 rev 2). Every MLS byte string in this file was recorded
+# once in goldens/mls_fixture_v1.json (or is a mutation of one) and is only ever read. The
+# fixture's key package is not given unmodified: its lifetime ends 84 days after it was
+# recorded, so only its mutations, which never parse, are lines.
+#
+# DETERMINISTIC OPS (the runner calls the function and compares)
+#   mls_member_fingerprint  <identity> <ed25519-public-key>  -> the 32-byte fingerprint
+#       (SHA-256 over \"lunecrypto-mls-member-v1\" || u32be(len identity) || identity ||
+#       u16be(0x0807) || key; the key has exactly 32 bytes; the identity is any bytes)
+#   mls_key_package_info  <key-package>  -> the 32-byte fingerprint of the key package's member
+#       (parse and validate the key package: wire format, both signatures, lifetime, version,
+#       suite, Basic credential with an Ed25519 key; ERR:1 for any failure)
+#   mls_group_process  <group-envelope> <store-key> <message>  -> plaintext or epoch authenticator
+#       (Group::import with the 32-byte store key, then Group::process of the message. An
+#       application message gives its plaintext. A commit is merged with no verified
+#       fingerprints, which a commit that adds a member or changes a key refuses, and gives
+#       the new epoch's authenticator (32 bytes). A proposal is ERR:1. Every failure,
+#       including an import failure, is ERR:1)
+#
+# ROUND TRIP (the runner draws every key and every random byte from its own OS generator; the
+# line names only the plaintext; expect is always OK, meaning: Alice creates a group, parses
+# Bob's and Carol's key packages, trusts each by its own fingerprint and adds both in one
+# commit; both join through the Welcome with Alice's fingerprint and see the same epoch
+# authenticator; each member sends three messages, built from the plaintext and a counter, and
+# the other two read them; a one-bit change of a message is refused with ERR:1; Alice removes
+# Carol, Bob merges the commit and Carol learns she is out; Bob updates his key and Alice
+# merges it; Alice's and Bob's groups and clients are exported under a fresh key and imported,
+# and the restored groups exchange one more message each way)
+#   rt_mls  <plaintext>
+";
+
+/// Every op of the MLS file, in the order the header lists them.
+pub const MLS_OPS: &[&str] = &[
+    "mls_member_fingerprint",
+    "mls_key_package_info",
+    "mls_group_process",
+    "rt_mls",
+];
+
+fn mls_group_process(envelope: &[u8], key: &[u8], message: &[u8]) -> Result<Vec<u8>, Error> {
+    let key = aead::Key::try_from_slice(key)?;
+    let mut group = mls::Group::import(&key, envelope)?;
+    match group.process(message)? {
+        Processed::Application { plaintext, .. } => Ok(plaintext.expose_secret().to_vec()),
+        Processed::Commit(_) => {
+            group.merge_staged(&[])?;
+            Ok(group.epoch_authenticator())
+        }
+        Processed::Proposal { .. } => Err(Error::Rejected),
+    }
+}
+
+/// The facade's answer for one line of the MLS file; see [`execute`].
+///
+/// # Errors
+///
+/// A message if the line is malformed or names an op that has no deterministic form
+/// (`rt_mls`).
+pub fn execute_mls(op: &str, args: &[String]) -> Result<String, String> {
+    let a = Args(args);
+    let outcome = match op {
+        "mls_member_fingerprint" => {
+            a.arity(op, 2)?;
+            let identity = a.bytes(0)?;
+            let key: [u8; 32] = a
+                .bytes(1)?
+                .as_slice()
+                .try_into()
+                .map_err(|_| format!("{op}: the public key is not 32 bytes"))?;
+            bytes_outcome(mls::member_fingerprint(&identity, &key).map(|f| f.to_vec()))
+        }
+        "mls_key_package_info" => {
+            a.arity(op, 1)?;
+            bytes_outcome(
+                mls::parse_key_package(&a.bytes(0)?).map(|info| info.fingerprint().to_vec()),
+            )
+        }
+        "mls_group_process" => {
+            a.arity(op, 3)?;
+            bytes_outcome(mls_group_process(&a.bytes(0)?, &a.bytes(1)?, &a.bytes(2)?))
+        }
+        other => return Err(format!("`{other}` has no deterministic form")),
+    };
+    Ok(outcome)
+}
+
+impl Builder {
+    /// Adds an MLS-file case; the expectation is the facade's answer.
+    fn add_mls(&mut self, op: &str, id: &str, args: &[&[u8]]) -> Result<String, String> {
+        let tokens: Vec<String> = args.iter().map(|a| hx(a)).collect();
+        let expect = execute_mls(op, &tokens).map_err(|e| format!("{op} {id}: {e}"))?;
+        self.cases.push(Case {
+            op: op.to_string(),
+            id: id.to_string(),
+            args: tokens,
+            expect: expect.clone(),
+        });
+        Ok(expect)
+    }
+
+    fn mls_expecting(
+        &mut self,
+        op: &str,
+        id: &str,
+        args: &[&[u8]],
+        want: &[u8],
+    ) -> Result<(), String> {
+        let expect = self.add_mls(op, id, args)?;
+        if expect == hx(want) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{op} {id}: the facade disagrees with the recorded value"
+            ))
+        }
+    }
+
+    fn mls_err(&mut self, op: &str, id: &str, args: &[&[u8]]) -> Result<(), String> {
+        let expect = self.add_mls(op, id, args)?;
+        if expect == "ERR:1" {
+            Ok(())
+        } else {
+            Err(format!(
+                "{op} {id}: expected ERR:1, the facade said {expect}"
+            ))
+        }
+    }
+}
+
+/// The ways a recorded message, key package or envelope is mutated into a refused one. Each
+/// name is applied by [`goldens::mls_mutation`].
+const MLS_LINE_MUTATIONS: &[&str] = &[
+    "flip-format",
+    "flip-body-first",
+    "flip-middle",
+    "flip-last",
+    "truncate-1",
+    "truncate-header",
+    "empty",
+    "trailing-byte",
+];
+
+#[allow(clippy::too_many_lines)] // one flat list of cases, by design
+fn mls_family(b: &mut Builder, fixture: &goldens::MlsFixture) -> Result<(), String> {
+    let goldens_file = lib(goldens::generate_mls())?;
+    let h = |name: &str, text: &str| unhex(text).map_err(|e| format!("fixture {name}: {e}"));
+    let mutated = |bytes: &[u8], name: &str| goldens::mls_mutation(bytes, name);
+    let key = h("store key", &fixture.store_key)?;
+
+    for case in &goldens_file.fingerprints {
+        let (identity, signature_key, fingerprint) = (
+            unhex(&case.identity)?,
+            unhex(&case.signature_key)?,
+            unhex(&case.fingerprint)?,
+        );
+        b.mls_expecting(
+            "mls_member_fingerprint",
+            &case.id,
+            &[&identity, &signature_key],
+            &fingerprint,
+        )?;
+    }
+
+    // The unused key package of the fixture, in mutations only (it expires).
+    let key_package = h("bob key package", &fixture.bob_key_package)?;
+    for name in MLS_LINE_MUTATIONS {
+        b.mls_err(
+            "mls_key_package_info",
+            &format!("fixture-key-package-{name}"),
+            &[&mutated(&key_package, name)?],
+        )?;
+    }
+
+    let (alice_env, bob_env, carol_env) = (
+        h("alice envelope", &fixture.alice_group_envelope)?,
+        h("bob envelope", &fixture.bob_group_envelope)?,
+        h("carol envelope", &fixture.carol_group_envelope)?,
+    );
+    let (alice_msg, alice_plain) = (
+        h("alice message", &fixture.alice_message)?,
+        h("alice plaintext", &fixture.alice_message_plaintext)?,
+    );
+    let (carol_msg, carol_plain) = (
+        h("carol message", &fixture.carol_message)?,
+        h("carol plaintext", &fixture.carol_message_plaintext)?,
+    );
+    let (update, update_auth) = (
+        h("update commit", &fixture.update_commit)?,
+        h("update authenticator", &fixture.update_authenticator)?,
+    );
+    let (removal, removal_auth) = (
+        h("remove commit", &fixture.remove_commit)?,
+        h("removal authenticator", &fixture.removal_authenticator)?,
+    );
+    let bob_after_removal = h(
+        "bob after removal",
+        &fixture.bob_group_envelope_after_removal,
+    )?;
+    let process = "mls_group_process";
+
+    // Application messages of epoch 1, read by every other member.
+    b.mls_expecting(
+        process,
+        "fixture-alice-message-on-bob",
+        &[&bob_env, &key, &alice_msg],
+        &alice_plain,
+    )?;
+    b.mls_expecting(
+        process,
+        "fixture-alice-message-on-carol",
+        &[&carol_env, &key, &alice_msg],
+        &alice_plain,
+    )?;
+    b.mls_expecting(
+        process,
+        "fixture-carol-message-on-alice",
+        &[&alice_env, &key, &carol_msg],
+        &carol_plain,
+    )?;
+    b.mls_expecting(
+        process,
+        "fixture-carol-message-on-bob",
+        &[&bob_env, &key, &carol_msg],
+        &carol_plain,
+    )?;
+    // Two commits made from epoch 1: each member who merges one reaches the recorded epoch.
+    b.mls_expecting(
+        process,
+        "fixture-update-on-bob",
+        &[&bob_env, &key, &update],
+        &update_auth,
+    )?;
+    b.mls_expecting(
+        process,
+        "fixture-update-on-alice",
+        &[&alice_env, &key, &update],
+        &update_auth,
+    )?;
+    b.mls_expecting(
+        process,
+        "fixture-removal-on-bob",
+        &[&bob_env, &key, &removal],
+        &removal_auth,
+    )?;
+
+    // Refused: a member's own message, a changed message, the wrong envelope, key or epoch.
+    b.mls_err(
+        process,
+        "fixture-own-message",
+        &[&alice_env, &key, &alice_msg],
+    )?;
+    for name in MLS_LINE_MUTATIONS {
+        b.mls_err(
+            process,
+            &format!("fixture-alice-message-{name}"),
+            &[&bob_env, &key, &mutated(&alice_msg, name)?],
+        )?;
+    }
+    for name in ["flip-last", "truncate-1", "empty"] {
+        b.mls_err(
+            process,
+            &format!("fixture-update-{name}"),
+            &[&bob_env, &key, &mutated(&update, name)?],
+        )?;
+    }
+    let wrong_key = goldens::mls_mutation(&key, "flip-last")?;
+    b.mls_err(
+        process,
+        "fixture-wrong-store-key",
+        &[&bob_env, &wrong_key, &alice_msg],
+    )?;
+    for name in [
+        "empty",
+        "truncate-header",
+        "flip-kind",
+        "flip-last",
+        "trailing-byte",
+    ] {
+        b.mls_err(
+            process,
+            &format!("fixture-envelope-{name}"),
+            &[&mutated(&bob_env, name)?, &key, &alice_msg],
+        )?;
+    }
+    let client_env = h("alice client envelope", &fixture.alice_client_envelope)?;
+    b.mls_err(
+        process,
+        "fixture-client-envelope-as-group",
+        &[&client_env, &key, &alice_msg],
+    )?;
+    // After the removal commit Bob is in epoch 2: epoch-1 messages, including every message of
+    // the removed member, and a second copy of the commit, are refused.
+    b.mls_err(
+        process,
+        "fixture-removed-member-message",
+        &[&bob_after_removal, &key, &carol_msg],
+    )?;
+    b.mls_err(
+        process,
+        "fixture-epoch-1-message-at-epoch-2",
+        &[&bob_after_removal, &key, &alice_msg],
+    )?;
+    b.mls_err(
+        process,
+        "fixture-update-at-epoch-2",
+        &[&bob_after_removal, &key, &update],
+    )?;
+    Ok(())
+}
+
+fn mls_round_trips(b: &mut Builder) {
+    b.add_rt("rt_mls", "pt1", &[b"x"]);
+    b.add_rt("rt_mls", "pt1000", &[&fill(1000, 17)]);
+}
+
+/// The whole MLS file text, produced by the library from the committed goldens and fixture.
+///
+/// # Errors
+///
+/// A message if the library fails on an input it must accept, if a positive case does not
+/// give the recorded result, or if the MLS fixture is missing.
+pub fn generate_mls() -> Result<String, String> {
+    let fixture = goldens::load_mls_fixture()?;
+    let mut b = Builder::default();
+    mls_family(&mut b, &fixture)?;
+    mls_round_trips(&mut b);
+    Ok(b.text_with(MLS_HEADER))
 }
