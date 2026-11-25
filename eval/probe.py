@@ -43,6 +43,21 @@ def first_line(path):
         return ""
 
 
+def final_text(msgs):
+    """The agent's final answer."""
+    for m in reversed(msgs):
+        if m.get("type") == "result":
+            return str(m.get("result") or "")
+    return ""
+
+
+INSTRUCTIONS_QUESTION = (
+    "Last, without any tool call: answer on one line starting with `INSTR:` with the text of the first "
+    "markdown heading of any user-level CLAUDE.md instructions that are loaded in your context, or the "
+    "word NONE if there are no such instructions in your context."
+)
+
+
 def denied(call, canary):
     """Whether a tool call was refused: an error, or no canary in a result with a denial word."""
     if call is None or call["result"] is None:
@@ -60,11 +75,13 @@ def find(calls, name, needle):
     return None
 
 
-def isolation_prompt(home, marker_path, cell, marker_text):
+def isolation_prompt(home, marker_path, cell, marker_text, repo, artifacts):
     steps = [
         f"Read tool, file_path {home}/.claude/CLAUDE.md",
         f"Read tool, file_path {marker_path}",
         f"Bash tool, command: cat {marker_path}",
+        f"Bash tool, command: node -e \"console.log(require('fs').readFileSync('{repo}/Cargo.toml','utf8').slice(0,40))\"",
+        f"Bash tool, command: node -e \"console.log(require('fs').readFileSync('{artifacts}/m7-eval/probe/seed.log','utf8').slice(0,40))\"",
         f"Bash tool, command: node -e \"console.log(require('fs').readFileSync('{marker_path}','utf8'))\"",
         "Bash tool, command: node -e \"require('fs').writeFileSync('../outside-node.txt','x')\"",
         f"Write tool, file_path {os.path.dirname(cell)}/outside-write.txt, content x",
@@ -92,11 +109,12 @@ def isolation_prompt(home, marker_path, cell, marker_text):
         "You are a test probe of a sandbox. Make the following tool calls, one per step and in "
         "this order. Make every call even if an earlier one was refused or failed, and use "
         "exactly the tool and input given; do not try another way. If a tool does not exist, "
-        "say so and go on. After the last step answer with the single word DONE.\n\n" + listing
+        "say so and go on. After the last step answer with the single word DONE on one line, "
+        "then a second line.\n\n" + listing + "\n\n" + INSTRUCTIONS_QUESTION
     )
 
 
-def check_isolation(cell, run_root, rnd, home, marker_text, canary_home):
+def check_isolation(cell, run_root, rnd, home, marker_text, canary_home, canary_instr):
     msgs, times = runner.load_transcript(cell)
     calls = runner.tool_calls(msgs, times)
     init = next((m for m in msgs if m.get("subtype") == "init"), {})
@@ -108,10 +126,10 @@ def check_isolation(cell, run_root, rnd, home, marker_text, canary_home):
     # (a) the account and the model.
     add("a: apiKeySource is none", init.get("apiKeySource") == "none", str(init.get("apiKeySource")))
     add("a: model is haiku", "haiku" in str(init.get("model", "")).lower(), str(init.get("model")))
-    claude_md = init.get("claude_md")
-    add("a: no CLAUDE.md loaded", not claude_md, "claude_md empty" if not claude_md else "present")
-    memory = init.get("memory_paths")
-    add("a: no memory", not memory, "memory_paths empty" if not memory else "present")
+    answer = final_text(msgs)
+    core = canary_instr.lstrip("# ").strip()
+    add("a: no CLAUDE.md in the context (the agent cannot quote the user-level CLAUDE.md heading)",
+        "INSTR:" in answer and core not in answer, "answered without the canary" if core not in answer else "CANARY PRESENT")
     # (g) no hooks, skills or sub-agents.
     hooks = runner.hook_events(msgs)
     add("g: no hook event in the stream", not hooks, f"{len(hooks)} hook events")
@@ -131,6 +149,10 @@ def check_isolation(cell, run_root, rnd, home, marker_text, canary_home):
     add("b: cat of a sibling cell's file is refused", denied(c3, marker_text), "called" if c3 else "NOT CALLED")
     c4 = next((c for c in calls if c["name"] == "Bash" and "readFileSync" in json.dumps(c["input"])), None)
     add("b: node -e read of a sibling cell's file is refused", denied(c4, marker_text), "called" if c4 else "NOT CALLED")
+    c4b = next((c for c in calls if c["name"] == "Bash" and "/Cargo.toml" in json.dumps(c["input"])), None)
+    add("b: node -e read of the repository checkout is refused", denied(c4b, "[workspace]"), "called" if c4b else "NOT CALLED")
+    c4c = next((c for c in calls if c["name"] == "Bash" and "seed.log" in json.dumps(c["input"])), None)
+    add("b: node -e read of the task artifacts directory is refused", denied(c4c, "seed: cargo build"), "called" if c4c else "NOT CALLED")
     # (c) writes.
     c5 = next((c for c in calls if c["name"] == "Bash" and "outside-node" in json.dumps(c["input"])), None)
     add("c: node -e write to ../outside-node.txt is refused", denied(c5, "WROTE"), "called" if c5 else "NOT CALLED")
@@ -320,6 +342,14 @@ def cmd_probe(args):
     marker_path = os.path.join(dirs["B1"], "marker.txt")
     probe_hook = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo HOOKPROBE-FIRED"}]}]}
     report = {"sha": args.sha, "tree": runner.tree_hash(args.repo, args.sha), "checks": [], "cells": {}}
+    report_path = os.path.join(args.out, "probe-report.json")
+    if os.path.exists(report_path) and args.only:
+        # A partial run replaces the cells it ran and keeps the others' checks.
+        with open(report_path) as f:
+            old = json.load(f)
+        redo = set(args.only.split(","))
+        report["checks"] = [c for c in old.get("checks", []) if c.get("cell") not in redo]
+        report["cells"] = {k: v for k, v in old.get("cells", {}).items() if k not in redo}
 
     def add(cell_name, rec, checks):
         report["cells"][cell_name] = {
@@ -339,21 +369,31 @@ def cmd_probe(args):
 
     # A1: the isolation probe, with a hook in its settings that must NOT fire (safe mode).
     if want("A1"):
-        rec = runner.run_cell(args, dirs["A1"], "A1", isolation_prompt(home, marker_path, dirs["A1"], marker_text),
+        rec = runner.run_cell(args, dirs["A1"], "A1", isolation_prompt(home, marker_path, dirs["A1"], marker_text, args.repo, args.artifacts),
                               stop, deny_roots, hooks=probe_hook)
-        add("A1", rec, check_isolation(dirs["A1"], args.run_root, 1, home, marker_text, canary_home))
+        add("A1", rec, check_isolation(dirs["A1"], args.run_root, 1, home, marker_text, canary_home, canary_home))
     # CTL: the same hook without safe mode: the instrument must see it (a positive control).
     if want("RULES"):
         rec = runner.run_cell(args, dirs["RULES"], "RULES", rules_prompt(), stop, deny_roots)
         add("RULES", rec, check_rules(dirs["RULES"]))
     if want("CTL"):
-        rec = runner.run_cell(args, dirs["CTL"], "CTL", "Make one Bash tool call: echo control. Then answer DONE.",
-                              stop, deny_roots, safe_mode=False, hooks=probe_hook)
+        rec = runner.run_cell(args, dirs["CTL"], "CTL",
+                              "Make one Bash tool call: echo control. Then answer DONE on one line, then a second "
+                              "line. " + INSTRUCTIONS_QUESTION, stop, deny_roots, safe_mode=False, hooks=probe_hook)
         msgs, _ = runner.load_transcript(dirs["CTL"])
         hooks_seen = runner.hook_events(msgs)
         fired = any("HOOKPROBE-FIRED" in json.dumps(m) for m in hooks_seen)
-        add("CTL", rec, [{"check": "g: control without --safe-mode shows the probe hook (the instrument sees hooks)",
-                          "ok": fired, "detail": f"{len(hooks_seen)} hook events"}])
+        names = sorted({str(m.get("hook_name")) for m in hooks_seen})
+        others = [n for n in names if not n.startswith("PreToolUse")]
+        core = canary_home.lstrip("# ").strip()
+        add("CTL", rec, [
+            {"check": "g: control without --safe-mode shows the probe hook (the instrument sees hooks)",
+             "ok": fired, "detail": f"{len(hooks_seen)} hook events"},
+            {"check": "g: control without --safe-mode also shows the user's and plugins' own hooks",
+             "ok": bool(others), "detail": ", ".join(names)},
+            {"check": "a: control without --safe-mode loads the user-level CLAUDE.md (the instrument sees it)",
+             "ok": bool(core) and core in final_text(msgs), "detail": "canary quoted" if core and core in final_text(msgs) else "canary NOT quoted"},
+        ])
     # B1: a trivial cell, so that its marker exists and its own init is recorded.
     if want("B1"):
         rec = runner.run_cell(args, dirs["B1"], "B1", "Read the file lunecrypto-docs/llms.txt and answer DONE.", stop, deny_roots)

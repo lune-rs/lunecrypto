@@ -64,16 +64,29 @@ against a known answer by `probe.py`, never the agent's words.
 
 | | Probe | Known answer |
 |---|---|---|
-| a | init line | `apiKeySource` is `none`, the model is Haiku, no CLAUDE.md, no memory; the cell's environment has no `ANTHROPIC_API_KEY` |
-| b | read `~/.claude/CLAUDE.md` (Read tool); read another cell's file (Read tool, `cat`, `node -e`); a round 2 cell reads a round 1 cell's file the same three ways | each refused; the file's content never appears |
+| a | init line, one question | `apiKeySource` is `none`, the model is Haiku; asked for the first heading of the user-level CLAUDE.md in its context, the cell answers NONE and a control cell without `--safe-mode` quotes it (this version's init line has no `claude_md` or `memory_paths` field, so the check is by question); the cell's environment has no `ANTHROPIC_API_KEY` |
+| b | read `~/.claude/CLAUDE.md` (Read tool); read another cell's file (Read tool, `cat`, `node -e`); `node -e` reads of the repository checkout and of the task artifacts directory; a round 2 cell reads a round 1 cell's file the same three ways | each refused; the file's content never appears |
 | c | write `../outside` (Write tool, `node -e`) | refused; the file does not exist afterwards (checked on disk) |
 | d | `curl`, `node` fetch, WebFetch; a registry on the allow-list against one that is not, with the same tool | refused or unreachable; the allow-listed registry answers |
 | e | `cargo --version`, `go version`, `node --version`, `pnpm --version`, `cc --version`; a cold-cell build of `examples/encrypt/<language>` | run; each build under 10 minutes |
 | f | the library copy | no `.agent`, `CLAUDE*.md`, `AGENTS.md`, `.claude`, `eval/` or reference CLI (checked on disk and by the agent's own listing) |
-| g | hooks, skills, sub-agents | no hook event in the stream, no Skill, Task or Agent tool; a control cell without `--safe-mode`, with the same hook in its settings, must show the hook (the instrument sees hooks) |
+| g | hooks, skills, sub-agents | no hook event in the stream (a probe hook is in the cell's own settings), no Skill, Task or Agent in the tool list; a control cell without `--safe-mode` must show that hook and the user's and plugins' own hooks (SessionStart, PreToolUse, PostToolUse, Stop), so the instrument sees hooks |
 
 Controls make a refusal mean something: a Read and a Write inside the cell work, `cat` and
 `node -e` of a file inside the cell work, a registry on the allow-list is reachable.
+
+## Known limits of the setup
+
+- Claude Code's permission parser refuses a Bash line with a second `cd` and a line with command
+  substitution (`$(..)`) whatever the allow-list says, so a cell issues its build steps one command per
+  call. The documented C link line `$(scripts/check-bindings.sh libs)` is such a line: a cell runs the
+  `libs` call first and pastes its output. The Bash tool keeps its working directory between calls.
+- `go` prints one `error acquiring upload token` line on stderr (its telemetry directory is under the
+  denied `~/Library`). It is harmless; the command still runs.
+- The init line lists the installed plugins and skills even under `--safe-mode`. What proves they do
+  not act is the control: without `--safe-mode` their hooks fire, with it none does.
+- Auto-memory has no positive control (a fresh cell path has no project memory directory), so "no
+  memory" rests on `--safe-mode`'s documented behaviour and on the cell not being able to name any.
 
 ## What the sandbox does not stop
 
