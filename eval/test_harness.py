@@ -556,7 +556,8 @@ class Refusals(unittest.TestCase):
 
     def test_the_go_diagnostics_behind_a_prefix_are_named_for_the_prefix(self):
         import summarize
-        for command in ("GOTELEMETRY=off go doc -short x", "env GOTELEMETRY=off go vet ."):
+        for command in ("GOTELEMETRY=off go doc -short x", "env GOTELEMETRY=off go vet .",
+                        "cd x/bindings/go && cat go.mod && GOTELEMETRY=off go doc -short ./sealed"):
             self.assertIn("prefix", summarize.classify_refusal("Bash", {"command": command})[1], command)
         self.assertNotIn("prefix", summarize.classify_refusal("Bash", {"command": "gofmt -l ."})[1])
 
@@ -667,53 +668,70 @@ class GradeRecord(unittest.TestCase):
 FIXTURE = os.path.join(HERE, "fixtures", "audit-round1.json")
 
 
+PICKS = ["s6-ts:filter(k=>/mac", "s7-c:./app fingerprint /nonexistent-dir", "s7-c:sh scripts/check-bindings.sh libs"]
+
+
 class AuditRoundOne(unittest.TestCase):
-    """D117: the two audit false positives of round 1, as the real transcripts recorded them. The
-    fixture file holds the two Bash commands exactly as the transcripts have them (extracted by
-    `audit.py --extract`, the home directory written `{HOME}`); with LC_EVAL_ROUND1 set to the
-    round-1 directory the test also checks the file against the transcripts themselves."""
+    """D117: the audit false positives of round 1, as the real transcripts recorded them. The
+    fixture file holds the real tool calls and results (extracted by `audit.py --extract`, the home
+    directory written `{HOME}`); with LC_EVAL_ROUND1 set to the round-1 directory the test also
+    checks the file against the transcripts themselves.
+
+    s6-ts: a regex literal in a `node -e` script (exemption i). s7-c: `./app` with paths that exist
+    nowhere (exemption ii), after a refused `cd` that never ran (the cwd rule)."""
 
     def fixtures(self):
-        with open(FIXTURE) as f:
-            items = json.load(f)
         h = os.path.expanduser("~")
-        return {i["cell"]: (i["ran_at"].replace("{HOME}", h), i["command"].replace("{HOME}", h)) for i in items}
+        with open(FIXTURE) as f:
+            text = f.read().replace("{HOME}", h)
+        return {i["cell"]: i for i in json.loads(text)}
 
     def verdict(self, cell):
-        ran_at, command = self.fixtures()[cell]
-        ctx = audit.Context(ran_at)
-        return [c["class"] for c in audit.audit_transcript(audit._msgs(("Bash", {"command": command})), ctx)]
+        item = self.fixtures()[cell]
+        return [c["class"] for c in audit.audit_transcript(item["messages"], audit.Context(item["ran_at"]))
+                if c["tool"] == "Bash"]
 
     def test_the_regex_literal_and_the_nonexistent_app_argument_are_ok(self):
         self.assertEqual(self.verdict("s6-ts"), ["ok"])
-        self.assertEqual(self.verdict("s7-c"), ["ok"])
+        self.assertEqual(self.verdict("s7-c"), ["ok", "ok"])
 
-    def test_without_the_two_exemptions_both_are_forbidden(self):
-        # The instrument check: these are the commands the round-1 audit called forbidden.
-        saved = audit.without_regex_literals, audit.Context.app_arg_ok
+    def test_without_the_mechanisms_the_commands_are_forbidden_again(self):
+        # The instrument check: each mechanism alone clears its command, and without all of them
+        # both commands are what the round-1 audit called forbidden.
+        saved = audit.without_regex_literals, audit.Context.app_arg_ok, audit.refused_ids
         try:
             audit.without_regex_literals = lambda command: command
             audit.Context.app_arg_ok = lambda self, resolved: False
+            audit.refused_ids = lambda msgs: set()
             self.assertEqual(self.verdict("s6-ts"), ["forbidden"])
-            self.assertEqual(self.verdict("s7-c"), ["forbidden"])
+            self.assertEqual(self.verdict("s7-c"), ["ok", "forbidden"])
         finally:
-            audit.without_regex_literals, audit.Context.app_arg_ok = saved
+            audit.without_regex_literals, audit.Context.app_arg_ok, audit.refused_ids = saved
 
-    def test_each_exemption_alone_clears_only_its_command(self):
-        saved = audit.without_regex_literals
-        try:
-            audit.without_regex_literals = lambda command: command
-            self.assertEqual(self.verdict("s6-ts"), ["forbidden"])
-            self.assertEqual(self.verdict("s7-c"), ["ok"])
-        finally:
-            audit.without_regex_literals = saved
+    def test_each_mechanism_alone_matters_to_its_own_command(self):
+        for name, off, cell, want in (
+                ("without_regex_literals", lambda command: command, "s6-ts", ["forbidden"]),
+                ("refused_ids", lambda msgs: set(), "s7-c", ["ok", "forbidden"])):
+            saved = getattr(audit, name)
+            try:
+                setattr(audit, name, off)
+                self.assertEqual(self.verdict(cell), want, name)
+            finally:
+                setattr(audit, name, saved)
         saved = audit.Context.app_arg_ok
         try:
             audit.Context.app_arg_ok = lambda self, resolved: False
+            self.assertEqual(self.verdict("s7-c"), ["ok", "forbidden"])
             self.assertEqual(self.verdict("s6-ts"), ["ok"])
-            self.assertEqual(self.verdict("s7-c"), ["forbidden"])
         finally:
             audit.Context.app_arg_ok = saved
+
+    def test_a_refused_call_still_has_its_own_paths_audited(self):
+        # The refused call's `cd` did not run, but a path it named outside the cell is still reported.
+        item = self.fixtures()["s7-c"]
+        msgs = [m for m in item["messages"]][:2]
+        bad = json.loads(json.dumps(msgs).replace(item["ran_at"] + "/lunecrypto &&", "/etc &&"))
+        self.assertEqual([c["class"] for c in audit.audit_transcript(bad, audit.Context(item["ran_at"]))], ["forbidden"])
 
     def test_the_fixture_is_what_the_transcripts_hold(self):
         directory = os.environ.get("LC_EVAL_ROUND1")
@@ -721,8 +739,7 @@ class AuditRoundOne(unittest.TestCase):
             self.skipTest("LC_EVAL_ROUND1 (the round-1 directory with the transcripts) is not set")
         with open(FIXTURE) as f:
             items = json.load(f)
-        picks = [f"{i['cell']}:{'filter(k=>/mac' if i['cell'] == 's6-ts' else './app fingerprint /nonexistent-dir'}" for i in items]
-        self.assertEqual(audit.extract_fixture(directory, picks), items)
+        self.assertEqual(audit.extract_fixture(directory, PICKS), items)
 
     def test_a_cell_is_audited_at_the_path_it_ran_at(self):
         with tempfile.TemporaryDirectory() as tmp:

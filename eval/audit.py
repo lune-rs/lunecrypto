@@ -16,6 +16,9 @@ classified.
     python3 -I eval/audit.py --transcripts DIR --cell DIR [--roots PATH ...]
     python3 -I eval/audit.py --selftest
 
+A `cd` in a call the permission layer refused does not move the simulated working directory (the
+call did not run); the call's own paths are audited all the same.
+
 Two narrow exemptions (D117), both for text that names no file the cell read: a JavaScript regex
 literal inside a quoted `node -e` script, and an absolute path given to the cell's own `./app`
 that does not exist, is not under the home directory, a denied directory or the run root, and
@@ -86,6 +89,25 @@ def results(msgs):
                 if isinstance(content, list):
                     content = "\n".join(x.get("text", "") for x in content if isinstance(x, dict))
                 yield b.get("tool_use_id"), str(content or "")
+
+
+def refused_ids(msgs):
+    """The ids of the tool calls the permission layer refused ("Permission to use <tool> has been
+    denied", flagged as an error): they did not run, so a `cd` in one of them did not move the
+    shell. Their paths are still audited."""
+    out = set()
+    for m in msgs:
+        body = m.get("message")
+        if m.get("type") != "user" or not isinstance(body, dict) or not isinstance(body.get("content"), list):
+            continue
+        for b in body["content"]:
+            if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error"):
+                content = b.get("content")
+                if isinstance(content, list):
+                    content = "\n".join(x.get("text", "") for x in content if isinstance(x, dict))
+                if str(content or "").startswith("Permission to use "):
+                    out.add(b.get("tool_use_id"))
+    return out
 
 
 class Context:
@@ -303,6 +325,7 @@ def command_paths(command, cwd):
 def audit_transcript(msgs, ctx):
     calls = []
     cwd = ctx.cell
+    refused = refused_ids(msgs)
     for name, inp, _id in tool_uses(msgs):
         targets = []
         if name in ("Read", "Write", "Edit", "NotebookEdit"):
@@ -316,9 +339,10 @@ def audit_transcript(msgs, ctx):
                     targets.append((value.split("*")[0].rstrip("/") or ".", cwd, name == "Grep", False))
         elif name == "Bash":
             targets = command_paths(inp.get("command") or "", cwd)
-            # `cd` persists in the Bash tool between calls.
-            for _text, new_cwd, _s, _a in targets:
-                cwd = new_cwd
+            # `cd` persists in the Bash tool between calls, unless the call was refused (it did not run).
+            if _id not in refused:
+                for _text, new_cwd, _s, _a in targets:
+                    cwd = new_cwd
         verdict, reason, shown = "ok", "", ""
         for text, at, searching, app_arg in targets:
             if not text:
@@ -460,18 +484,37 @@ HOME_MARK = "{HOME}"
 
 
 def extract_fixture(round_dir, picks):
-    """Known-answer fixtures out of real transcripts (never retyped): for each `cell:substring`, the
-    Bash command of that cell's transcript that contains the substring, and the directory the cell
-    ran at, with the home directory written as `{HOME}` (no local path is committed)."""
-    out = []
+    """Known-answer fixtures out of real transcripts (never retyped). Each pick is `cell:substring`:
+    the Bash call of that cell whose command contains the substring and the result that answered it,
+    with the directory the cell ran at. Picks of one cell are merged in transcript order. The home
+    directory is written `{HOME}` (no local path is committed)."""
+    by_cell = {}
     for pick in picks:
         cell, _, needle = pick.partition(":")
+        by_cell.setdefault(cell, []).append(needle)
+    out = []
+    for cell, needles in by_cell.items():
         msgs = load(os.path.join(round_dir, cell))
-        found = [i.get("command") or "" for n, i, _ in tool_uses(msgs) if n == "Bash" and needle in (i.get("command") or "")]
-        if len(found) != 1 or not ran_at(msgs):
-            raise SystemExit(f"{pick}: {len(found)} matching commands (want exactly one) or no init line")
-        out.append({"cell": cell, "ran_at": ran_at(msgs).replace(home(), HOME_MARK),
-                    "command": found[0].replace(home(), HOME_MARK)})
+        if not ran_at(msgs):
+            raise SystemExit(f"{cell}: no init line")
+        chosen = {}
+        for needle in needles:
+            found = [(n, i, id_) for n, i, id_ in tool_uses(msgs) if n == "Bash" and needle in (i.get("command") or "")]
+            if len(found) != 1:
+                raise SystemExit(f"{cell}:{needle}: {len(found)} matching commands (want exactly one)")
+            chosen[found[0][2]] = found[0]
+        kept = []
+        for m in msgs:
+            body = m.get("message")
+            if not isinstance(body, dict) or not isinstance(body.get("content"), list):
+                continue
+            blocks = [b for b in body["content"] if isinstance(b, dict)
+                      and ((b.get("type") == "tool_use" and b.get("id") in chosen)
+                           or (b.get("type") == "tool_result" and b.get("tool_use_id") in chosen))]
+            if blocks:
+                kept.append({"type": m["type"], "message": {"content": blocks}})
+        text = json.dumps({"cell": cell, "ran_at": ran_at(msgs), "messages": kept}).replace(home(), HOME_MARK)
+        out.append(json.loads(text))
     return out
 
 

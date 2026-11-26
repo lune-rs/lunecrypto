@@ -117,7 +117,7 @@ TEMP_RE = re.compile(r"\$\{?TMPDIR|\bTMPDIR\b|(?<![\w.])/tmp\b|/private/tmp\b|/p
 CHECK_BINDINGS_RE = re.compile(r"check-bindings\.sh")
 TOOLCHAIN_RE = re.compile(r"\bwhich\b|--version|\brustup\b|~/\.cargo|/\.cargo/|/sdk\b|\bcommand -v\b|/opt/homebrew")
 GO_DIAGNOSTIC_RE = re.compile(r"\bgofmt\b|\botool\b|\bgo (?:doc|vet|fmt)\b")
-ENV_PREFIX_RE = re.compile(r"^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+")
+ENV_PREFIX_RE = re.compile(r"(?:^|&&|\|\||;|\|)\s*(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+")
 
 KINDS = ["temp-area", "toolchain-search", "shell-or-absolute-script", "go-diagnostic", "check-bindings", "dd-truncate",
          "env-prefix", "other"]
@@ -134,7 +134,7 @@ def classify_refusal(tool, tool_input):
         return "other", f"{tool} outside the cell"
     command = (tool_input.get("command") or "").strip()
     first = command.split()[0] if command.split() else ""
-    prefixed = bool(ENV_PREFIX_RE.match(command)) or first == "env"
+    prefixed = bool(ENV_PREFIX_RE.search(command)) or first == "env"
     if TEMP_RE.search(command):
         if prefixed:
             return "temp-area", "variable expansion of the temp directory, with an environment-variable prefix"
@@ -145,7 +145,12 @@ def classify_refusal(tool, tool_input):
         what = "sh/bash/zsh is never allowed" if first in ("sh", "bash", "zsh") else "the absolute form of ./build.sh or ./app; only the relative form is allowed"
         return "shell-or-absolute-script", what
     if CHECK_BINDINGS_RE.search(command):
-        return "check-bindings", ("through `sh`" if first == "sh" else "the absolute path; only the relative forms of the script are allowed")
+        token = re.search(r"(\S*)check-bindings\.sh", command).group(1)
+        if re.search(r"\b(?:sh|bash|zsh)\s+\S*check-bindings\.sh", command):
+            return "check-bindings", "through `sh`; sh/bash/zsh is never allowed"
+        if token.startswith("/"):
+            return "check-bindings", "the absolute path; only the relative forms of the script are allowed"
+        return "check-bindings", "a form the allow-list does not match"
     if GO_DIAGNOSTIC_RE.search(command):
         m = GO_DIAGNOSTIC_RE.search(command)
         if prefixed:
