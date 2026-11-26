@@ -22,6 +22,14 @@
 //! binary must exit 0. A known-answer negative checks that the same manifest with a
 //! `[workspace]` table fails with the error the page quotes, so the page's warning stays true.
 //!
+//! Go consumer (D113): the `go.mod` that the same page shows (marker `consumer-check: go go.mod`)
+//! is laid out under `target/consumer-check/go/` (never under the temp directory, which Go
+//! rejects as a library root) with `lunecrypto` a link to the checkout and
+//! `examples/encrypt/go/main.go` as `myapp/main.go`; `go build` and the binary, both in `myapp/`,
+//! must succeed. A known-answer negative builds the checkout inside the module and expects Go's
+//! refusal of the bitcode in the library; it reports its outcome and never fails the command (a
+//! Go older than 1.26.11 or 1.27.4 does not check).
+//!
 //! An example returns a non-zero exit status to fail. A missing tool is an error of the whole
 //! command, never a skipped example. Every failure names the task and the language.
 
@@ -40,6 +48,15 @@ const RUST_CONSUMER_MARKER: &str = "<!-- consumer-check: rust Cargo.toml -->";
 const RUST_CONSUMER_MAIN: &str = "examples/encrypt/rust/main.rs";
 /// The first line of the error Cargo gives for a `[workspace]` table in the consumer; the
 /// page must quote it (so a search for the message finds the fix) and Cargo must still say it.
+const GO_CONSUMER_MARKER: &str = "<!-- consumer-check: go go.mod -->";
+const GO_CONSUMER_MAIN: &str = "examples/encrypt/go/main.go";
+const GO_LIBRARY_MANIFEST: &str = "bindings/go/go.mod";
+/// What Go prints for a `#cgo` library that holds LLVM bitcode under its working directory, on
+/// macOS (Mach-O) and on Linux (ELF). The page must quote both.
+const GO_LTO_ERROR_MACHO: &str = "disallowed LTO section __LLVM,__bitcode in #cgo LDFLAGS";
+const GO_LTO_ERROR_ELF: &str = "disallowed LTO section \".llvmbc\" in #cgo LDFLAGS";
+/// The part of the message the negative looks for (the same on both platforms).
+const GO_LTO_REFUSAL: &str = "disallowed LTO section";
 const WORKSPACE_ERROR: &str = "error inheriting `edition` from workspace root manifest";
 
 /// Runs every example. Returns the problems found (one per failing example).
@@ -92,6 +109,7 @@ pub fn run(root: &Path) -> Result<Vec<String>, String> {
     }
     if !go.is_empty() {
         run_go(root, &go, &mut problems)?;
+        run_go_consumer(root, &mut problems)?;
     }
     if !ts.is_empty() {
         run_ts(root, &ts, &mut problems)?;
@@ -416,6 +434,14 @@ impl ConsumerDir {
     fn new(root: &Path, name: &str) -> Result<Self, String> {
         let path =
             std::env::temp_dir().join(format!("lunecrypto-consumer-{name}-{}", std::process::id()));
+        Self::at(root, path)
+    }
+
+    /// A layout at `path`, which is emptied first (the link, if one is left from an aborted
+    /// run, is removed as a link, never followed).
+    fn at(root: &Path, path: PathBuf) -> Result<Self, String> {
+        let _ = std::fs::remove_file(path.join("lunecrypto"));
+        let _ = std::fs::remove_dir(path.join("lunecrypto"));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let dir = Self(path);
@@ -550,6 +576,157 @@ fn run_rust_consumer(root: &Path, problems: &mut Vec<String>) -> Result<(), Stri
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
+    }
+    Ok(())
+}
+
+/// The `go` directive of a `go.mod` (`1.26` for `go 1.26`).
+fn go_directive(go_mod: &str) -> Option<&str> {
+    go_mod.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next() == Some("go")).then(|| words.next()).flatten()
+    })
+}
+
+/// Checks the documented consumer `go.mod` against the library's own `go.mod`, and returns it.
+/// It must be module `myapp`, require `lunecrypto/go`, replace it by the checkout beside the
+/// module, and carry the library's `go` directive; and the page must quote Go's refusal text
+/// for both platforms, so a search for the message finds the fix.
+///
+/// # Errors
+///
+/// A message naming the first thing wrong.
+pub fn check_go_consumer_doc(markdown: &str, library_go_mod: &str) -> Result<String, String> {
+    let go_mod = marked_block(markdown, GO_CONSUMER_MARKER)?;
+    let lines: Vec<Vec<&str>> = go_mod
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    let has = |words: &[&str]| lines.iter().any(|l| l.as_slice() == words);
+    if !has(&["module", "myapp"]) {
+        return Err(format!(
+            "{BINDINGS_DOC}: the Go go.mod must say `module myapp`"
+        ));
+    }
+    if !has(&["require", "lunecrypto/go", "v0.0.0"]) {
+        return Err(format!(
+            "{BINDINGS_DOC}: the Go go.mod must `require lunecrypto/go v0.0.0`"
+        ));
+    }
+    if !has(&[
+        "replace",
+        "lunecrypto/go",
+        "=>",
+        "../lunecrypto/bindings/go",
+    ]) {
+        return Err(format!(
+            "{BINDINGS_DOC}: the Go go.mod must `replace lunecrypto/go => ../lunecrypto/bindings/go` (the checkout beside the module)"
+        ));
+    }
+    let library = go_directive(library_go_mod)
+        .ok_or_else(|| format!("{GO_LIBRARY_MANIFEST}: no go directive"))?;
+    if go_directive(&go_mod) != Some(library) {
+        return Err(format!(
+            "{BINDINGS_DOC}: the Go go.mod must carry the library's directive `go {library}` ({GO_LIBRARY_MANIFEST})"
+        ));
+    }
+    for quote in [GO_LTO_ERROR_MACHO, GO_LTO_ERROR_ELF] {
+        if !markdown.contains(quote) {
+            return Err(format!(
+                "{BINDINGS_DOC}: the page must quote the error `{quote}`"
+            ));
+        }
+    }
+    Ok(go_mod)
+}
+
+/// Writes `myapp/go.mod` and `myapp/main.go` (a copy of the `encrypt` example) into `project`.
+fn write_go_project(root: &Path, project: &Path, go_mod: &str) -> Result<(), String> {
+    std::fs::create_dir_all(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let main = std::fs::read(root.join(GO_CONSUMER_MAIN))
+        .map_err(|e| format!("{GO_CONSUMER_MAIN}: {e}"))?;
+    for (name, text) in [("go.mod", go_mod.as_bytes()), ("main.go", main.as_slice())] {
+        let path = project.join(name);
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn run_go_consumer(root: &Path, problems: &mut Vec<String>) -> Result<(), String> {
+    let read = |relative: &str| {
+        std::fs::read_to_string(root.join(relative)).map_err(|e| format!("{relative}: {e}"))
+    };
+    let markdown = read(BINDINGS_DOC)?;
+    let go_mod = match check_go_consumer_doc(&markdown, &read(GO_LIBRARY_MANIFEST)?) {
+        Ok(go_mod) => go_mod,
+        Err(problem) => {
+            problems.push(format!("Go consumer: {problem}"));
+            return Ok(());
+        }
+    };
+    // Under `target/`, not the OS temp directory: Go refuses a `#cgo` library that holds
+    // bitcode under its working directory, its module cache and the temp directory, and the
+    // library lives in the checkout's `target/release`.
+    let base = root.join("target/consumer-check");
+
+    // The documented layout: the checkout beside the module.
+    let beside = ConsumerDir::at(root, base.join("go"))?;
+    let project = beside.0.join("myapp");
+    write_go_project(root, &project, &go_mod)?;
+    let built = start(
+        Command::new("go").arg("build").current_dir(&project),
+        "go build (the Go consumer)",
+    )?;
+    if built.status.success() {
+        let run = start(
+            Command::new(project.join("myapp")).current_dir(&project),
+            "the Go consumer",
+        )?;
+        if run.status.success() {
+            println!("examples: go consumer (documented go.mod, checkout beside the module): ok");
+        } else {
+            problems.push(format!(
+                "Go consumer: the program built from the go.mod in {BINDINGS_DOC} fails ({}): {}",
+                run.status,
+                String::from_utf8_lossy(&run.stderr).trim()
+            ));
+        }
+    } else {
+        problems.push(format!(
+            "Go consumer: the go.mod in {BINDINGS_DOC} does not build with the checkout beside the module ({}): {}",
+            built.status,
+            String::from_utf8_lossy(&built.stderr).trim()
+        ));
+    }
+
+    // Known answer for the page's rule: the same library with the checkout inside the module.
+    // Only reported: a Go before 1.26.11 / 1.27.4 does not check and builds it.
+    let inside = ConsumerDir::at(root, base.join("go-inside"))?;
+    let project = inside.0.join("myapp");
+    let inside_mod = go_mod.replace("../lunecrypto/", "./lunecrypto/");
+    write_go_project(root, &project, &inside_mod)?;
+    link_dir(root, &project.join("lunecrypto"))?;
+    let built = start(
+        Command::new("go").arg("build").current_dir(&project),
+        "go build (the Go consumer, checkout inside the module)",
+    );
+    // Remove the inner link first: dropping the directory must never reach the repository.
+    let _ = std::fs::remove_file(project.join("lunecrypto"));
+    let built = built?;
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    if built.status.success() {
+        println!(
+            "examples: go consumer, checkout inside the module: built; this Go lacks the check (it comes with Go 1.26.11 and 1.27.4), so the page's rule is not shown here"
+        );
+    } else if stderr.contains(GO_LTO_REFUSAL) {
+        println!(
+            "examples: go consumer, checkout inside the module: refused by Go as the page says ({GO_LTO_REFUSAL})"
+        );
+    } else {
+        println!(
+            "examples: go consumer, checkout inside the module: failed, but not with the refusal the page quotes: {}",
+            stderr.lines().next().unwrap_or("(no output)")
+        );
     }
     Ok(())
 }

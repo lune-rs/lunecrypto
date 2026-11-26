@@ -105,11 +105,47 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -Ibindings/c/include main.c \
 
 ### Go
 
-Module `lunecrypto/go`, `go 1.26`, standard library only (no `require`). The module uses cgo and
-links the static library by a path relative to its own source (`target/release/liblunecrypto_ffi.a`
-in this repository), so build the library first and keep the module where it is; another
-module uses it with a `replace` directive (see `examples/go.mod`). cgo and `unsafe` appear in
-one package only, `internal/ffi`.
+Module `lunecrypto/go`, `go 1.26`, standard library only. The module uses cgo and links the static
+library by a path relative to its own source (`target/release/liblunecrypto_ffi.a` in the
+checkout), so build the library in the checkout first (`scripts/check-bindings.sh build`), and use
+the module through a `replace` directive that points at the checkout. Nothing is published, so
+that is the only way. cgo and `unsafe` appear in one package only, `internal/ffi`.
+
+Put the checkout beside your Go module, as for [Rust](#rust):
+
+```
+work/
+  lunecrypto/     the checkout of this repository
+  myapp/          your Go module
+    go.mod
+    main.go
+```
+
+Your `work/myapp/go.mod`:
+
+<!-- consumer-check: go go.mod -->
+```
+module myapp
+
+go 1.26
+
+require lunecrypto/go v0.0.0
+
+replace lunecrypto/go => ../lunecrypto/bindings/go
+```
+
+Then run `go build` in `work/myapp` (`main.go` imports `lunecrypto/go` and the packages below it,
+for instance `lunecrypto/go/aead`; [`examples/encrypt/go/main.go`](../../examples/encrypt/go/main.go)
+is a complete program).
+
+**The checkout must not lie inside the directory you run `go build`, `go run` or `go test` in,
+nor in Go's module cache or the temp directory.** So `myapp/lunecrypto` with
+`replace lunecrypto/go => ./lunecrypto/bindings/go` (a git submodule inside your module, say) does
+not build; the layout above does. The reason: since Go 1.26.11 and 1.27.4 (2026-11-02) `go`
+refuses a `#cgo` library under those directories when it holds LLVM bitcode, and Rust's prebuilt
+standard library puts bitcode into `liblunecrypto_ffi.a`; building the library with other flags
+does not remove it. Go 1.26.0 to 1.26.10 and 1.27.0 to 1.27.3 do not check, so a layout that
+builds there stops building on a current Go. The error text is in [Errors](#errors).
 
 ### JavaScript and TypeScript
 
@@ -308,6 +344,14 @@ Every language has the same three failures, with the same numeric code:
   and the library's message. Check the `code` (`lc.ErrorCode` is an exported enum) or the name;
   `lc.errorMessage(code)` maps a code to its message and answers `undefined` for an unknown one.
 
+- **Go build error, `disallowed LTO section __LLVM,__bitcode in #cgo LDFLAGS`** (macOS; on Linux
+  Go names the ELF section: `disallowed LTO section ".llvmbc" in #cgo LDFLAGS`): not a library
+  error. The checkout lies inside the directory you run `go build` in, or in Go's module cache or
+  the temp directory, and `go` refuses the bitcode in `liblunecrypto_ffi.a` there (see [Go](#go)).
+  Move the checkout beside your module (`work/lunecrypto`, `work/myapp`), point the `replace`
+  directive at it (`../lunecrypto/bindings/go`) and run `go build` in `work/myapp`. Rebuilding the
+  library does not help. Linux is named by the section Go checks; it was not built on Linux in
+  this release.
 - **Rust build error, ``error inheriting `edition` from workspace root manifest``** (with ``failed to load
   manifest for dependency `lunecrypto` ``): not a library error. The checkout lies inside a
   directory whose `Cargo.toml` has a `[workspace]` table. Move the checkout beside your project,

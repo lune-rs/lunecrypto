@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use xtask::examples::{check_consumer_doc, facade_features, marked_block, pinned_toolchain};
+use xtask::examples::{
+    check_consumer_doc, check_go_consumer_doc, facade_features, marked_block, pinned_toolchain,
+};
 
 type TestResult = Result<(), String>;
 
@@ -117,5 +119,82 @@ fn the_pinned_toolchain_is_read_from_the_channel() -> TestResult {
         pinned_toolchain(&repo_file("rust-toolchain.toml")?)?,
         "1.92.0"
     );
+    Ok(())
+}
+
+const GO_MARKER: &str = "<!-- consumer-check: go go.mod -->";
+const GO_MACHO: &str = "disallowed LTO section __LLVM,__bitcode in #cgo LDFLAGS";
+const GO_ELF: &str = "disallowed LTO section \".llvmbc\" in #cgo LDFLAGS";
+const GO_LIBRARY: &str = "module lunecrypto/go\n\ngo 1.26\n";
+const GO_MOD: &str = "module myapp\n\ngo 1.26\n\nrequire lunecrypto/go v0.0.0\n\nreplace lunecrypto/go => ../lunecrypto/bindings/go\n";
+
+fn go_page(go_mod: &str) -> String {
+    format!("# t\n\nErrors: {GO_MACHO} and {GO_ELF}.\n\n{GO_MARKER}\n```\n{go_mod}```\n")
+}
+
+#[test]
+fn a_matching_go_page_is_accepted() -> TestResult {
+    assert_eq!(check_go_consumer_doc(&go_page(GO_MOD), GO_LIBRARY)?, GO_MOD);
+    Ok(())
+}
+
+#[test]
+fn a_wrong_go_mod_or_a_page_without_the_quoted_errors_is_refused() -> TestResult {
+    let refused = |page: String, library: &str, needle: &str| -> TestResult {
+        let err = check_go_consumer_doc(&page, library)
+            .err()
+            .ok_or("accepted")?;
+        assert!(err.contains(needle), "{err}");
+        Ok(())
+    };
+    // The checkout inside the module, a missing replace, a wrong module name, no require.
+    refused(
+        go_page(&GO_MOD.replace("../lunecrypto/", "./lunecrypto/")),
+        GO_LIBRARY,
+        "replace",
+    )?;
+    refused(
+        go_page(&GO_MOD.replace("replace", "// replace")),
+        GO_LIBRARY,
+        "replace",
+    )?;
+    refused(
+        go_page(&GO_MOD.replace("myapp", "app")),
+        GO_LIBRARY,
+        "module myapp",
+    )?;
+    refused(
+        go_page(&GO_MOD.replace("require", "// require")),
+        GO_LIBRARY,
+        "require",
+    )?;
+    // The go directive must be the library's.
+    refused(
+        go_page(GO_MOD),
+        "module lunecrypto/go\n\ngo 1.27\n",
+        "go 1.27",
+    )?;
+    refused(go_page(GO_MOD), "module lunecrypto/go\n", "no go directive")?;
+    // Each platform's error text must be quoted.
+    refused(
+        go_page(GO_MOD).replace(GO_MACHO, "an error"),
+        GO_LIBRARY,
+        "__LLVM",
+    )?;
+    refused(
+        go_page(GO_MOD).replace(GO_ELF, "an error"),
+        GO_LIBRARY,
+        "llvmbc",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn the_real_page_matches_the_real_go_module() -> TestResult {
+    let library = repo_file("bindings/go/go.mod")?;
+    // Known answer: the library says `go 1.26` today.
+    assert!(library.contains("\ngo 1.26\n"), "{library}");
+    let go_mod = check_go_consumer_doc(&repo_file("docs/guide/bindings.md")?, &library)?;
+    assert!(go_mod.starts_with("module myapp\n"), "{go_mod}");
     Ok(())
 }
