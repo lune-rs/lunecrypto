@@ -16,9 +16,16 @@
 //!   over every example (types come through the package's `exports["."].types`), then
 //!   `node <task>/ts/main.ts` per example.
 //!
+//! Rust consumer (D114): the `Cargo.toml` that `docs/guide/bindings.md` shows (found by the
+//! `consumer-check: rust Cargo.toml` marker) is built outside the repository, with the checkout
+//! symlinked beside the project and `examples/encrypt/rust/main.rs` as its `src/main.rs`; the
+//! binary must exit 0. A known-answer negative checks that the same manifest with a
+//! `[workspace]` table fails with the error the page quotes, so the page's warning stays true.
+//!
 //! An example returns a non-zero exit status to fail. A missing tool is an error of the whole
 //! command, never a skipped example. Every failure names the task and the language.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,6 +34,13 @@ use crate::docs::Index;
 const BINDINGS_SCRIPT: &str = "scripts/check-bindings.sh";
 const EXAMPLES_DIR: &str = "examples";
 const HEADER_DIR: &str = "bindings/c/include";
+const BINDINGS_DOC: &str = "docs/guide/bindings.md";
+const FACADE_MANIFEST: &str = "crates/lunecrypto/Cargo.toml";
+const RUST_CONSUMER_MARKER: &str = "<!-- consumer-check: rust Cargo.toml -->";
+const RUST_CONSUMER_MAIN: &str = "examples/encrypt/rust/main.rs";
+/// The first line of the error Cargo gives for a `[workspace]` table in the consumer; the
+/// page must quote it (so a search for the message finds the fix) and Cargo must still say it.
+const WORKSPACE_ERROR: &str = "error inheriting `edition` from workspace root manifest";
 
 /// Runs every example. Returns the problems found (one per failing example).
 ///
@@ -52,6 +66,7 @@ pub fn run(root: &Path) -> Result<Vec<String>, String> {
             problems.push(failure(id, "Rust", &output));
         }
     }
+    run_rust_consumer(root, &mut problems)?;
     let c = index.binding_examples("c");
     let go = index.binding_examples("go");
     let ts = index.binding_examples("ts");
@@ -264,6 +279,277 @@ fn run_ts(
         };
         let output = start(Command::new("node").arg(relative).current_dir(&dir), "node")?;
         report(id, "TypeScript", &output, problems);
+    }
+    Ok(())
+}
+
+/// The first fenced block after `marker` (an HTML comment line), without its fence lines.
+///
+/// # Errors
+///
+/// A message if the marker is absent or appears twice, or no closed fenced block follows it
+/// directly (only blank lines may lie between the marker and the opening fence).
+pub fn marked_block(markdown: &str, marker: &str) -> Result<String, String> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let at: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim() == marker)
+        .map(|(i, _)| i)
+        .collect();
+    let [start] = at.as_slice() else {
+        return Err(format!(
+            "the marker `{marker}` must appear exactly once, found {}",
+            at.len()
+        ));
+    };
+    let mut rest = lines
+        .iter()
+        .skip(start + 1)
+        .skip_while(|l| l.trim().is_empty());
+    rest.next()
+        .filter(|l| l.starts_with("```"))
+        .ok_or_else(|| format!("no fenced block directly after `{marker}`"))?;
+    let mut block = Vec::new();
+    for line in rest {
+        if line.starts_with("```") {
+            return Ok(block.join("\n") + "\n");
+        }
+        block.push(*line);
+    }
+    Err(format!("the fenced block after `{marker}` is not closed"))
+}
+
+/// The keys of `[features]` in the facade manifest.
+///
+/// # Errors
+///
+/// A message if the text is not TOML or has no `[features]` table.
+pub fn facade_features(manifest: &str) -> Result<BTreeSet<String>, String> {
+    let value: toml::Table =
+        toml::from_str(manifest).map_err(|e| format!("{FACADE_MANIFEST}: {e}"))?;
+    let features = value
+        .get("features")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| format!("{FACADE_MANIFEST}: no [features] table"))?;
+    Ok(features.keys().cloned().collect())
+}
+
+/// Checks the documented consumer manifest against the facade's manifest, and returns it.
+/// It must parse, depend on `lunecrypto` by path, have no `[workspace]` table, and name
+/// exactly the facade's features (so a new feature has to be documented here).
+///
+/// # Errors
+///
+/// A message naming the first thing wrong.
+pub fn check_consumer_doc(markdown: &str, facade_manifest: &str) -> Result<String, String> {
+    let manifest = marked_block(markdown, RUST_CONSUMER_MARKER)?;
+    let value: toml::Table = toml::from_str(&manifest)
+        .map_err(|e| format!("{BINDINGS_DOC}: the Rust Cargo.toml: {e}"))?;
+    if value.contains_key("workspace") {
+        return Err(format!(
+            "{BINDINGS_DOC}: the Rust Cargo.toml must not have a [workspace] table"
+        ));
+    }
+    let dependency = value
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .and_then(|d| d.get("lunecrypto"))
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| {
+            format!("{BINDINGS_DOC}: the Rust Cargo.toml has no `lunecrypto` dependency")
+        })?;
+    if dependency.get("path").and_then(toml::Value::as_str)
+        != Some("../lunecrypto/crates/lunecrypto")
+    {
+        return Err(format!(
+            "{BINDINGS_DOC}: the `lunecrypto` dependency must be the path ../lunecrypto/crates/lunecrypto"
+        ));
+    }
+    let documented: BTreeSet<String> = dependency
+        .get("features")
+        .and_then(toml::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(toml::Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let real = facade_features(facade_manifest)?;
+    if documented != real {
+        return Err(format!(
+            "{BINDINGS_DOC}: the Rust Cargo.toml lists features {documented:?}, but {FACADE_MANIFEST} has {real:?}"
+        ));
+    }
+    if !markdown.contains(WORKSPACE_ERROR) {
+        return Err(format!(
+            "{BINDINGS_DOC}: the page must quote the error `{WORKSPACE_ERROR}`"
+        ));
+    }
+    Ok(manifest)
+}
+
+/// The toolchain channel `rust-toolchain.toml` pins (it does not apply outside the repository).
+///
+/// # Errors
+///
+/// A message if the text is not TOML or has no `toolchain.channel`.
+pub fn pinned_toolchain(text: &str) -> Result<String, String> {
+    let value: toml::Table =
+        toml::from_str(text).map_err(|e| format!("rust-toolchain.toml: {e}"))?;
+    value
+        .get("toolchain")
+        .and_then(toml::Value::as_table)
+        .and_then(|t| t.get("channel"))
+        .and_then(toml::Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| "rust-toolchain.toml: no toolchain.channel".to_string())
+}
+
+/// A consumer layout in the OS temp directory: `lunecrypto` (a link to the repository) beside
+/// `<project>/`. Dropping it removes the link first, then the tree, so the repository is
+/// never touched.
+struct ConsumerDir(PathBuf);
+
+impl ConsumerDir {
+    fn new(root: &Path, name: &str) -> Result<Self, String> {
+        let path =
+            std::env::temp_dir().join(format!("lunecrypto-consumer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let dir = Self(path);
+        link_dir(root, &dir.0.join("lunecrypto"))?;
+        Ok(dir)
+    }
+}
+
+impl Drop for ConsumerDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("lunecrypto"));
+        let _ = std::fs::remove_dir(self.0.join("lunecrypto"));
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(target, link).map_err(|e| format!("{}: {e}", link.display()))
+}
+
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) -> Result<(), String> {
+    std::os::windows::fs::symlink_dir(target, link).map_err(|e| format!("{}: {e}", link.display()))
+}
+
+/// Writes `myapp/Cargo.toml` and `myapp/src/main.rs` into a consumer layout. The repository's
+/// `Cargo.lock` comes along, so the check builds with the locked dependencies (no network
+/// when the cache holds them) instead of whatever is newest today.
+fn write_project(root: &Path, dir: &ConsumerDir, manifest: &str) -> Result<PathBuf, String> {
+    let project = dir.0.join("myapp");
+    let src = project.join("src");
+    std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let write = |path: PathBuf, text: &[u8]| {
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    write(project.join("Cargo.toml"), manifest.as_bytes())?;
+    let main = std::fs::read(root.join(RUST_CONSUMER_MAIN))
+        .map_err(|e| format!("{RUST_CONSUMER_MAIN}: {e}"))?;
+    write(src.join("main.rs"), &main)?;
+    if let Ok(lock) = std::fs::read(root.join("Cargo.lock")) {
+        write(project.join("Cargo.lock"), &lock)?;
+    }
+    Ok(project)
+}
+
+fn run_rust_consumer(root: &Path, problems: &mut Vec<String>) -> Result<(), String> {
+    let read = |relative: &str| {
+        std::fs::read_to_string(root.join(relative)).map_err(|e| format!("{relative}: {e}"))
+    };
+    let markdown = read(BINDINGS_DOC)?;
+    let manifest = match check_consumer_doc(&markdown, &read(FACADE_MANIFEST)?) {
+        Ok(manifest) => manifest,
+        Err(problem) => {
+            problems.push(format!("Rust consumer: {problem}"));
+            return Ok(());
+        }
+    };
+    let toolchain = pinned_toolchain(&read("rust-toolchain.toml")?)?;
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    // Outside the repository `rust-toolchain.toml` does not apply, so the toolchain is named.
+    // The target directory lives under the repository's `target/`, so a re-run is incremental.
+    let target = target_dir(root).join("consumer-check/rust");
+
+    // Known answers for the page's warning. Cargo makes a path dependency that lies under a
+    // workspace root a member of it, so the checkout is placed inside the project here (the
+    // documented layout has it beside the project, where a `[workspace]` table is harmless):
+    // without the table the manifest loads; with it, it fails as documented; with
+    // `exclude = ["lunecrypto"]` it loads again.
+    let inside = manifest.replace("../lunecrypto/", "lunecrypto/");
+    if inside == manifest {
+        problems.push(format!(
+            "Rust consumer: the documented path is not `../lunecrypto/crates/lunecrypto` ({BINDINGS_DOC})"
+        ));
+        return Ok(());
+    }
+    let cases = [
+        ("no [workspace]", String::new(), true),
+        ("[workspace]", "\n[workspace]\n".to_string(), false),
+        (
+            "[workspace] exclude",
+            "\n[workspace]\nexclude = [\"lunecrypto\"]\n".to_string(),
+            true,
+        ),
+    ];
+    for (name, extra, loads) in cases {
+        let dir = ConsumerDir::new(root, "rust-inside")?;
+        let project = write_project(root, &dir, &format!("{inside}{extra}"))?;
+        link_dir(root, &project.join("lunecrypto"))?;
+        let output = start(
+            Command::new(&cargo)
+                .args(["metadata", "--format-version", "1", "--offline"])
+                .env("RUSTUP_TOOLCHAIN", &toolchain)
+                .current_dir(&project),
+            "cargo metadata",
+        )?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = if loads {
+            output.status.success()
+        } else {
+            !output.status.success() && stderr.contains(WORKSPACE_ERROR)
+        };
+        // Remove the inner link first: dropping the directory must never reach the repository.
+        let _ = std::fs::remove_file(project.join("lunecrypto"));
+        if expected {
+            println!("examples: rust consumer, checkout inside the project, {name}: ok");
+        } else {
+            problems.push(format!(
+                "Rust consumer: with the checkout inside the project and {name}, the manifest {} ({}): {}; the page says otherwise",
+                if loads { "must load" } else { "must fail with the quoted error" },
+                output.status,
+                stderr.trim()
+            ));
+        }
+    }
+
+    let positive = ConsumerDir::new(root, "rust")?;
+    let project = write_project(root, &positive, &manifest)?;
+    let output = start(
+        Command::new(&cargo)
+            .args(["run", "-q"])
+            .env("RUSTUP_TOOLCHAIN", &toolchain)
+            .env("CARGO_TARGET_DIR", &target)
+            .current_dir(&project),
+        "cargo (the Rust consumer)",
+    )?;
+    if output.status.success() {
+        println!("examples: rust consumer (documented Cargo.toml): ok");
+    } else {
+        problems.push(format!(
+            "Rust consumer: the Cargo.toml in {BINDINGS_DOC} does not build and run outside the repository ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     Ok(())
 }

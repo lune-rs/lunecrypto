@@ -1,8 +1,8 @@
-# Using lunecrypto from C, Go and JavaScript
+# Using lunecrypto from your project: Rust, C, Go and JavaScript
 
-The C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
-and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) expose the same
-surface as the Rust crate: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
+The Rust crate `lunecrypto` (`crates/lunecrypto`, used by a path dependency, see [Rust](#rust)), the C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
+and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) are the same
+surface: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
 `kex` and `sealed`, and the stateful `session` (end-to-end sessions, the first objects with a
 lifetime; see [Sessions](#sessions-handles-lifetime-and-threads)). They are thin: none of them
 makes a cryptographic decision, they all call the same Rust code, and they all draw randomness
@@ -46,6 +46,49 @@ reads a leftover artefact. The tools are checked and a missing or wrong one stop
 the toolchain in `rust-toolchain.toml` (a distribution's `cargo` on `PATH` is refused), cbindgen
 0.29.4, `wasm-bindgen` at the version in `Cargo.lock`, Go 1.26 or later with cgo, Node 22.18 or
 later and pnpm.
+
+### Rust
+
+Nothing is published, so a Rust project uses the crate by path. Put the checkout of this
+repository and your project side by side:
+
+```
+work/
+  lunecrypto/     the checkout of this repository
+  myapp/          your project
+    Cargo.toml
+    src/main.rs
+```
+
+Your `work/myapp/Cargo.toml`:
+
+<!-- consumer-check: rust Cargo.toml -->
+```toml
+[package]
+name = "myapp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Features: "session" for end-to-end sessions, "mls" for groups. The primitives (aead, hash,
+# mac, kdf, password, sign, kem, kex, sealed) need none; drop a feature you do not use.
+lunecrypto = { path = "../lunecrypto/crates/lunecrypto", features = ["session", "mls"] }
+```
+
+Then `cargo build` in `work/myapp`. Import only from `lunecrypto` (`use lunecrypto::aead;`). The
+checkout builds with Rust 1.91 or later (the minimum supported version; the repository itself is
+built with 1.92.0 through `rust-toolchain.toml`, which does not apply to your project).
+
+- **Keep the checkout beside your project, not inside it.** If it lies inside your project
+  directory (say `myapp/lunecrypto`, with `path = "lunecrypto/crates/lunecrypto"`), do not add a
+  `[workspace]` table to `Cargo.toml`: a path dependency under a workspace root becomes a member
+  of that workspace, it cannot inherit the `edition` and other settings from the library's own
+  workspace, and the build stops with
+  ``error inheriting `edition` from workspace root manifest's `workspace.package.edition` ``
+  (after ``failed to load manifest for dependency `lunecrypto` ``). If you need the table, add
+  `exclude = ["lunecrypto"]` to it.
+- If your project already is a workspace, keep the checkout outside the workspace directory, or
+  list it in the root manifest: `[workspace] exclude = ["lunecrypto"]`.
 
 ### C and C++
 
@@ -264,6 +307,11 @@ Every language has the same three failures, with the same numeric code:
 - **JavaScript:** a failed call throws an `Error` with `name === 'LunecryptoError'`, a numeric `code`
   and the library's message. Check the `code` (`lc.ErrorCode` is an exported enum) or the name;
   `lc.errorMessage(code)` maps a code to its message and answers `undefined` for an unknown one.
+
+- **Rust build error, ``error inheriting `edition` from workspace root manifest``** (with ``failed to load
+  manifest for dependency `lunecrypto` ``): not a library error. The checkout lies inside a
+  directory whose `Cargo.toml` has a `[workspace]` table. Move the checkout beside your project,
+  remove the table, or add `exclude = ["lunecrypto"]` to it (see [Rust](#rust)).
 
 As in Rust, treat `Rejected` as the only signal from an open or a verify. Do not branch on, log or
 retry to tell the causes apart: a wrong key, a wrong `aad`, a damaged box and a truncated box give

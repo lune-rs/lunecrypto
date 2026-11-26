@@ -73,7 +73,10 @@ const HAND_WRITTEN: [(&str, &str); 4] = [
         "Wire formats and the suite registry",
     ),
     (SECURITY, "Dependencies and security status"),
-    (BINDINGS, "Using lunecrypto from C, Go and JavaScript"),
+    (
+        BINDINGS,
+        "Using lunecrypto from your project: Rust, C, Go and JavaScript",
+    ),
 ];
 
 /// One fact `llms.txt` must state before an agent reads anything else: what it is called in a
@@ -529,7 +532,7 @@ fn render_llms(index: &Index) -> String {
     );
     let _ = writeln!(
         out,
-        "- [Using lunecrypto from C, Go and JavaScript](docs/guide/bindings.md): how to build and link each binding, the naming rules, the buffer protocol, errors, and what is wiped\n"
+        "- [Using lunecrypto from your project: Rust, C, Go and JavaScript](docs/guide/bindings.md): how to set up a Rust project and build and link each binding, the naming rules, the buffer protocol, errors, and what is wiped\n"
     );
     let _ = writeln!(out, "## Tasks\n");
     for task in &index.task {

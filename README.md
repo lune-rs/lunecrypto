@@ -22,8 +22,8 @@ Import only from the `lunecrypto` crate. For an AI agent or a person starting ou
 [`llms.txt`](llms.txt) (the index) and the guides in [`docs/guide/`](docs/guide/): the
 [rules](docs/guide/rules.md), [which function to use](docs/guide/choose.md), the
 [errors](docs/guide/errors.md), the [wire formats](docs/guide/formats.md) and the
-[dependency and security page](docs/guide/security.md). From C, Go or JavaScript, read
-[using lunecrypto from C, Go and JavaScript](docs/guide/bindings.md) too. Runnable examples are in
+[dependency and security page](docs/guide/security.md). To set up your project (a Rust `Cargo.toml`, or C, Go or JavaScript), read
+[using lunecrypto from your project](docs/guide/bindings.md) too. Runnable examples are in
 [`examples/`](examples/), one directory per task, each in Rust, C, Go and TypeScript.
 
 ## The 1.0 freeze
