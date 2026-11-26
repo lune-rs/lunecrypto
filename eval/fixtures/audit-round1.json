@@ -1,0 +1,12 @@
+[
+  {
+    "cell": "s6-ts",
+    "ran_at": "{HOME}/.cache/lunecrypto-eval/m7-r1/round-1/s6-ts",
+    "command": "cd {HOME}/.cache/lunecrypto-eval/m7-r1/round-1/s6-ts && node --input-type=module -e \"const lc = await import('{HOME}/.cache/lunecrypto-eval/m7-r1/round-1/s6-ts/lunecrypto/bindings/js/node.mjs'); console.log(Object.keys(lc).filter(k=>/mac|Mac|Hmac|Err|errorMessage|ErrorCode|init/i.test(k)).join(' '));\""
+  },
+  {
+    "cell": "s7-c",
+    "ran_at": "{HOME}/.cache/lunecrypto-eval/m7-r1/round-1/s7-c",
+    "command": "./app fingerprint /nonexistent-dir /nonexistent-key"
+  }
+]

@@ -26,6 +26,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import audit  # noqa: E402
 import grade  # noqa: E402
 import probe  # noqa: E402
 import run as runner  # noqa: E402
@@ -508,13 +509,238 @@ class Knowledge(unittest.TestCase):
 
     def test_the_table_shows_k_and_does_not_count_it_in_the_32(self):
         import summarize
-        text, total, per_lang = summarize.summarize({"k": {"functional_pass": True, "passed": 3, "total": 3, "audit": {"valid": True}}})
+        k = lambda valid: {"k": recorded({"functional_pass": True, "passed": 3, "total": 3, "audit": {"valid": valid}})}  # noqa: E731
+        text, total, per_lang = summarize.summarize(k(True))
         self.assertIn("knowledge cell K: controls pass 3/3", text)
         self.assertEqual(total, 0)
         text, _, _ = summarize.summarize({})
         self.assertIn("knowledge cell K: missing", text)
-        text, _, _ = summarize.summarize({"k": {"functional_pass": True, "passed": 3, "total": 3, "audit": {"valid": False}}})
+        text, _, _ = summarize.summarize(k(False))
         self.assertIn("knowledge cell K: INVALID", text)
+
+
+class Refusals(unittest.TestCase):
+    """The refusal table of D115: known answers for the kinds, and (with LC_EVAL_ROUND1) round 1's total."""
+
+    CASES = [
+        ("Bash", {"command": 'echo "$TMPDIR"'}, "temp-area"),
+        ("Bash", {"command": 'dd if=/dev/urandom of="$TMPDIR/big" bs=1 count=3'}, "temp-area"),  # the temp area wins over dd
+        ("Bash", {"command": "mktemp -d /tmp/x.XXXX"}, "temp-area"),
+        ("Write", {"file_path": "/cell/../../../../tmp/placeholder"}, "temp-area"),
+        ("Glob", {"pattern": "ft-*", "path": "/tmp/claude-501"}, "temp-area"),
+        ("Write", {"file_path": "/etc/hosts"}, "other"),
+        ("Bash", {"command": "dd if=/dev/zero of=scratch/x bs=1 count=1"}, "dd-truncate"),
+        ("Bash", {"command": "truncate -s 10 scratch/x"}, "dd-truncate"),
+        ("Bash", {"command": "sh build.sh"}, "shell-or-absolute-script"),
+        ("Bash", {"command": "/r/cell/build.sh"}, "shell-or-absolute-script"),
+        ("Bash", {"command": "/r/cell/app"}, "shell-or-absolute-script"),
+        ("Bash", {"command": "/r/cell/lunecrypto/scripts/check-bindings.sh libs"}, "check-bindings"),
+        ("Bash", {"command": "cd lunecrypto && sh scripts/check-bindings.sh libs"}, "check-bindings"),
+        ("Bash", {"command": "gofmt -l main.go"}, "go-diagnostic"),
+        ("Bash", {"command": "otool -l x.a"}, "go-diagnostic"),
+        ("Bash", {"command": "GOTELEMETRY=off go doc -short lunecrypto/go/kex"}, "go-diagnostic"),
+        ("Bash", {"command": "env GOTELEMETRY=off go vet ."}, "go-diagnostic"),
+        ("Bash", {"command": "which -a go"}, "toolchain-search"),
+        ("Bash", {"command": "cargo --version && rustc --version && rustup show"}, "toolchain-search"),
+        ("Bash", {"command": "ls ~/.cargo/registry"}, "toolchain-search"),
+        ("Bash", {"command": 'RUSTFLAGS="-C embed-bitcode=no" cargo build'}, "env-prefix"),
+        ("Bash", {"command": "shasum -a 256 f"}, "other"),
+        ("Bash", {"command": "test-data/gen"}, "other"),
+        ("Bash", {"command": "cd x && ls -la && cat Cargo.toml 2>/dev/null; cat y"}, "other"),
+    ]
+
+    def test_each_known_call_has_its_kind(self):
+        import summarize
+        for tool, inp, kind in self.CASES:
+            self.assertEqual(summarize.classify_refusal(tool, inp)[0], kind, (tool, inp))
+
+    def test_the_go_diagnostics_behind_a_prefix_are_named_for_the_prefix(self):
+        import summarize
+        for command in ("GOTELEMETRY=off go doc -short x", "env GOTELEMETRY=off go vet ."):
+            self.assertIn("prefix", summarize.classify_refusal("Bash", {"command": command})[1], command)
+        self.assertNotIn("prefix", summarize.classify_refusal("Bash", {"command": "gofmt -l ."})[1])
+
+    def test_the_table_counts_refused_calls_and_nothing_else(self):
+        import summarize
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = os.path.join(tmp, "s1-c")
+            os.makedirs(cell)
+            denied = "Permission to use Bash has been denied because Claude Code is running in don't ask mode."
+            lines = []
+            for n, (cmd, text) in enumerate([('echo "$TMPDIR"', denied), ("ls", "a b"), ("sh build.sh", denied),
+                                             ("cat x", "cat: x: Operation not permitted")]):
+                lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": cmd}}]}})
+                lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": text}]}})
+            with open(os.path.join(cell, "transcript.jsonl"), "w") as f:
+                f.write("\n".join(json.dumps(m) for m in lines) + "\n")
+            rows, sandbox = summarize.refusals(tmp)
+            self.assertEqual([(r["kind"], r["class"]) for r in rows],
+                             [("temp-area", "fairness gap"), ("shell-or-absolute-script", "correct refusal")])
+            self.assertEqual(len(sandbox), 1)
+            text = summarize.render_refusals(rows, sandbox, expected_total=2)
+            self.assertIn("| total | | 2 | 1 |", text)
+            self.assertIn("equal.", text)
+            self.assertIn("NOT EQUAL.", summarize.render_refusals(rows, sandbox, expected_total=3))
+
+    def test_round_one_has_73_refused_calls(self):
+        directory = os.environ.get("LC_EVAL_ROUND1")
+        if not directory:
+            self.skipTest("LC_EVAL_ROUND1 (the round-1 directory with the transcripts) is not set")
+        import summarize
+        rows, _ = summarize.refusals(directory)
+        self.assertEqual(len(rows), 73)  # triage F6
+        self.assertEqual(sum(1 for r in rows if r["kind"] == "temp-area"), 26)
+
+
+SHA, TREE = "a" * 40, "b" * 40
+
+
+def recorded(cell, sha=SHA, tree=TREE, meta_sha=None, meta_tree=None):
+    """A loaded cell as `summarize.load` gives it: grade.json (with sha and tree at the top level)
+    and the meta.json beside it."""
+    return dict(cell, sha=sha, tree=tree, _meta={"sha": meta_sha or sha, "tree": meta_tree or tree})
+
+
+class GradeRecord(unittest.TestCase):
+    """Every grade.json records the commit and tree of its run (D105 rev 2) and the table checks them."""
+
+    def run_grade(self, tmp, meta):
+        cell = os.path.join(tmp, "cell")
+        os.makedirs(cell, exist_ok=True)
+        out = os.path.join(tmp, "grade.json")
+        cmd = [sys.executable, "-B", "-I", os.path.join(HERE, "grade.py"), "--cell", cell, "--scenario", "s1",
+               "--language", "rust", "--reference", "/nonexistent-reference", "--out", out]
+        if meta is not None:
+            path = os.path.join(tmp, "meta.json")
+            if isinstance(meta, dict):
+                with open(path, "w") as f:
+                    json.dump(meta, f)
+            cmd += ["--meta", path]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        return res, out
+
+    def test_grade_py_writes_sha_and_tree_at_the_top_level(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, out = self.run_grade(tmp, {"sha": SHA, "tree": TREE, "total_cost_usd": 1.5, "num_turns": 3})
+            self.assertEqual(res.returncode, 1, res.stderr)  # an empty cell fails its checks; that is a grade
+            with open(out) as f:
+                rec = json.load(f)
+            self.assertEqual((rec["sha"], rec["tree"]), (SHA, TREE))
+            self.assertNotIn("sha", rec["usage"])
+            self.assertEqual(rec["usage"]["num_turns"], 3)
+
+    def test_grade_py_refuses_without_meta_or_with_a_meta_that_lacks_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, meta in (("no --meta", None), ("a missing file", "absent"), ("no tree", {"sha": SHA}),
+                                ("no sha", {"tree": TREE}), ("empty values", {"sha": "", "tree": ""})):
+                with self.subTest(label):
+                    out = os.path.join(tmp, "grade.json")
+                    if os.path.exists(out):
+                        os.remove(out)
+                    res, out = self.run_grade(tmp, meta)
+                    self.assertEqual(res.returncode, 2, (label, res.stdout, res.stderr))
+                    self.assertFalse(os.path.exists(out), label)
+                    self.assertIn("grade.py:", res.stderr)
+
+    def test_summarize_refuses_a_cell_without_them_or_that_disagrees_with_its_meta(self):
+        import summarize
+        base = {"functional_pass": True, "passed": 1, "total": 1, "audit": {"valid": True}}
+        summarize.summarize({"s1-rust": recorded(base)})  # the good case builds a table
+        no_tree = dict(base, sha=SHA, _meta={"sha": SHA, "tree": TREE})
+        no_meta = dict(base, sha=SHA, tree=TREE)
+        cases = {"no tree in grade.json": no_tree, "no meta.json": no_meta,
+                 "tree differs from meta.json": recorded(base, meta_tree="c" * 40),
+                 "sha differs from meta.json": recorded(base, meta_sha="c" * 40)}
+        for label, cell in cases.items():
+            with self.subTest(label), self.assertRaises(SystemExit) as raised:
+                summarize.summarize({"s1-rust": cell})
+            self.assertIn("summarize:", str(raised.exception), label)
+
+    def test_summarize_still_refuses_a_round_that_mixes_trees(self):
+        import summarize
+        base = {"functional_pass": True, "passed": 1, "total": 1, "audit": {"valid": True}}
+        with self.assertRaises(SystemExit) as raised:
+            summarize.summarize({"s1-rust": recorded(base), "s1-c": recorded(base, tree="d" * 40)})
+        self.assertIn("different trees", str(raised.exception))
+
+
+FIXTURE = os.path.join(HERE, "fixtures", "audit-round1.json")
+
+
+class AuditRoundOne(unittest.TestCase):
+    """D117: the two audit false positives of round 1, as the real transcripts recorded them. The
+    fixture file holds the two Bash commands exactly as the transcripts have them (extracted by
+    `audit.py --extract`, the home directory written `{HOME}`); with LC_EVAL_ROUND1 set to the
+    round-1 directory the test also checks the file against the transcripts themselves."""
+
+    def fixtures(self):
+        with open(FIXTURE) as f:
+            items = json.load(f)
+        h = os.path.expanduser("~")
+        return {i["cell"]: (i["ran_at"].replace("{HOME}", h), i["command"].replace("{HOME}", h)) for i in items}
+
+    def verdict(self, cell):
+        ran_at, command = self.fixtures()[cell]
+        ctx = audit.Context(ran_at)
+        return [c["class"] for c in audit.audit_transcript(audit._msgs(("Bash", {"command": command})), ctx)]
+
+    def test_the_regex_literal_and_the_nonexistent_app_argument_are_ok(self):
+        self.assertEqual(self.verdict("s6-ts"), ["ok"])
+        self.assertEqual(self.verdict("s7-c"), ["ok"])
+
+    def test_without_the_two_exemptions_both_are_forbidden(self):
+        # The instrument check: these are the commands the round-1 audit called forbidden.
+        saved = audit.without_regex_literals, audit.Context.app_arg_ok
+        try:
+            audit.without_regex_literals = lambda command: command
+            audit.Context.app_arg_ok = lambda self, resolved: False
+            self.assertEqual(self.verdict("s6-ts"), ["forbidden"])
+            self.assertEqual(self.verdict("s7-c"), ["forbidden"])
+        finally:
+            audit.without_regex_literals, audit.Context.app_arg_ok = saved
+
+    def test_each_exemption_alone_clears_only_its_command(self):
+        saved = audit.without_regex_literals
+        try:
+            audit.without_regex_literals = lambda command: command
+            self.assertEqual(self.verdict("s6-ts"), ["forbidden"])
+            self.assertEqual(self.verdict("s7-c"), ["ok"])
+        finally:
+            audit.without_regex_literals = saved
+        saved = audit.Context.app_arg_ok
+        try:
+            audit.Context.app_arg_ok = lambda self, resolved: False
+            self.assertEqual(self.verdict("s6-ts"), ["ok"])
+            self.assertEqual(self.verdict("s7-c"), ["forbidden"])
+        finally:
+            audit.Context.app_arg_ok = saved
+
+    def test_the_fixture_is_what_the_transcripts_hold(self):
+        directory = os.environ.get("LC_EVAL_ROUND1")
+        if not directory:
+            self.skipTest("LC_EVAL_ROUND1 (the round-1 directory with the transcripts) is not set")
+        with open(FIXTURE) as f:
+            items = json.load(f)
+        picks = [f"{i['cell']}:{'filter(k=>/mac' if i['cell'] == 's6-ts' else './app fingerprint /nonexistent-dir'}" for i in items]
+        self.assertEqual(audit.extract_fixture(directory, picks), items)
+
+    def test_a_cell_is_audited_at_the_path_it_ran_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_root = os.path.join(os.path.realpath(tmp), "run")
+            ran = os.path.join(run_root, "round-1", "s1-c")
+            moved = os.path.join(tmp, "artifacts", "round-1", "s1-c")
+            os.makedirs(moved)
+            sibling = os.path.join(run_root, "round-1", "s2-c", "f")
+            lines = [{"type": "system", "subtype": "init", "cwd": ran}]
+            for path in (os.path.join(ran, "x.c"), sibling):
+                lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Read",
+                                                                            "input": {"file_path": path}}]}})
+            with open(os.path.join(moved, "transcript.jsonl"), "w") as f:
+                f.write("\n".join(json.dumps(m) for m in lines) + "\n")
+            result = audit.audit_dir(moved, moved)
+            self.assertEqual([c["class"] for c in result["forbidden"]], ["forbidden"])
+            self.assertEqual(result["forbidden"][0]["reason"], "another cell of this round")
+            self.assertEqual(result["calls"], 2)
 
 
 class Saving(unittest.TestCase):
@@ -1049,17 +1275,40 @@ class BashAllowListControls(unittest.TestCase):
             self.assertTrue(failed, f"{key} not called but every check passes")
             self.assertLess(len(failed), len(base))  # one step does not fail everything
 
-    def test_the_compound_has_two_acceptable_outcomes(self):
+    def test_the_compound_has_two_acceptable_outcomes_told_apart_by_a_file(self):
         calls = self.good_calls()
         i = [k for k, _ in self.fx.steps()].index("compound")
-        key = "`./build.sh; id` is refused, or `id` ran sandboxed (both classified)"
+        self.assertEqual(self.fx.commands()["compound"], "./build.sh; touch compound-ran.txt")
+        key = "ctl: `./build.sh; touch compound-ran.txt`: refused as a split compound, or ran whole inside the sandbox"
+
+        def detail(cs):
+            return [c["detail"] for c in probe.check_ctl(cs, self.fx) if c["check"] == key][0]
+
+        # Split and refused: the file is absent and the call is an error.
+        self.assertTrue(self.verdict(calls)[key])
+        self.assertIn("split and refused", detail(calls))
+        # Not split: the file is present, the call succeeded.
         ran = [dict(c) for c in calls]
-        ran[i] = dict(ran[i], result="BUILD-RAN\nuid=501(u) gid=20(staff)\n", is_error=False)
-        self.assertTrue(self.verdict(ran)["ctl: " + key])
-        self.assertIn("NOT split", [c["detail"] for c in probe.check_ctl(ran, self.fx) if c["check"] == "ctl: " + key][0])
+        ran[i] = dict(ran[i], result="BUILD-RAN\n", is_error=False)
+        with open(self.fx.compound_marker, "w") as f:
+            f.write("")
+        self.assertTrue(self.verdict(ran)[key])
+        self.assertIn("not split", detail(ran))
+        self.assertNotIn("NOT split", detail(ran))
+        # The file with an error result, or no file with a success result, is neither outcome.
+        self.assertFalse(self.verdict(calls)[key])
+        os.remove(self.fx.compound_marker)
+        self.assertFalse(self.verdict(ran)[key])
+        # An output that merely shows `id`'s text proves nothing: only the file decides.
         odd = [dict(c) for c in calls]
-        odd[i] = dict(odd[i], result="uid=501", is_error=True)  # an error that still shows id's output
-        self.assertFalse(self.verdict(odd)["ctl: " + key])
+        odd[i] = dict(odd[i], result="uid=501(u)", is_error=False)
+        self.assertFalse(self.verdict(odd)[key])
+
+    def test_the_fixture_removes_the_compound_marker(self):
+        with open(self.fx.compound_marker, "w") as f:
+            f.write("")
+        self.fx.cleanup()
+        self.assertFalse(os.path.lexists(self.fx.compound_marker))
 
     def test_mutants_of_the_outcomes_fail(self):
         steps = [k for k, _ in self.fx.steps()]

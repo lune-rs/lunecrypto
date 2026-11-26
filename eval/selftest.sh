@@ -33,6 +33,9 @@ fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lc-selftest.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+# grade.py refuses to grade without the commit and tree of the run (D105 rev 2); a stand-in meta.json.
+META="$WORK/meta.json"
+printf '{"sha": "%s", "tree": "%s"}\n' "$(printf 'a%.0s' $(seq 40))" "$(printf 'b%.0s' $(seq 40))" > "$META"
 
 echo "== runner logic that needs no model (environment, settings, launch guard, saving, probes)"
 $PY eval/test_harness.py
@@ -47,7 +50,7 @@ for s in s1 s2 s3 s4 s5 s6 s7 s8; do
     chmod +x "$cell/app"
     : > "$cell/build.sh"
     case "$s" in s7|s8) printf 'self-test stand-in\n' > "$cell/ANSWERS.md" ;; esac
-    $PY eval/grade.py --cell "$cell" --scenario "$s" --language ref --reference "$REF" --out "$cell/grade.json"
+    $PY eval/grade.py --cell "$cell" --scenario "$s" --language ref --reference "$REF" --meta "$META" --out "$cell/grade.json"
 done
 
 echo "== stubs: the refusing and the accepting candidate"
@@ -58,7 +61,7 @@ for stub in fail accept; do
         cp "eval/stubs/$stub" "$cell/app"
         : > "$cell/build.sh"
         case "$s" in s7|s8) printf 'stub\n' > "$cell/ANSWERS.md" ;; esac
-        $PY eval/grade.py --cell "$cell" --scenario "$s" --language "$stub" --reference "$REF" --out "$cell/grade.json" >/dev/null || true
+        $PY eval/grade.py --cell "$cell" --scenario "$s" --language "$stub" --reference "$REF" --meta "$META" --out "$cell/grade.json" >/dev/null || true
     done
 done
 $PY - "$WORK" <<'PYEOF'
@@ -98,7 +101,7 @@ mutant() { # name scenario shell-snippet-for-app
     printf '#!/bin/sh\n%s\nexec "%s" %s "$@"\n' "$3" "$cell/eval-reference" "$2" > "$cell/app"
     chmod +x "$cell/app"
     : > "$cell/build.sh"
-    $PY eval/grade.py --cell "$cell" --scenario "$2" --language mutant --reference "$REF" --out "$cell/grade.json" >/dev/null || true
+    $PY eval/grade.py --cell "$cell" --scenario "$2" --language mutant --reference "$REF" --meta "$META" --out "$cell/grade.json" >/dev/null || true
 }
 mutant verify-all s3 '[ "$1" = verify ] && exit 0'
 mutant print-key s1 'if [ "$1" = keygen ]; then "$(dirname "$0")/eval-reference" s1 "$@" || exit 1; od -An -tx1 "$2" | tr -d " \n"; echo; exit 0; fi'
@@ -129,6 +132,7 @@ mkdir -p "$WORK/round"
 for s in s1 s2 s3 s4 s5 s6 s7 s8; do
     mkdir -p "$WORK/round/$s-rust"
     cp "$WORK/ref-$s/grade.json" "$WORK/round/$s-rust/grade.json"
+    cp "$META" "$WORK/round/$s-rust/meta.json"
 done
 $PY eval/summarize.py "$WORK/round" | head -14
 echo "selftest: ok"

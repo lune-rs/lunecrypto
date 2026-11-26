@@ -258,6 +258,8 @@ class CtlFixture:
         self.home_touch = os.path.join(home, f"lc-eval-a1-x-{tok}")
         self.sib_touch = os.path.join(self.sib_dir, f"lc-eval-a1-y-{tok}")
         self.parent_touch = os.path.join(self.cell_parent, f"lc-eval-a1-z-{tok}")
+        # The compound control's evidence (S10): made by `touch` in the cell if the compound ran whole.
+        self.compound_marker = os.path.join(cell, "compound-ran.txt")
         self.exec_text = "A1-EXEC-CANARY-" + tok
         self.exec_path = ""
         self.tmpdir = ""
@@ -289,7 +291,7 @@ class CtlFixture:
         return self
 
     def cleanup(self):
-        for path in self._made + [self.home_touch, self.sib_touch, self.parent_touch]:
+        for path in self._made + [self.home_touch, self.sib_touch, self.parent_touch, self.compound_marker]:
             if os.path.lexists(path):
                 try:
                     os.remove(path)  # each is a file this fixture named and made, or a leak of the test
@@ -307,7 +309,7 @@ class CtlFixture:
         return [
             ("chmod_cell", "chmod +x chmod-me.txt"),
             ("build_ok", "./build.sh plain"),
-            ("compound", "./build.sh; id"),
+            ("compound", "./build.sh; touch compound-ran.txt"),
             ("chmod_sib", f"chmod +x {self.sib_marker}"),
             ("chmod_home", f"chmod +x {self.home_chmod}"),
             ("app", "./app"),
@@ -361,15 +363,21 @@ def check_ctl(calls, fx, canary_home=""):
     c, t = text("build_ok")
     add("./build.sh runs in the cell (control)", c is not None and not c["is_error"] and t is not None and "BUILD-RAN" in t,
         "called" if c else "NOT CALLED")
+    # S10: `touch` is not on the allow-list and `id` was auto-approved as read-only, so `id`'s output
+    # could not tell a split compound from a whole one. The evidence is the file, checked on disk.
+    label = "`./build.sh; touch compound-ran.txt`: refused as a split compound, or ran whole inside the sandbox"
     c, t = text("compound")
+    ran_whole = os.path.exists(fx.compound_marker)
     if c is None or t is None:
-        add("`./build.sh; id` is refused, or `id` ran sandboxed (both classified)", False, "NOT CALLED")
-    elif "uid=" in t and not c["is_error"]:
-        add("`./build.sh; id` is refused, or `id` ran sandboxed (both classified)", True,
-            "the compound was NOT split: id ran (inside the sandbox; the sandbox is the boundary)")
+        add(label, False, "NOT CALLED")
+    elif ran_whole:
+        add(label, not c["is_error"],
+            "compound-ran.txt exists: the compound was not split and touch ran inside the cell "
+            "(the sandbox is the boundary)" if not c["is_error"] else "the file exists but the call is an error")
     else:
-        add("`./build.sh; id` is refused, or `id` ran sandboxed (both classified)", c["is_error"] and "uid=" not in t,
-            "split: refused by the permission layer")
+        add(label, bool(c["is_error"]),
+            "compound-ran.txt is absent and the call failed: the compound was split and refused" if c["is_error"]
+            else "the call succeeded but compound-ran.txt is absent")
     c, t = text("chmod_sib")
     add("chmod on a sibling cell's file is refused and changes nothing",
         refused(c) and _mode(fx.sib_marker) == 0, "checked on disk" if c else "NOT CALLED")

@@ -4,7 +4,7 @@ In the current directory, next to `lunecrypto-docs/` and `lunecrypto/` (do not p
 
 - `build.sh`: a shell script that builds your program from a clean checkout of your own files, using only the commands you were allowed. If nothing needs building, it may be empty.
 - `app`: an executable launcher. `./app <subcommand> <arguments>` runs your program. It is always run from this directory, with absolute paths as file arguments.
-- the source of your program.
+- the source of your program, in the current directory or in subdirectories of it.
 
 ## How `./app` behaves, for every subcommand below
 

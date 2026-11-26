@@ -810,8 +810,28 @@ def grade_knowledge(args, cell):
     if args.meta and os.path.exists(args.meta):
         with open(args.meta) as f:
             m = json.load(f)
-        record["usage"] = {k: m.get(k) for k in ("duration_s", "num_turns", "total_cost_usd", "usage", "sha", "tree", "model", "timed_out")}
+        record.update({k: m[k] for k in META_KEYS if m.get(k)})
+        record["usage"] = {k: m.get(k) for k in ("duration_s", "num_turns", "total_cost_usd", "usage", "model", "timed_out")}
     return record
+
+
+# What a graded cell records about its run (D105 rev 2): the commit and tree under test, so a table
+# can refuse a round that mixes them. Copied from the runner's meta.json, never typed by hand.
+META_KEYS = ("sha", "tree")
+
+
+def require_meta(path):
+    """The runner's meta.json of the cell, or a refusal message: a grade without the commit and tree
+    of the run could not be counted in a round."""
+    if not path or not os.path.isfile(path):
+        return f"--meta is required and must name the cell's meta.json (got {path!r}): a grade must record the commit and tree"
+    try:
+        with open(path) as f:
+            meta = json.load(f)
+    except ValueError as e:
+        return f"{path}: not JSON ({e})"
+    missing = [k for k in META_KEYS if not (isinstance(meta, dict) and meta.get(k))]
+    return f"{path} lacks {', '.join(missing)}: a grade must record the commit and tree" if missing else ""
 
 
 def grade_cell(args):
@@ -877,7 +897,8 @@ def grade_cell(args):
     if args.meta and os.path.exists(args.meta):
         with open(args.meta) as f:
             m = json.load(f)
-        record["usage"] = {k: m.get(k) for k in ("duration_s", "num_turns", "total_cost_usd", "usage", "sha", "tree", "model", "timed_out")}
+        record.update({k: m[k] for k in META_KEYS if m.get(k)})
+        record["usage"] = {k: m.get(k) for k in ("duration_s", "num_turns", "total_cost_usd", "usage", "model", "timed_out")}
     return record
 
 
@@ -895,6 +916,10 @@ def main(argv=None):
     p.add_argument("--repo")
     p.add_argument("--deny-read", nargs="*", help="more directories the confined build and app may not read (the other cells)")
     args = p.parse_args(argv)
+    refusal = require_meta(args.meta)
+    if refusal:  # nothing runs and no grade.json is written
+        print(f"grade.py: {refusal}", file=sys.stderr)
+        return 2
     rec = grade_cell(args)
     text = json.dumps(rec, indent=2)
     if args.out:

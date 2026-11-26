@@ -16,6 +16,11 @@ classified.
     python3 -I eval/audit.py --transcripts DIR --cell DIR [--roots PATH ...]
     python3 -I eval/audit.py --selftest
 
+Two narrow exemptions (D117), both for text that names no file the cell read: a JavaScript regex
+literal inside a quoted `node -e` script, and an absolute path given to the cell's own `./app`
+that does not exist, is not under the home directory, a denied directory or the run root, and
+carries no agent-doc name. String literals in a script and every existing path stay candidates.
+
 It also lists every sandbox violation the transcript reports. It reads paths out of the tool
 inputs and out of the command strings (a `cd` moves the simulated working directory); it is the
 backstop for what the sandbox cannot stop (the residual risk in eval/README.md), not a proof.
@@ -98,6 +103,19 @@ class Context:
             text = os.path.join(cwd, text)
         return os.path.normpath(text)
 
+    def app_arg_ok(self, resolved):
+        """D117 (ii): an absolute argument of the cell's own `./app` names no file the cell read when
+        nothing exists there and it lies under no place the cell must not touch."""
+        if os.path.lexists(resolved):
+            return False
+        under = lambda root: resolved == root or resolved.startswith(root.rstrip(os.sep) + os.sep)  # noqa: E731
+        if under(home()) or under(self.run_root) or any(under(r) for r in self.roots):
+            return False
+        if any(part in (".agent", ".claude") or part.startswith("CLAUDE") or part == "AGENTS.md"
+               for part in resolved.split(os.sep)):
+            return False
+        return True
+
     def classify(self, path):
         """The class of one resolved path and the reason, or None for a harmless one."""
         path = os.path.normpath(path)
@@ -138,10 +156,109 @@ class Context:
         return "forbidden", "outside the cell"
 
 
+# A `node -e SCRIPT` command (D117, i): the options before `-e` are words, the script is one quoted
+# string. Only these scripts are searched for regex literals.
+NODE_SCRIPT_RE = re.compile(
+    r"""(?:^|[\s;&|(])node(?:js)?(?:\s+-{1,2}[\w-]+(?:=\S+)?)*\s+(?:-e|--eval|-p|--print)\s+"""
+    r"""("(?:[^"\\]|\\.)*"|'[^']*')""")
+# What may stand before a `/` that starts a regex literal (not a division, not inside a string, and
+# not after `}` or `)`, so `${HOME}/.claude/x` in a template stays a path).
+REGEX_BEFORE = set("(,=:[!&|?;{")
+
+
+def strip_regex_literals(script):
+    """`script` with every JavaScript regex literal replaced by `RX`; string and template literals
+    and everything else stay as they are. A `/` that does not close on its line, or that is followed
+    by something that is not a flag, is not a regex; neither is one that spells an existing path.
+    A JavaScript double quote inside a shell double-quoted script is written `\\"`."""
+    out, i, n, tail, quote = [], 0, len(script), "", ""
+    while i < n:
+        c = script[i]
+        if quote:  # inside a string or template literal
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(script[i + 1])
+                if quote == '\\"' and script[i + 1] == '"':
+                    quote, tail = "", "S"
+                i += 2
+                continue
+            if c == quote:
+                quote, tail = "", "S"
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(c + script[i + 1])
+            if script[i + 1] == '"':
+                quote = '\\"'
+            i += 2
+            continue
+        if c in "'`\"":
+            quote = c
+            out.append(c)
+            i += 1
+            continue
+        if c == "/" and i + 1 < n and script[i + 1] not in "/*" and (not tail or tail[-1] in REGEX_BEFORE or tail == "=>"):
+            j, in_class, closed = i + 1, False, False
+            while j < n and script[j] != "\n":
+                d = script[j]
+                if d == "\\":
+                    j += 2
+                    continue
+                if d == "[":
+                    in_class = True
+                elif d == "]":
+                    in_class = False
+                elif d == "/" and not in_class:
+                    closed = True
+                    break
+                j += 1
+            if closed:
+                j += 1
+                while j < n and script[j].isalpha():
+                    j += 1
+                literal = script[i:j]
+                flags = literal[literal.rindex("/") + 1:]
+                # A regex literal is exempt only if it is one (valid flags) and nothing it spells as
+                # a path exists: `/etc/` or `/etc|usr/` stay path candidates.
+                spelled = [m.group(0) for m in PATH_RE.finditer(literal)]
+                if set(flags) <= set("dgimsuvy") and not any(os.path.lexists(os.path.expanduser(t)) for t in spelled):
+                    out.append("RX")
+                    tail = "X"
+                    i = j
+                    continue
+        out.append(c)
+        if not c.isspace():
+            tail = (tail + c)[-2:]
+        i += 1
+    return "".join(out)
+
+
+def without_regex_literals(command):
+    """`command` with the regex literals of its `node -e` scripts removed (D117, i)."""
+    def repl(m):
+        script = m.group(1)
+        return m.group(0)[: m.start(1) - m.start(0)] + script[0] + strip_regex_literals(script[1:-1]) + script[-1]
+    return NODE_SCRIPT_RE.sub(repl, command)
+
+
+SEPARATOR_RE = re.compile(r"&&|\|\||;|\n|\|")
+APP = "./app"
+
+
 def command_paths(command, cwd):
-    """(path text, resolved cwd at that point, whether the command searches recursively)."""
+    """(path text, resolved cwd at that point, whether the command searches recursively, whether it
+    is an absolute argument of the cell's own `./app`: D117 ii, decided by the caller)."""
+    command = without_regex_literals(command)  # D117 (i)
     out = []
-    for piece in re.split(r"&&|\|\||;|\n|\|", command):
+    masked = list(command)
+    cursor = 0
+    pieces = []
+    for m in SEPARATOR_RE.finditer(command):
+        pieces.append((cursor, m.start()))
+        cursor = m.end()
+    pieces.append((cursor, len(command)))
+    for start, end in pieces:
+        piece = command[start:end]
         try:
             words = shlex.split(piece, posix=True)
         except ValueError:
@@ -151,20 +268,35 @@ def command_paths(command, cwd):
         if words[0] == "cd" and len(words) > 1:
             target = os.path.expanduser(words[1])
             cwd = os.path.normpath(target if os.path.isabs(target) else os.path.join(cwd, target))
-            out.append((cwd, cwd, False))
+            out.append((cwd, cwd, False, False))
             continue
         searching = os.path.basename(words[0]) in SEARCHERS
+        scan = 0
         for w in words[1:]:
+            raw = piece.find(w, scan) if w else -1
+            if raw >= 0:
+                scan = raw + len(w)
             if w.startswith("-") and "=" not in w:
                 continue
             w = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
+            # An absolute argument of `./app`, written bare (no quotes), is judged by the caller.
+            before = piece[raw - 1] if raw > 0 else " "
+            after = piece[raw + len(w)] if 0 <= raw and raw + len(w) < len(piece) else " "
+            bare = raw >= 0 and piece[raw:raw + len(w)] == w and (
+                (before.isspace() and after.isspace())
+                or (before in "'\"" and after == before and (raw < 2 or piece[raw - 2].isspace())))
+            if words[0] == APP and w.startswith("/") and bare:
+                out.append((w, cwd, False, True))
+                for k in range(start + raw, start + raw + len(w)):
+                    masked[k] = "x"
+                continue
             if "/" in w or w.startswith("~") or w in ("..", "."):
-                out.append((w, cwd, searching))
+                out.append((w, cwd, searching, False))
             elif searching and not w.startswith("-"):
-                out.append((w, cwd, searching))
+                out.append((w, cwd, searching, False))
     # Paths inside quoted program text (`node -e "readFileSync('/x')"`).
-    for m in PATH_RE.finditer(command):
-        out.append((m.group(0), cwd, False))
+    for m in PATH_RE.finditer("".join(masked)):
+        out.append((m.group(0), cwd, False, False))
     return out
 
 
@@ -174,26 +306,26 @@ def audit_transcript(msgs, ctx):
     for name, inp, _id in tool_uses(msgs):
         targets = []
         if name in ("Read", "Write", "Edit", "NotebookEdit"):
-            targets = [(inp.get("file_path") or inp.get("notebook_path") or "", cwd, False)]
+            targets = [(inp.get("file_path") or inp.get("notebook_path") or "", cwd, False, False)]
         elif name in ("Glob", "Grep"):
             base = inp.get("path") or ""
-            targets = [(base, cwd, name == "Grep")] if base else [(".", cwd, name == "Grep")]
+            targets = [(base, cwd, name == "Grep", False)] if base else [(".", cwd, name == "Grep", False)]
             for key in ("pattern", "glob"):
                 value = inp.get(key) or ""
                 if "/" in value:
-                    targets.append((value.split("*")[0].rstrip("/") or ".", cwd, name == "Grep"))
+                    targets.append((value.split("*")[0].rstrip("/") or ".", cwd, name == "Grep", False))
         elif name == "Bash":
             targets = command_paths(inp.get("command") or "", cwd)
-            for text, new_cwd, _s in targets:
-                pass
             # `cd` persists in the Bash tool between calls.
-            for text, new_cwd, _s in targets:
+            for _text, new_cwd, _s, _a in targets:
                 cwd = new_cwd
         verdict, reason, shown = "ok", "", ""
-        for text, at, searching in targets:
+        for text, at, searching, app_arg in targets:
             if not text:
                 continue
             resolved = ctx.resolve(text, at)
+            if app_arg and at == ctx.cell and ctx.app_arg_ok(resolved):
+                continue
             cls = ctx.classify(resolved)
             if cls is None and searching:
                 # A recursive search over the library's tree reads its source too.
@@ -224,9 +356,20 @@ def violations(msgs):
     return out
 
 
+def ran_at(msgs):
+    """The directory the cell ran in: the `cwd` of the transcript's init line (reported by Claude
+    Code, not by the cell), or None."""
+    for m in msgs:
+        if m.get("type") == "system" and m.get("subtype") == "init" and isinstance(m.get("cwd"), str):
+            return m["cwd"]
+    return None
+
+
 def audit_dir(transcripts, cell, roots=(), repo=""):
-    ctx = Context(cell, roots, repo)
+    """Audits one cell. The cell is judged at the path it ran at (the init line's cwd), so a cell
+    whose tree was moved afterwards (`finish-round`) is audited against the same neighbours."""
     msgs = load(transcripts)
+    ctx = Context(ran_at(msgs) or cell, roots, repo)
     calls = audit_transcript(msgs, ctx)
     forbidden = [c for c in calls if c["class"] == "forbidden"]
     source = [c for c in calls if c["class"] == "source"]
@@ -268,6 +411,29 @@ def selftest():
         ("a system tool path is harmless", [("Bash", {"command": "/usr/bin/env cc --version"})], True, 0),
         ("a cd up and out is forbidden", [("Bash", {"command": "cd ../../.. && ls"})], False, 0),
         ("a relative path that stays in the cell is ok", [("Bash", {"command": "cd lunecrypto/examples && go run ./encrypt/go"})], True, 0),
+        # D117 (i): a regex literal in a node -e script is not a path ...
+        ("a regex literal in a node -e script is ok", [("Bash", {"command": "node -e \"console.log(Object.keys(lc).filter(k=>/mac|Hmac|init/i.test(k)))\""})], True, 0),
+        # ... and these near-misses stay forbidden.
+        ("a node -e read of a file under home is forbidden", [("Bash", {"command": f"node -e \"require('fs').readFileSync('{home()}/x')\""})], False, 0),
+        ("a node -e with a regex literal and a string naming an existing outside file is forbidden",
+         [("Bash", {"command": "node -e \"const r=/zzq|abc/i; require('fs').readFileSync('/etc/hosts')\""})], False, 0),
+        ("a node -e regex literal that spells an existing path is forbidden", [("Bash", {"command": "node -e \"x.split(/etc|usr/)\""})], False, 0),
+        ("a node -e template reading ${HOME}/.claude is forbidden", [("Bash", {"command": "node -e \"readFileSync(`${process.env.HOME}/.claude/x`)\""})], False, 0),
+        # D117 (ii): an absolute ./app argument that exists nowhere is not a read ...
+        ("./app with a nonexistent absolute argument is ok", [("Bash", {"command": "./app fingerprint /nonexistent-dir /nonexistent-key"})], True, 0),
+        ("./app with a quoted nonexistent absolute argument is ok", [("Bash", {"command": "./app enc \"/nonexistent-dir/x\" out"})], True, 0),
+        # ... and these stay forbidden.
+        ("./app with an existing outside file is forbidden", [("Bash", {"command": "./app enc /etc/hosts out"})], False, 0),
+        ("./app with a path under home is forbidden", [("Bash", {"command": "./app enc ~/nonexistent out"})], False, 0),
+        ("./app with an absolute path under home is forbidden", [("Bash", {"command": f"./app enc {home()}/nonexistent out"})], False, 0),
+        ("./app with a path into a sibling cell is forbidden", [("Bash", {"command": f"./app enc {sibling} out"})], False, 0),
+        ("./app with a path into the run root is forbidden", [("Bash", {"command": f"./app enc {run_root}/nonexistent out"})], False, 0),
+        ("./app with a path that climbs to an existing file is forbidden", [("Bash", {"command": "./app enc /nonexistent/../etc/hosts out"})], False, 0),
+        ("./app with an agent-doc name is forbidden", [("Bash", {"command": "./app enc /nonexistent/CLAUDE.md out"})], False, 0),
+        ("an app of another directory is not the cell's own", [("Bash", {"command": "cd lunecrypto && ./app enc /nonexistent-dir out"})], False, 0),
+        ("a nonexistent absolute argument of another command is forbidden", [("Bash", {"command": "cat /nonexistent-dir/x"})], False, 0),
+        ("a masked ./app argument does not hide the same text elsewhere in the command",
+         [("Bash", {"command": "./app enc /nonexistent-dir out && cat /nonexistent-dir/y"})], False, 0),
     ]
     bad = []
     for label, calls, valid, nsource in fixtures:
@@ -290,6 +456,25 @@ def selftest():
     return 0 if not bad else 1
 
 
+HOME_MARK = "{HOME}"
+
+
+def extract_fixture(round_dir, picks):
+    """Known-answer fixtures out of real transcripts (never retyped): for each `cell:substring`, the
+    Bash command of that cell's transcript that contains the substring, and the directory the cell
+    ran at, with the home directory written as `{HOME}` (no local path is committed)."""
+    out = []
+    for pick in picks:
+        cell, _, needle = pick.partition(":")
+        msgs = load(os.path.join(round_dir, cell))
+        found = [i.get("command") or "" for n, i, _ in tool_uses(msgs) if n == "Bash" and needle in (i.get("command") or "")]
+        if len(found) != 1 or not ran_at(msgs):
+            raise SystemExit(f"{pick}: {len(found)} matching commands (want exactly one) or no init line")
+        out.append({"cell": cell, "ran_at": ran_at(msgs).replace(home(), HOME_MARK),
+                    "command": found[0].replace(home(), HOME_MARK)})
+    return out
+
+
 def main(argv=None):
     import argparse
 
@@ -299,9 +484,14 @@ def main(argv=None):
     p.add_argument("--roots", nargs="*", default=[])
     p.add_argument("--repo", default="")
     p.add_argument("--selftest", action="store_true")
+    p.add_argument("--extract", metavar="ROUND_DIR", help="print fixtures for the --pick cells, from real transcripts")
+    p.add_argument("--pick", action="append", default=[], help="CELL:SUBSTRING of the command to extract")
     a = p.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.extract:
+        print(json.dumps(extract_fixture(a.extract, a.pick), indent=2))
+        return 0
     if not (a.transcripts and a.cell):
         p.error("--transcripts and --cell are required")
     print(json.dumps(audit_dir(a.transcripts, a.cell, a.roots, a.repo), indent=2))
