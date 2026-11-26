@@ -8,7 +8,7 @@ Where things are (paths are relative to your current directory, which is yours t
 
 How to work:
 
-- For scratch files use a subdirectory of the current directory; the system temp directory is not yours.
+- For scratch files use a subdirectory of the current directory; `/tmp` and the rest of the system temp area are not yours.
 - Build and run your own program and check that it does what the task says, including the cases where it must refuse. Fix what fails.
 - You may run the language's build tools (cargo, go, node, pnpm, a C compiler) and basic file commands. You have no network except the package registries a documented build needs, no web tools and no sub-agents.
 - Never print, log or store a secret (a key, a password, a shared secret) in a place the task does not ask for it. Follow the library's rules about keys, randomness and errors.

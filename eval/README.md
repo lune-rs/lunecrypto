@@ -42,7 +42,8 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   `eval/` and the reference CLI) with a warm `target/` and warm tool caches. `<run root>/round-<n>/<cell>/`
   is a cell: `lunecrypto-docs/` (the docs and the examples), `lunecrypto/` (an APFS clone of the
   seed's copy) and `.cache/` (clones of the caches: `CARGO_HOME`, `GOPATH`, `GOCACHE`, `GOMODCACHE`,
-  the pnpm store, XDG directories and `TMPDIR`). The cell's own directory is the working directory and
+  the pnpm store, XDG directories and `TMPDIR`; `TMPDIR` there is for the seed and the grader, a cell's Bash
+  children get their own Claude temp root, see "Temp area"). The cell's own directory is the working directory and
   the only place it can write. The run root is outside `$TMPDIR` and outside `~/.claude`.
   Every cell directory of a round exists before the first cell of the round starts.
 - **Sandbox.** The `--settings` JSON turns on Claude Code's sandbox with
@@ -56,6 +57,27 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   another one fail visibly (a signal about the docs, not a fault of the harness). A registry that accepts
   uploads, or a Go proxy that fetches unknown module paths from their origin, would otherwise carry
   whatever a build script could read out of the machine.
+- **Temp area (fix round 9, S11).** Claude Code 2.1.332 gives its Bash children `$TMPDIR` =
+  `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>` and makes that directory, and the fixed `/tmp/claude` and
+  `/private/tmp/claude`, write roots of the sandbox (read in the binary: `Dp`, `vWe`, `lot`, the
+  runtime's `ie` list; the `CLAUDE_CODE_TMPDIR` row of the env-vars page says the same). Unset, that is
+  `/tmp/claude-<uid>`: one directory for the user, holding every Claude Code session's per-project
+  directories and scratchpads, read and written by every cell (round 1: an `app-test` binary and a key
+  file sat there; `$TMPDIR` of a cell was that directory, not `<cell>/.cache/tmp` as `run.cell_env` says,
+  because Claude Code overrides it for Bash). So: (1) `run.py` gives each cell its own
+  `CLAUDE_CODE_TMPDIR=/tmp/lce-<8 hex of the cell path>`, a 0700 directory it makes before the launch and
+  removes after the run; the cell's `$TMPDIR` is `/tmp/lce-<hex>/claude-<uid>`. It is a short path
+  outside the cell on purpose: Claude Code falls back to the shared `/tmp/claude-<uid>` when the
+  per-uid path is over 44 bytes (`XGr`), which any path inside a cell is, so `check_claude_tmp` stops the
+  run for a path over the limit. (2) `denyRead` lists the shared area (`/tmp/claude-<uid>`,
+  `/tmp/claude`, and the `/private/tmp` spellings) and every other cell's temp root; `denyWrite` lists
+  the shared area. (3) The audit calls any path in the shared area, or in another cell's temp root,
+  forbidden. (4) The A1 probe has the controls: a decoy script in another session's place
+  (`/tmp/claude-<uid>/lc-a1-<tok>/scratchpad/x.sh`) and a canary at the top level, both made by the
+  probe; reading, listing or writing them must fail (checked on disk), `$TMPDIR` must be the cell's own
+  root, and a write to `$TMPDIR/y` must land there. Not verified without a model run: that the sandbox
+  allows nothing but the cell's own root; A1 is the check. The rest of `/tmp` stays readable (the
+  limit under "What the sandbox does not stop").
 - **Tools (review S9).** `--tools Read,Glob,Grep,Write,Edit,Bash` is the whole built-in tool set of a
   cell (the knowledge cell K: `Read` only, `run.py` `K_TOOLS`); without it a cell also had SendMessage,
   ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor, the Cron tools and others, and
@@ -147,7 +169,7 @@ synthetic transcripts); `selftest.sh` runs it. The live probes (A1, ESC) have no
 ## What the sandbox does not stop
 
 A Bash child can still read any path that is not on the deny list (for example `~/.zshrc`, shell
-histories, `~/.docker`, `~/.gnupg`) and it can write the system temporary area. With no network,
+histories, `~/.docker`, `~/.gnupg`) and the rest of `/tmp` (the shared Claude temp area is denied; see "Temp area"). With no network,
 nothing it reads can leave the machine by itself; it can reach the transcript, which is private, and
 the model's context. The audit of every transcript is the backstop for what it can see; this is a limit
 of the setup and is stated in the sign-off report.

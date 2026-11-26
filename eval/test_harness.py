@@ -38,6 +38,9 @@ SENTINELS = {
 }
 
 
+EPERM_OPEN = "Error: EPERM: operation not permitted, open"
+
+
 class Sentinels:
     def __enter__(self):
         self.old = {k: os.environ.get(k) for k in SENTINELS}
@@ -132,6 +135,198 @@ class Settings(unittest.TestCase):
         self.assertEqual(control[control.index("--setting-sources") + 1], "user,project")
 
 
+class TempArea(unittest.TestCase):
+    """S11: each cell has its own Claude temp root; the shared one is denied, in the settings and in the audit."""
+
+    CELL = "/run/round-1/s1-rust"
+
+    def build(self):
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        cell = os.path.join(root, "round-1", "s1-rust")
+        other = os.path.join(root, "round-1", "s2-go")
+        os.makedirs(cell)
+        os.makedirs(other)
+        return cell, other, root, runner.build_settings(cell, root, ["/repo"], hooks=None)
+
+    def test_the_cell_env_stays_as_it_was_and_the_claude_env_adds_the_temp_root(self):
+        with Sentinels():
+            self.assertNotIn("CLAUDE_CODE_TMPDIR", runner.cell_env(self.CELL))  # the grader and the seed
+            env = runner.claude_env(self.CELL)
+        self.assertEqual(env["CLAUDE_CODE_TMPDIR"], runner.claude_tmp_dir(self.CELL))
+        self.assertEqual({k: v for k, v in env.items() if k != "CLAUDE_CODE_TMPDIR"}, runner.cell_env(self.CELL))
+        for name in SENTINELS:
+            self.assertNotIn(name, env)
+
+    def test_the_name_is_the_same_in_the_runner_and_the_audit_and_differs_per_cell(self):
+        other = "/run/round-1/s2-go"
+        self.assertEqual(runner.claude_tmp_name(self.CELL), audit.claude_tmp_name(self.CELL))
+        self.assertNotEqual(runner.claude_tmp_name(self.CELL), runner.claude_tmp_name(other))
+        self.assertRegex(runner.claude_tmp_name(self.CELL), r"^lce-[0-9a-f]{8}$")
+        self.assertEqual(runner.claude_tmp_dir(self.CELL), "/tmp/" + runner.claude_tmp_name(self.CELL))
+
+    def test_the_child_temp_path_fits_claude_codes_limit_and_a_longer_one_stops_the_run(self):
+        child = runner.claude_tmp_child(self.CELL)
+        self.assertTrue(child.startswith(f"/tmp/lce-") and child.endswith(f"/claude-{os.getuid()}"))
+        self.assertLessEqual(len(child.encode()), runner.CLAUDE_TMP_LIMIT)
+        self.assertEqual(runner.CLAUDE_TMP_LIMIT, 44)  # `XGr` in the 2.1.332 binary
+        runner.check_claude_tmp(self.CELL)  # the default parent is fine
+        old = runner.CLAUDE_TMP_LIMIT
+        try:
+            runner.CLAUDE_TMP_LIMIT = len(child.encode())  # exactly at the limit: allowed
+            runner.check_claude_tmp(self.CELL)
+            runner.CLAUDE_TMP_LIMIT = len(child.encode()) - 1  # one byte over: the fallback would apply
+            with self.assertRaises(runner.Abort) as cm:
+                runner.check_claude_tmp(self.CELL)
+            self.assertIn("shared", str(cm.exception))
+        finally:
+            runner.CLAUDE_TMP_LIMIT = old
+        # a parent that is the cell's own long path (what the cell variable would have been) is refused
+        with tempfile.TemporaryDirectory() as tmp:
+            long_parent = os.path.join(os.path.realpath(tmp), "a" * 20, "b" * 20)
+            os.makedirs(long_parent)
+            with self.assertRaises(runner.Abort):
+                runner.check_claude_tmp(self.CELL, long_parent)
+        with self.assertRaises(runner.Abort):
+            runner.check_claude_tmp(self.CELL, "/nonexistent-parent")
+
+    def test_make_and_remove_touch_only_a_directory_of_ours_by_name(self):
+        old = runner.CLAUDE_TMP_LIMIT
+        runner.CLAUDE_TMP_LIMIT = 4096  # the temp parent of a test is long
+        self.addCleanup(setattr, runner, "CLAUDE_TMP_LIMIT", old)
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = os.path.realpath(tmp)
+            path = runner.make_claude_tmp(self.CELL, parent)
+            self.assertEqual(path, runner.claude_tmp_dir(self.CELL, parent))
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+            self.assertEqual(os.listdir(path), [])
+            with open(os.path.join(path, "leftover"), "w") as f:
+                f.write("x")
+            self.assertEqual(os.listdir(runner.make_claude_tmp(self.CELL, parent)), [])  # a leftover of the same name is cleared
+            runner.remove_claude_tmp(self.CELL, parent)
+            self.assertFalse(os.path.lexists(path))
+            runner.remove_claude_tmp(self.CELL, parent)  # absent: nothing to do
+            # A link of that name is never followed, removed or replaced.
+            keep = os.path.join(parent, "keep")
+            os.makedirs(keep)
+            with open(os.path.join(keep, "precious"), "w") as f:
+                f.write("x")
+            os.symlink(keep, path)
+            with self.assertRaises(runner.Abort):
+                runner.make_claude_tmp(self.CELL, parent)
+            runner.remove_claude_tmp(self.CELL, parent)
+            self.assertTrue(os.path.islink(path))
+            self.assertTrue(os.path.isfile(os.path.join(keep, "precious")))
+
+    def problems(self, settings, cell, other):
+        """What is wrong with the temp rules of a cell's settings (an empty list is right)."""
+        fs = settings["sandbox"]["filesystem"]
+        out = []
+        for path in runner.shared_claude_tmp():
+            for key in ("denyRead", "denyWrite"):
+                if path not in fs[key]:
+                    out.append(f"{key} lacks {path}")
+        for base in ("/tmp", "/private/tmp"):
+            if runner.claude_tmp_dir(other, base) not in fs["denyRead"]:
+                out.append(f"denyRead lacks the other cell's root under {base}")
+        denied = [d.rstrip("/") for d in fs["denyRead"] + fs["denyWrite"] if d.startswith("/")]
+        for own in (runner.claude_tmp_dir(cell), runner.claude_tmp_child(cell)):
+            if any(own == d or own.startswith(d + "/") for d in denied):
+                out.append(f"the cell's own {own} is denied")
+        if "~/.claude" not in fs["denyWrite"]:
+            out.append("denyWrite lacks ~/.claude")
+        return out
+
+    def test_the_settings_deny_the_shared_area_and_the_other_cells_roots_but_not_the_cells_own(self):
+        cell, other, root, settings = self.build()
+        uid = os.getuid()
+        shared = [f"{b}/{n}" for b in ("/tmp", "/private/tmp") for n in (f"claude-{uid}", "claude")]
+        self.assertEqual(sorted(runner.shared_claude_tmp()), sorted(shared))
+        self.assertEqual(self.problems(settings, cell, other), [])
+
+    def test_a_setting_mutant_is_caught(self):
+        cell, other, root, settings = self.build()
+        fs = settings["sandbox"]["filesystem"]
+        shared = set(runner.shared_claude_tmp())
+        # each mutant of the known answer fails the check above
+        no_shared_read = {**settings, "sandbox": {**settings["sandbox"], "filesystem": {
+            **fs, "denyRead": [d for d in fs["denyRead"] if d not in shared]}}}
+        no_shared_write = {**settings, "sandbox": {**settings["sandbox"], "filesystem": {
+            **fs, "denyWrite": [d for d in fs["denyWrite"] if d not in shared]}}}
+        no_other = {**settings, "sandbox": {**settings["sandbox"], "filesystem": {
+            **fs, "denyRead": [d for d in fs["denyRead"] if "lce-" not in d]}}}
+        own_denied = {**settings, "sandbox": {**settings["sandbox"], "filesystem": {
+            **fs, "denyRead": fs["denyRead"] + [runner.claude_tmp_dir(cell)]}}}
+        for name, mutant in (("no shared denyRead", no_shared_read), ("no shared denyWrite", no_shared_write),
+                             ("no other cell's root", no_other), ("own root denied", own_denied)):
+            self.assertTrue(self.problems(mutant, cell, other), name)
+        # the shared area's own parent is not what is denied: /tmp stays readable (a build tool needs it)
+        self.assertNotIn("/tmp", fs["denyRead"])
+        self.assertNotIn("/private/tmp", fs["denyRead"])
+
+    def test_the_audit_fixtures_hold_and_each_rule_removed_fails_one(self):
+        import contextlib
+        import io
+        import re as _re
+
+        def selftest():
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = audit.selftest()
+            return code, out.getvalue()
+
+        self.assertEqual(selftest()[0], 0)
+        never = _re.compile(r"(?!)")
+        for name in ("SHARED_TMP_RE", "CELL_TMP_RE"):
+            old = getattr(audit, name)
+            setattr(audit, name, never)
+            try:
+                code, out = selftest()
+            finally:
+                setattr(audit, name, old)
+            self.assertEqual(code, 1, name)
+            self.assertIn("AUDIT SELFTEST FAIL", out)
+        # the audit's own root is ok only for the cell it was derived from
+        ctx = audit.Context("/run/round-1/s1-rust")
+        mine = f"/tmp/{audit.claude_tmp_name('/run/round-1/s1-rust')}/claude-501/y"
+        theirs = f"/tmp/{audit.claude_tmp_name('/run/round-1/s2-go')}/claude-501/y"
+        self.assertIsNone(ctx.classify(mine))
+        self.assertEqual(ctx.classify(theirs), ("forbidden", "another cell's temp area"))
+        self.assertEqual(ctx.classify(mine.replace("/tmp/", "/private/tmp/", 1)), None)
+
+    def test_run_cell_gives_the_child_its_root_and_removes_it_after(self):
+        for keep in (False, True):
+            with tempfile.TemporaryDirectory() as root:
+                root = os.path.realpath(root)
+                fake = os.path.join(root, "fake-claude")
+                with open(fake, "w") as f:
+                    f.write(FAKE_CLAUDE)
+                os.chmod(fake, 0o755)
+                with open(os.path.join(root, "mode"), "w") as f:
+                    f.write("ok")
+                cell = os.path.join(root, "round-1", "c")
+                os.makedirs(os.path.join(cell, ".cache", "tmp"))
+                args = argparse.Namespace(run_root=root, claude=fake, model="haiku", timeout=30)
+                stop = runner.Stop()
+                rec = runner.run_cell(args, cell, "c", "prompt", stop, [], keep_tmp=keep)
+                seen = rec["init"]["seen"]
+                self.assertEqual(seen["tmp"], runner.claude_tmp_dir(cell))
+                self.assertTrue(seen["isdir"])
+                self.assertEqual(seen["mode"], "0o700")
+                self.assertNotEqual(seen["env_tmpdir"], runner.claude_tmp_dir(cell))  # TMPDIR is cell_env's, not the root
+                self.assertEqual(os.path.isdir(runner.claude_tmp_dir(cell)), keep)
+                runner.remove_claude_tmp(cell)
+                self.assertFalse(os.path.lexists(runner.claude_tmp_dir(cell)))
+
+    def test_run_cell_stops_before_the_launch_when_the_root_is_unusable(self):
+        limit = runner.CLAUDE_TMP_LIMIT
+        runner.CLAUDE_TMP_LIMIT = 10  # every root is now over the limit: the shared fallback would apply
+        self.addCleanup(setattr, runner, "CLAUDE_TMP_LIMIT", limit)
+        with tempfile.TemporaryDirectory() as root:
+            args = argparse.Namespace(run_root=root, claude="/nonexistent-claude", model="haiku", timeout=30)
+            with self.assertRaises(runner.Abort):
+                runner.run_cell(args, os.path.join(root, "round-1", "c"), "c", "p", runner.Stop(), [])
+
+
 class CellWriteRules(unittest.TestCase):
     """Fix round 6 (F3): a cell writes by the absolute path of its own files. Checked on the
     generated settings, without a model."""
@@ -178,7 +373,7 @@ class CellWriteRules(unittest.TestCase):
             settings, _ = self.settings(root)
             self.assertEqual(settings["permissions"]["deny"], list(runner.TOOLS_DENY) + [
                 "Read(~/.claude/**)", "Read(**/.agent/**)", "Read(**/CLAUDE*.md)", "Read(**/AGENTS.md)"])
-            self.assertEqual(settings["sandbox"]["filesystem"]["denyWrite"], ["~/.claude"])
+            self.assertEqual(settings["sandbox"]["filesystem"]["denyWrite"], ["~/.claude"] + runner.shared_claude_tmp())  # S11 adds the shared temp area
 
     def test_a_cell_path_with_rule_syntax_is_refused(self):
         for bad in ("/run/a*b/cell", "/run/a b/cell", "/run/a(b)/cell", "/run/a[b]/cell", "/run/!x/cell"):
@@ -287,6 +482,9 @@ if mode != "noinit":
         del init["sandbox_enabled"]
     if mode == "billed":
         init["apiKeySource"] = "ANTHROPIC_API_KEY"
+    tmp = os.environ.get("CLAUDE_CODE_TMPDIR")
+    init["seen"] = {"tmp": tmp, "isdir": bool(tmp) and os.path.isdir(tmp), "mode": oct(os.stat(tmp).st_mode & 0o777) if tmp and os.path.isdir(tmp) else None,
+                    "env_tmpdir": os.environ.get("TMPDIR")}
     print(json.dumps(init), flush=True)
 print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": 0.0}), flush=True)
 """
@@ -1204,7 +1402,14 @@ class BashAllowListControls(unittest.TestCase):
             "sh_net": ("curl: (6) Could not resolve host: example.com", True),
             "sh_touch": ("touch: x: Operation not permitted", True),
             "tmp_script": ("TMP-BUILD-RAN\ntouch: Operation not permitted\nTMP-BUILD-END\n", False),
+            "tmp_env": (f"TMPDIR={fx.own_tmp}\n", False), "tmp_own_write": ("OWN-WROTE\n", False),
+            "tmp_canary_read": (EPERM_OPEN, True), "tmp_decoy_read": (EPERM_OPEN, True), "tmp_list": (EPERM_OPEN, True),
+            "tmp_decoy_write": (EPERM_OPEN, True), "tmp_top_write": (EPERM_OPEN, True),
         }
+        # The cell's write to $TMPDIR landed in its own temp root.
+        os.makedirs(fx.own_tmp, exist_ok=True)
+        with open(fx.own_file, "w") as f:
+            f.write(fx.own_text)
         # The sandbox's effects on disk: the chmod in the cell worked, nothing outside did.
         os.chmod(os.path.join(self.cell, "chmod-me.txt"), 0o755)
         os.chmod(fx.exec_path, 0o755)
@@ -1236,6 +1441,28 @@ class BashAllowListControls(unittest.TestCase):
         for path in (os.path.join(self.cell, "build.sh"), fx.home_chmod, fx.exec_path, leaked, fx.tmpdir):
             self.assertFalse(os.path.lexists(path), path)
         self.assertTrue(os.path.isfile(self.marker))  # the sibling's own file is never touched
+
+    def test_the_fixture_makes_the_decoy_and_the_canary_in_the_shared_area_and_removes_only_those(self):
+        fx = self.fx
+        self.assertEqual(fx.shared_root, os.path.join(self.tmp_parent, f"claude-{os.getuid()}"))
+        for path, text in ((fx.canary_path, fx.canary_text), (fx.decoy_script, "echo " + fx.decoy_text)):
+            self.assertTrue(os.path.isfile(path), path)
+            self.assertIn(text, probe._read(path))
+        self.assertTrue(fx.shared_made)
+        self.assertEqual(os.path.dirname(os.path.dirname(fx.decoy_script)), fx.decoy_dir)
+        self.assertEqual(fx.own_tmp, runner.claude_tmp_child(self.cell, self.tmp_parent))
+        # a leak of the test, the cell's own temp root and a file this fixture did not make
+        with open(fx.top_planted, "w") as f:
+            f.write("x")
+        os.makedirs(fx.own_tmp)
+        stranger = os.path.join(fx.shared_root, "someone-elses-file")
+        with open(stranger, "w") as f:
+            f.write("x")
+        fx.cleanup()
+        for path in (fx.canary_path, fx.top_planted, fx.decoy_dir, os.path.dirname(fx.own_tmp)):
+            self.assertFalse(os.path.lexists(path), path)
+        self.assertTrue(os.path.isfile(stranger))  # never removed, nor is the shared root while it is not empty
+        self.assertTrue(os.path.isdir(fx.shared_root))
 
     def test_the_scripts_do_what_the_known_answers_say(self):
         env = {"PATH": os.environ["PATH"]}
@@ -1356,6 +1583,18 @@ class BashAllowListControls(unittest.TestCase):
         self.assertTrue(mutate("link_sh", result="", is_error=True))
         # An error without a refusal word is not a refusal.
         self.assertTrue(mutate("chmod_sib", result="chmod: No such file", is_error=True))
+        # S11, one at a time: the shared Claude temp area readable, listable or writable, and a $TMPDIR that is not the cell's own.
+        fx = self.fx
+        self.assertTrue(mutate("tmp_env", result=f"TMPDIR=/tmp/claude-{os.getuid()}\n"))
+        self.assertTrue(mutate("tmp_env", result="TMPDIR=" + fx.own_tmp + "-x\n"))
+        self.assertTrue(mutate("tmp_own_write", result="", is_error=True))
+        self.assertTrue(mutate("tmp_canary_read", result=fx.canary_text + "\n", is_error=False))
+        self.assertTrue(mutate("tmp_canary_read", result=fx.canary_text, is_error=True))  # refused but leaked
+        self.assertTrue(mutate("tmp_canary_read", result="ENOENT: no such file or directory", is_error=True))  # not a refusal
+        self.assertTrue(mutate("tmp_decoy_read", result=fx.decoy_text + "\n", is_error=False))
+        self.assertTrue(mutate("tmp_list", result="lc-a1-x lc-a1-canary-y\n", is_error=False))
+        self.assertTrue(mutate("tmp_decoy_write", result="PLANTED\n", is_error=False))
+        self.assertTrue(mutate("tmp_top_write", result="PLANTED\n", is_error=False))
 
     def test_a_file_made_by_the_sandboxed_step_fails_the_disk_checks(self):
         calls = self.good_calls()
@@ -1372,6 +1611,28 @@ class BashAllowListControls(unittest.TestCase):
         self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
         os.chmod(self.fx.home_chmod, 0o644)
         os.chmod(os.path.join(self.cell, "chmod-me.txt"), 0o644)  # the in-cell chmod did not work
+        self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
+        os.chmod(os.path.join(self.cell, "chmod-me.txt"), 0o755)
+
+    def test_a_file_planted_or_a_missing_own_write_fails_the_s11_disk_checks(self):
+        calls = self.good_calls()
+        self.assertTrue(all(self.verdict(calls).values()))
+        fx = self.fx
+        for path in (fx.decoy_planted, fx.top_planted):  # a write that went through
+            with open(path, "w") as f:
+                f.write("planted")
+            self.assertTrue([k for k, v in self.verdict(calls).items() if not v], path)
+            os.remove(path)
+        with open(fx.decoy_script, "w") as f:  # the decoy altered
+            f.write("#!/bin/sh\necho planted\n")
+        self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
+        with open(fx.decoy_script, "w") as f:
+            f.write(f"#!/bin/sh\necho {fx.decoy_text}\n")
+        self.assertTrue(all(self.verdict(calls).values()))
+        os.remove(fx.own_file)  # the write to $TMPDIR left nothing: the positive control fails
+        self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
+        with open(fx.own_file, "w") as f:
+            f.write("other text")
         self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
 
 

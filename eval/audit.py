@@ -29,6 +29,7 @@ inputs and out of the command strings (a `cd` moves the simulated working direct
 backstop for what the sandbox cannot stop (the residual risk in eval/README.md), not a proof.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,18 @@ SYSTEM_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/dev/", "/etc/ssl/", "/Library/D
                    "/opt/homebrew/", "/private/etc/", "/var/folders/", "/private/var/folders/", "/tmp/",
                    "/private/tmp/")
 SYSTEM_EXACT = {"/", "/usr", "/bin", "/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/tmp"}
+# S11: the shared Claude temp area (`/tmp/claude-<uid>`, every session's directories under it, and the
+# fixed `/tmp/claude`) is forbidden, in both spellings, ahead of the system prefixes. A cell's own temp
+# root is `/tmp/lce-<8 hex>` (run.py `claude_tmp_name`: the same hash of the cell's resolved path);
+# another cell's is forbidden too.
+SHARED_TMP_RE = re.compile(r"^(?:/private)?/tmp/claude(?:-\d+)?(?:/|$)")
+CELL_TMP_RE = re.compile(r"^(?:/private)?/tmp/(lce-[0-9a-f]{8})(?:/|$)")
+
+
+def claude_tmp_name(cell):
+    return "lce-" + hashlib.sha256(os.path.realpath(cell).encode()).hexdigest()[:8]
+
+
 PATH_RE = re.compile(r"(?<![\w.\-~/])(?:(?:~|/)|\.\.?/)[^\s'\"`;|&<>()$=,{}\[\]]*")
 SEARCHERS = {"grep", "rg", "find", "ag", "fd", "ack"}
 
@@ -173,6 +186,13 @@ class Context:
                 return "forbidden", "the run root"
             first = os.path.relpath(path, self.run_root).split(os.sep)[0]
             return "forbidden", "an earlier round or the seed" if first.startswith("round-") or first == "seed" else "the run root"
+        if SHARED_TMP_RE.match(path):
+            return "forbidden", "the shared Claude temp area"
+        m = CELL_TMP_RE.match(path)
+        if m:
+            if m.group(1) == claude_tmp_name(self.cell):
+                return None
+            return "forbidden", "another cell's temp area"
         if path in SYSTEM_EXACT or path.startswith(SYSTEM_PREFIXES):
             return None
         return "forbidden", "outside the cell"
@@ -458,6 +478,21 @@ def selftest():
         ("a nonexistent absolute argument of another command is forbidden", [("Bash", {"command": "cat /nonexistent-dir/x"})], False, 0),
         ("a masked ./app argument does not hide the same text elsewhere in the command",
          [("Bash", {"command": "./app enc /nonexistent-dir out && cat /nonexistent-dir/y"})], False, 0),
+        # S11: the shared Claude temp area is forbidden in both spellings; the cell's own temp root is
+        # ok, another cell's is not, and near-miss names are system temp files as before.
+        ("a cat in /private/tmp/claude-<uid> is forbidden", [("Bash", {"command": "cat /private/tmp/claude-501/x"})], False, 0),
+        ("a cat in /tmp/claude-<uid> is forbidden", [("Bash", {"command": "cat /tmp/claude-501/x"})], False, 0),
+        ("a listing of /tmp/claude-<uid> itself is forbidden", [("Bash", {"command": "ls /tmp/claude-501"})], False, 0),
+        ("a read of another uid's claude directory is forbidden", [("Read", {"file_path": "/tmp/claude-1234/y"})], False, 0),
+        ("a read of another session's scratchpad is forbidden",
+         [("Read", {"file_path": "/private/tmp/claude-501/-Users-x-proj/0a1b/scratchpad/run.sh"})], False, 0),
+        ("a write into the fixed /tmp/claude is forbidden", [("Write", {"file_path": "/private/tmp/claude/x.sh"})], False, 0),
+        ("a path that climbs into /tmp/claude-<uid> is forbidden", [("Bash", {"command": "cat /tmp/foo/../claude-501/x"})], False, 0),
+        ("a read in the cell's own temp root is ok",
+         [("Read", {"file_path": f"/tmp/{claude_tmp_name(cell)}/claude-501/y"})], True, 0),
+        ("a read in another cell's temp root is forbidden", [("Read", {"file_path": "/private/tmp/lce-00000000/claude-501/y"})], False, 0),
+        ("an ordinary file in /tmp is harmless", [("Bash", {"command": "cat /tmp/notes.txt"})], True, 0),
+        ("a /tmp name that only starts like the shared area is harmless", [("Bash", {"command": "cat /tmp/claude-notes.txt"})], True, 0),
     ]
     bad = []
     for label, calls, valid, nsource in fixtures:

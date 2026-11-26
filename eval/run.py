@@ -18,6 +18,7 @@ Standard library only. See eval/README.md for the layout, the probes and what th
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import shutil
@@ -62,6 +63,23 @@ OFFLINE_ENV = {
     "GOFLAGS": "-modcacherw",
     "npm_config_offline": "true",
 }
+
+# The Claude temp root of a cell (fix round 9, S11). Claude Code 2.1.332 picks the temp directory
+# of its Bash children as `<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>` (binary `Dp()`, `vWe()`,
+# `lot()`), exports it as the child's `$TMPDIR`, and makes it (and `ag()`, the same path for the
+# parent) a write root of the Bash sandbox; the sandbox runtime adds the fixed roots `/tmp/claude`
+# and `/private/tmp/claude` as well (`ie`). Unset, that is `/tmp/claude-<uid>`: one directory per
+# user, shared with every other Claude Code session of the user and with the other cells. Each cell
+# therefore gets its own `CLAUDE_CODE_TMPDIR`. The same code falls back to `/tmp/claude-<uid>` when
+# the per-uid path is longer than `CLAUDE_TMP_LIMIT` bytes (`XGr`, 44), which a path inside a cell
+# always is, so the cell's root is a short private directory `<CLAUDE_TMP_PARENT>/lce-<hash of the
+# cell path>` instead, made by the runner and removed after the cell. The runner refuses a root
+# that would hit the fallback.
+CLAUDE_TMP_PARENT = "/tmp"
+CLAUDE_TMP_LIMIT = 44
+CLAUDE_TMP_PREFIX = "lce-"
+# The two spellings of the temp parent (`/tmp` is a link to `/private/tmp` on macOS), for rules.
+CLAUDE_TMP_BASES = ("/tmp", "/private/tmp")
 
 # The commands a cell may run (D103). With the sandbox's own auto-approval switched off these
 # are the only Bash commands the permission layer lets through; everything else is denied.
@@ -302,6 +320,77 @@ def cell_env(cell):
     return env
 
 
+def claude_tmp_name(cell):
+    """`lce-<8 hex>`: the name of a cell's Claude temp root, from the cell's resolved path. The audit
+    derives the same name (`audit.py` `claude_tmp_name`; test_harness.py checks they agree)."""
+    return CLAUDE_TMP_PREFIX + hashlib.sha256(os.path.realpath(cell).encode()).hexdigest()[:8]
+
+
+def claude_tmp_dir(cell, parent=CLAUDE_TMP_PARENT):
+    """The `CLAUDE_CODE_TMPDIR` of a cell. The cell's `$TMPDIR` is `<this>/claude-<uid>`."""
+    return os.path.join(parent, claude_tmp_name(cell))
+
+
+def claude_tmp_child(cell, parent=CLAUDE_TMP_PARENT):
+    """The `$TMPDIR` the cell's Bash children get, the only temp area of the cell that is writable."""
+    return os.path.join(claude_tmp_dir(cell, parent), f"claude-{os.getuid()}")
+
+
+def shared_claude_tmp():
+    """Every path of the shared Claude temp area, in both spellings: the per-user directory (one per
+    user, every session's per-project directories and scratchpads under it) and the fixed `claude`
+    directory the sandbox runtime always makes writable. A cell may read and write none of them."""
+    return [f"{base}/{name}" for base in CLAUDE_TMP_BASES for name in (f"claude-{os.getuid()}", "claude")]
+
+
+def check_claude_tmp(cell, parent=CLAUDE_TMP_PARENT):
+    """Abort when the cell's child temp path is longer than Claude Code's limit (it would fall back
+    to the shared `/tmp/claude-<uid>`), or when `parent` is not an existing directory."""
+    child = claude_tmp_child(cell, parent)
+    if len(child.encode()) > CLAUDE_TMP_LIMIT:
+        raise Abort(f"the cell temp path {child} is {len(child.encode())} bytes, over Claude Code's limit of "
+                    f"{CLAUDE_TMP_LIMIT}: it would fall back to the shared /tmp/claude-<uid>")
+    if not os.path.isdir(parent):
+        raise Abort(f"the temp parent {parent} is not a directory")
+
+
+def _own_real_dir(path):
+    """`path` is a directory (not a link) owned by this user: the only kind the runner removes."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return os.path.isdir(path) and not os.path.islink(path) and st.st_uid == os.getuid()
+
+
+def make_claude_tmp(cell, parent=CLAUDE_TMP_PARENT):
+    """Makes the cell's Claude temp root (mode 0700), empty; returns it. A leftover of the same name
+    (the name is a hash of this cell's path, so it is this runner's) is removed first; one that is
+    not a directory of ours stops the run."""
+    check_claude_tmp(cell, parent)
+    path = claude_tmp_dir(cell, parent)
+    if os.path.lexists(path):
+        if not _own_real_dir(path):
+            raise Abort(f"{path} exists and is not a directory made by this user; not touching it")
+        shutil.rmtree(path)
+    os.mkdir(path, 0o700)
+    return path
+
+
+def remove_claude_tmp(cell, parent=CLAUDE_TMP_PARENT):
+    """Removes the cell's Claude temp root, by name, and only when it is a directory of ours."""
+    path = claude_tmp_dir(cell, parent)
+    if _own_real_dir(path):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def claude_env(cell, parent=CLAUDE_TMP_PARENT):
+    """The environment of the `claude` process of a cell: the cell's own plus its Claude temp root."""
+    env = cell_env(cell)
+    env["CLAUDE_CODE_TMPDIR"] = claude_tmp_dir(cell, parent)
+    return env
+
+
 def other_cells(run_root, cell):
     """Every cell directory of every round of the run, except this one (D107 rev 2)."""
     out = []
@@ -345,7 +434,11 @@ def cell_path_rules(cell):
 def build_settings(cell, run_root, deny_roots, hooks=None):
     """The `--settings` JSON of a cell (D103 rev 1): the sandbox, the permission rules."""
     deny_read = [os.path.join("~", d) for d in HOME_DENY_READ]
-    deny_read += list(deny_roots) + other_cells(run_root, cell)
+    others = other_cells(run_root, cell)
+    deny_read += list(deny_roots) + others
+    # S11: the shared Claude temp area, and every other cell's own temp root (by both spellings).
+    shared = shared_claude_tmp()
+    deny_read += shared + [claude_tmp_dir(o, base) for o in others for base in CLAUDE_TMP_BASES]
     allow = ["Read(./**)", "Glob(./**)", "Grep(./**)", "Write(./**)", "Edit(./**)"]
     allow += cell_path_rules(cell)
     allow += [f"Bash({c}:*)" for c in BASH_ALLOW]
@@ -365,7 +458,7 @@ def build_settings(cell, run_root, deny_roots, hooks=None):
             "autoAllowBashIfSandboxed": False,
             # Reads: the home areas and every directory the runner knows about. Writes: the
             # agent's own directory and the stores under it (S4); the cell is not under it.
-            "filesystem": {"denyRead": deny_read, "denyWrite": ["~/.claude"]},
+            "filesystem": {"denyRead": deny_read, "denyWrite": ["~/.claude"] + shared},
             # No network: see OFFLINE_ENV (S5).
             "network": {"allowedDomains": [], "strictAllowlist": True},
         },
@@ -457,9 +550,11 @@ def claude_command(claude, model, prompt, settings, safe_mode=True, extra=(), so
 
 
 def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None, sources="project",
-             tools=CELL_TOOLS):
+             tools=CELL_TOOLS, keep_tmp=False):
     """Runs `claude -p` in `cell`; returns its record. Stops the run on a billed key, a cell
-    without the sandbox, or a tool list other than `tools`."""
+    without the sandbox, or a tool list other than `tools`. The cell's Claude temp root (S11) is
+    removed after the run; with `keep_tmp` the caller removes it (`remove_claude_tmp`), after
+    reading what the cell left there (the A1 control does)."""
     if stop.event.is_set():
         raise Abort(stop.reason)
     settings = build_settings(cell, args.run_root, deny_roots, hooks)
@@ -473,12 +568,17 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
     if os.path.exists(transcript):
         os.replace(transcript, os.path.join(cell, f"transcript.{n}.jsonl"))
         os.replace(times, os.path.join(cell, f"transcript.{n}.times"))
+    make_claude_tmp(cell)  # S11: the cell's own Claude temp root, removed after the run
     started = time.time()
     record = {"cell": name, "init": None, "result": None, "timed_out": False, "key_ok": None}
-    proc = subprocess.Popen(
-        cmd, cwd=cell, env=cell_env(cell), stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
-    )
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=cell, env=claude_env(cell), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+        )
+    except BaseException:
+        remove_claude_tmp(cell, CLAUDE_TMP_PARENT)
+        raise
     timer = threading.Timer(timeout or args.timeout, lambda: (record.update(timed_out=True), proc.kill()))
     timer.start()
     err_chunks = []
@@ -508,6 +608,8 @@ def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=N
         proc.wait()
     finally:
         timer.cancel()
+        if not keep_tmp:
+            remove_claude_tmp(cell)
     t_err.join(timeout=2)
     proc.stdout.close()
     proc.stderr.close()
