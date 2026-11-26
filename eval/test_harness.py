@@ -186,7 +186,7 @@ class CellWriteRules(unittest.TestCase):
 
     def test_the_bash_allow_list_has_the_read_only_tools_and_nothing_that_runs_a_string(self):
         for name in ("grep", "find", "stat", "which", "cut", "tr", "basename", "dirname", "realpath", "test",
-                     "chmod", "./app"):
+                     "chmod", "./app", "./build.sh"):
             self.assertIn(name, runner.BASH_ALLOW)
         self.assertEqual(set(runner.BASH_ALLOW) & set(runner.BASH_NEVER), set())
         for name in ("sh", "bash", "awk", "xargs", "env", "sed"):
@@ -200,6 +200,10 @@ class CellWriteRules(unittest.TestCase):
             self.assertIn("Bash(grep:*)", allow)
             self.assertIn("Bash(chmod:*)", allow)
             self.assertIn("Bash(./app:*)", allow)
+            self.assertIn("Bash(./build.sh:*)", allow)
+            # Only the exact script form: no interpreter that would run another file or string.
+            for shell in ("sh", "bash", "zsh", "./*", "*.sh"):
+                self.assertNotIn(f"Bash({shell}:*)", allow, shell)
 
     def test_the_cell_prompt_asks_for_the_write_tool_and_one_command_per_call(self):
         prompt = runner.cell_prompt(os.path.join(runner.HERE, "prompt.md"),

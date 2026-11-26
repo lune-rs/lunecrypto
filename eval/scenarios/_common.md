@@ -17,4 +17,4 @@ In the current directory, next to `lunecrypto-docs/` and `lunecrypto/` (do not p
 
 - Create and change files with the Write and Edit tools (a path relative to the current directory, or the absolute path of a file in it). Do not write files from the shell: no `cat > file`, no here-documents, no `echo ... > file`.
 - Run one command per Bash call: no `&&`, `;` or `|` chains and no `$(...)`. The Bash tool keeps its working directory between calls, so `cd` in a call of its own.
-- A file made with the Write tool may not be executable. The grader runs `sh build.sh` before it runs `./app`, so `build.sh` must make `app` executable (`chmod +x app`). You may run `chmod +x app` and `./app ...` yourself to try your program.
+- A file made with the Write tool may not be executable. The grader runs `sh build.sh` before it runs `./app`, so `build.sh` must make `app` executable (`chmod +x app`). You may run `chmod +x build.sh`, `./build.sh`, `chmod +x app` and `./app ...` yourself to build and try your program (one command per call; `sh build.sh` is not allowed).

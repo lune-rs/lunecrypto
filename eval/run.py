@@ -84,6 +84,12 @@ BASH_ALLOW = [
     # program). Both stay inside the cell by the OS sandbox, not by the rule: writes outside the
     # cell are refused (tested live, A1), and `./app` is a path relative to the cell's cwd.
     "chmod", "./app",
+    # Q53: `./build.sh`, the cell's own build script, so a cell can test it before the grader does.
+    # Only this exact form: `sh`, `bash` and `zsh` stay on BASH_NEVER. `Bash(./build.sh:*)` is
+    # `./build.sh *`: it matches `./build.sh` with arguments, not `./build.sh2`, and Claude Code
+    # splits `&&`, `||`, `;`, `|`, `&` and newlines and needs every part allowed (permissions doc,
+    # "Compound commands"). What the script does is bounded by the OS sandbox, not by the rule.
+    "./build.sh",
 ]
 
 # The Bash commands a cell must never be allowed by prefix: each runs an arbitrary string or writes
