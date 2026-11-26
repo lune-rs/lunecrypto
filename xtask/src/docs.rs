@@ -28,7 +28,8 @@
 //!   the example files a task names exist, and (once `REQUIRE_BINDING_EXAMPLES` is on) every
 //!   task that is not Rust-only has all three;
 //! - (i): `llms.txt` carries the four security facts of its statement (M7 step 3): each is
-//!   matched by a fixed key phrase ([`LLMS_SECURITY_FACTS`]).
+//!   matched by a fixed key phrase ([`LLMS_SECURITY_FACTS`]), and the two set-up facts of its
+//!   `## Set up your project` section (M7 step 5c) by theirs ([`LLMS_SETUP_FACTS`]).
 //!
 //! The functions take the repository root, the `cargo metadata` text and the boundary table
 //! text, so fixtures can drive them.
@@ -125,6 +126,38 @@ pub fn llms_security_problems(llms: &str) -> Vec<String> {
         .map(|fact| {
             format!(
                 "llms.txt: the security statement lacks the fact `{}` (key phrase `{}`)",
+                fact.label, fact.phrase
+            )
+        })
+        .collect()
+}
+
+/// The set-up facts of the `llms.txt` `## Set up your project` section (M7 step 5c), in the
+/// same shape as the security facts: each is the trap a cold reader must learn from
+/// `llms.txt` alone, the line that states it (linking the setup section of `bindings.md`), and
+/// the key phrase `--check` looks for.
+pub const LLMS_SETUP_FACTS: [SecurityFact; 2] = [
+    SecurityFact {
+        label: "Rust manifest: no [workspace] table",
+        line: "- Rust: keep the checkout beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).",
+        phrase: "do not add a `[workspace]` table",
+    },
+    SecurityFact {
+        label: "Go layout: checkout outside the build directory",
+        line: "- Go: keep the checkout outside the directory you run `go build` in (beside your module, never inside it, nor in the module cache or the temp directory) ([setup](docs/guide/bindings.md#go)).",
+        phrase: "checkout outside the directory you run `go build` in",
+    },
+];
+
+/// (i): the problems of an `llms.txt` text: one per set-up fact whose key phrase is missing.
+#[must_use]
+pub fn llms_setup_problems(llms: &str) -> Vec<String> {
+    LLMS_SETUP_FACTS
+        .iter()
+        .filter(|fact| !llms.contains(fact.phrase))
+        .map(|fact| {
+            format!(
+                "llms.txt: the set-up section lacks the fact `{}` (key phrase `{}`)",
                 fact.label, fact.phrase
             )
         })
@@ -506,6 +539,11 @@ fn render_llms(index: &Index) -> String {
     );
     let _ = writeln!(out, "Read before you use it:\n");
     for fact in &LLMS_SECURITY_FACTS {
+        let _ = writeln!(out, "{}", fact.line);
+    }
+    let _ = writeln!(out);
+    let _ = writeln!(out, "## Set up your project\n");
+    for fact in &LLMS_SETUP_FACTS {
         let _ = writeln!(out, "{}", fact.line);
     }
     let _ = writeln!(out);
@@ -1627,6 +1665,7 @@ pub fn run_with(
     };
     if let Some(llms) = llms {
         problems.extend(llms_security_problems(&llms));
+        problems.extend(llms_setup_problems(&llms));
     }
     Ok(problems)
 }

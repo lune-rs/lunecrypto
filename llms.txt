@@ -11,6 +11,11 @@ Read before you use it:
 - Dependencies: several dependencies are unaudited; the [security page](docs/guide/security.md) says which, with sources.
 - Trust: a peer's identity key or a new group member is trusted only after its fingerprint is compared over a channel you already trust, never one taken from the received bundle or key package.
 
+## Set up your project
+
+- Rust: keep the checkout beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).
+- Go: keep the checkout outside the directory you run `go build` in (beside your module, never inside it, nor in the module cache or the temp directory) ([setup](docs/guide/bindings.md#go)).
+
 ## Guides
 
 - [Rules](docs/guide/rules.md): the do and never list for code that uses the library

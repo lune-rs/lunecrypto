@@ -8,7 +8,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use xtask::docs::{LLMS_SECURITY_FACTS, Mode, llms_security_problems, run_with};
+use xtask::docs::{
+    LLMS_SECURITY_FACTS, LLMS_SETUP_FACTS, Mode, llms_security_problems, llms_setup_problems,
+    run_with,
+};
 
 type TestResult = Result<(), String>;
 
@@ -234,6 +237,113 @@ fn removing_any_one_security_fact_from_the_file_on_disk_fails_docs_check() -> Te
             problems
                 .iter()
                 .filter(|p| p.contains("security statement"))
+                .count(),
+            1,
+            "{label}: only the removed fact is reported: {problems:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The two set-up facts of the `llms.txt` `## Set up your project` section (M7 step 5c), with
+/// the key phrase each is matched by, written out here independently of the generator's table.
+const SETUP_FACTS: [(&str, &str); 2] = [
+    (
+        "Rust manifest: no [workspace] table",
+        "do not add a `[workspace]` table",
+    ),
+    (
+        "Go layout: checkout outside the build directory",
+        "checkout outside the directory you run `go build` in",
+    ),
+];
+
+fn setup_message(label: &str, phrase: &str) -> String {
+    format!("llms.txt: the set-up section lacks the fact `{label}` (key phrase `{phrase}`)")
+}
+
+#[test]
+fn the_llms_setup_section_follows_the_security_lines_and_states_both_traps() -> TestResult {
+    let repo = Repo::new("llms-setup")?;
+    assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
+    let llms = repo.read("llms.txt")?;
+    let last_security = LLMS_SECURITY_FACTS
+        .last()
+        .ok_or("the security table is empty")?;
+    let security_end = llms
+        .find(last_security.line)
+        .ok_or("the last security line is not in llms.txt")?;
+    let heading = llms
+        .find("## Set up your project")
+        .ok_or("no `## Set up your project` section")?;
+    let guides = llms.find("## Guides").ok_or("no Guides section")?;
+    assert!(
+        security_end < heading && heading < guides,
+        "the set-up section is not between the security lines and the Guides section"
+    );
+    for (label, phrase) in SETUP_FACTS {
+        let at = llms
+            .find(phrase)
+            .ok_or_else(|| format!("`{label}`: key phrase `{phrase}` is not in llms.txt"))?;
+        assert!(
+            heading < at && at < guides,
+            "`{label}` is not in the set-up section"
+        );
+    }
+    // The generator's own table says the same two things, and each line states its phrase.
+    let table: Vec<(&str, &str)> = LLMS_SETUP_FACTS
+        .iter()
+        .map(|f| (f.label, f.phrase))
+        .collect();
+    assert_eq!(table, SETUP_FACTS);
+    for fact in &LLMS_SETUP_FACTS {
+        assert!(
+            fact.line.contains(fact.phrase),
+            "the line of `{}` does not contain its own key phrase",
+            fact.label
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_llms_text_without_any_one_setup_fact_fails_the_check() -> TestResult {
+    let repo = Repo::new("llms-setup-fn")?;
+    repo.run(Mode::Write)?;
+    let clean = repo.read("llms.txt")?;
+    assert_eq!(llms_setup_problems(&clean), Vec::<String>::new());
+    for (label, phrase) in SETUP_FACTS {
+        assert!(
+            clean.contains(phrase),
+            "`{phrase}` not in the generated text"
+        );
+        let broken = clean.replacen(phrase, "", 1);
+        assert_eq!(
+            llms_setup_problems(&broken),
+            [setup_message(label, phrase)],
+            "removing `{label}` must give exactly its problem"
+        );
+    }
+    // A statement with no set-up section fails both facts.
+    assert_eq!(llms_setup_problems("# lunecrypto\n").len(), 2);
+    Ok(())
+}
+
+#[test]
+fn removing_any_one_setup_fact_from_the_file_on_disk_fails_docs_check() -> TestResult {
+    for (n, (label, phrase)) in SETUP_FACTS.into_iter().enumerate() {
+        let repo = Repo::new(&format!("llms-setup-disk-{n}"))?;
+        repo.run(Mode::Write)?;
+        repo.edit("llms.txt", phrase, "")?;
+        let problems = repo.run(Mode::Check)?;
+        assert!(
+            problems.contains(&setup_message(label, phrase)),
+            "{label}: {problems:?}"
+        );
+        assert_eq!(
+            problems
+                .iter()
+                .filter(|p| p.contains("set-up section"))
                 .count(),
             1,
             "{label}: only the removed fact is reported: {problems:?}"
