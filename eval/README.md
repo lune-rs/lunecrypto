@@ -69,7 +69,8 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   alone; Claude Code's permissions page: `//path` is absolute, `/path` anchors at the `--settings`
   file, and Edit rules are the ones that govern Write); a short list of Bash commands (the build
   tools, basic file commands, and read-only text tools that neither write nor run a string: `grep`,
-  `find`, `stat`, `which`, `cut`, `tr`, `basename`, `dirname`, `realpath`, `test`; `run.py`
+  `find`, `stat`, `which`, `cut`, `tr`, `basename`, `dirname`, `realpath`, `test`, plus `chmod` and `./app` (Q51: a cell makes its own `app` executable and runs it; the
+  sandbox keeps `chmod` inside the cell); `run.py`
   `BASH_NEVER` lists what must never be added, tested); WebFetch, WebSearch, Task, Agent, Skill, SendMessage,
   ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor and CronCreate are denied (a second
   layer under `--tools`).
@@ -131,10 +132,9 @@ synthetic transcripts); `selftest.sh` runs it. The live probes (A1, ESC) have no
   call. The documented C link line `$(scripts/check-bindings.sh libs)` is such a line: a cell runs the
   `libs` call first and pastes its output. The Bash tool keeps its working directory between calls.
   `scenarios/_common.md` says so to the cell: the Write and Edit tools for files, one command per call.
-- A cell cannot `chmod` or run `sh` (not on the allow-list). Whether the Write tool sets the
-  executable bit is not checked; the grader's `sh build.sh` runs before the `app` check, so
-  `_common.md` tells the cell to make `app` executable there. A cell may be unable to run its own
-  `./app` before the grader does (not yet seen live).
+- A cell cannot run `sh` (not on the allow-list) but may `chmod` and run its own `./app` (Q51; the
+  sandbox refuses a `chmod` outside the cell). The grader's `sh build.sh` runs before the `app` check, so
+  `_common.md` still tells the cell to make `app` executable there.
 - `go` prints one `error acquiring upload token` line on stderr (its telemetry directory is under the
   denied `~/Library`). It is harmless; the command still runs.
 - The init line lists the installed plugins and skills even under `--safe-mode`. What proves they do

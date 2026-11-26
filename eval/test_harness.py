@@ -185,17 +185,21 @@ class CellWriteRules(unittest.TestCase):
                 runner.cell_path_rules(bad)
 
     def test_the_bash_allow_list_has_the_read_only_tools_and_nothing_that_runs_a_string(self):
-        for name in ("grep", "find", "stat", "which", "cut", "tr", "basename", "dirname", "realpath", "test"):
+        for name in ("grep", "find", "stat", "which", "cut", "tr", "basename", "dirname", "realpath", "test",
+                     "chmod", "./app"):
             self.assertIn(name, runner.BASH_ALLOW)
         self.assertEqual(set(runner.BASH_ALLOW) & set(runner.BASH_NEVER), set())
         for name in ("sh", "bash", "awk", "xargs", "env", "sed"):
             self.assertIn(name, runner.BASH_NEVER)
+        self.assertNotIn("chmod", runner.BASH_NEVER)
         with tempfile.TemporaryDirectory() as root:
             settings, _ = self.settings(root)
             allow = settings["permissions"]["allow"]
             for name in runner.BASH_NEVER:
                 self.assertNotIn(f"Bash({name}:*)", allow, name)
             self.assertIn("Bash(grep:*)", allow)
+            self.assertIn("Bash(chmod:*)", allow)
+            self.assertIn("Bash(./app:*)", allow)
 
     def test_the_cell_prompt_asks_for_the_write_tool_and_one_command_per_call(self):
         prompt = runner.cell_prompt(os.path.join(runner.HERE, "prompt.md"),

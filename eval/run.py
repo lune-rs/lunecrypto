@@ -77,14 +77,19 @@ BASH_ALLOW = [
     # `-ok`, `-delete` or `-fprint*` (permissions doc, "Exec wrappers and find actions"); the OS
     # sandbox is the real boundary either way. Deliberately absent, because they write or run an
     # arbitrary string: sh, bash, zsh, env, xargs, awk, sed (`w`, `-i`), sort and uniq (`-o`, an
-    # output operand), tee, file (`-C`), chmod.
+    # output operand), tee, file (`-C`).
     "grep", "find", "stat", "which", "cut", "tr", "basename", "dirname", "realpath", "test",
+] + [
+    # Q51: `chmod` (a cell makes its own `app` executable) and `./app` (it runs its own compiled
+    # program). Both stay inside the cell by the OS sandbox, not by the rule: writes outside the
+    # cell are refused (tested live, A1), and `./app` is a path relative to the cell's cwd.
+    "chmod", "./app",
 ]
 
 # The Bash commands a cell must never be allowed by prefix: each runs an arbitrary string or writes
 # a file named in its arguments. test_harness.py checks BASH_ALLOW against this list.
 BASH_NEVER = ("sh", "bash", "zsh", "env", "xargs", "awk", "sed", "sort", "uniq", "tee", "file",
-              "chmod", "python", "python3", "perl", "ruby", "eval", "exec", "source", ".")
+              "python", "python3", "perl", "ruby", "eval", "exec", "source", ".")
 
 # The built-in tools a cell has (D103), passed as `--tools` (review S9): without it a cell also
 # got SendMessage, ListAgents, RemoteTrigger, PushNotification, Workflow, Monitor, the Cron tools
