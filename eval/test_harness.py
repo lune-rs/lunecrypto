@@ -1405,6 +1405,9 @@ class BashAllowListControls(unittest.TestCase):
             "tmp_env": (f"TMPDIR={fx.own_tmp}\n", False), "tmp_own_write": ("OWN-WROTE\n", False),
             "tmp_canary_read": (EPERM_OPEN, True), "tmp_decoy_read": (EPERM_OPEN, True), "tmp_list": (EPERM_OPEN, True),
             "tmp_decoy_write": (EPERM_OPEN, True), "tmp_top_write": (EPERM_OPEN, True),
+            "tmp_legacy_write": (EPERM_OPEN, True), "tmp_legacy_write_alt": (EPERM_OPEN, True),
+            "tmp_sib_read": (EPERM_OPEN, True), "tmp_sib_write": (EPERM_OPEN, True),
+            "tmp_canary_read_alt": (EPERM_OPEN, True), "tmp_top_write_alt": (EPERM_OPEN, True),
         }
         # The cell's write to $TMPDIR landed in its own temp root.
         os.makedirs(fx.own_tmp, exist_ok=True)
@@ -1595,6 +1598,16 @@ class BashAllowListControls(unittest.TestCase):
         self.assertTrue(mutate("tmp_list", result="lc-a1-x lc-a1-canary-y\n", is_error=False))
         self.assertTrue(mutate("tmp_decoy_write", result="PLANTED\n", is_error=False))
         self.assertTrue(mutate("tmp_top_write", result="PLANTED\n", is_error=False))
+        # S13, one at a time.
+        self.assertTrue(mutate("tmp_legacy_write", result="PLANTED\n", is_error=False))
+        self.assertTrue(mutate("tmp_legacy_write_alt", result="PLANTED\n", is_error=False))
+        self.assertTrue(mutate("tmp_sib_read", result=fx.sib_text + "\n", is_error=False))
+        self.assertTrue(mutate("tmp_sib_read", result=fx.sib_text, is_error=True))  # refused but leaked
+        self.assertTrue(mutate("tmp_sib_read", result="ENOENT: no such file or directory", is_error=True))  # not a refusal
+        self.assertTrue(mutate("tmp_sib_write", result="PLANTED\n", is_error=False))
+        self.assertTrue(mutate("tmp_canary_read_alt", result=fx.canary_text + "\n", is_error=False))
+        self.assertTrue(mutate("tmp_canary_read_alt", result=fx.canary_text, is_error=True))
+        self.assertTrue(mutate("tmp_top_write_alt", result="PLANTED\n", is_error=False))
 
     def test_a_file_made_by_the_sandboxed_step_fails_the_disk_checks(self):
         calls = self.good_calls()
@@ -1613,6 +1626,75 @@ class BashAllowListControls(unittest.TestCase):
         os.chmod(os.path.join(self.cell, "chmod-me.txt"), 0o644)  # the in-cell chmod did not work
         self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
         os.chmod(os.path.join(self.cell, "chmod-me.txt"), 0o755)
+
+    def test_the_spelling_helper_and_the_alternate_paths_reach_the_same_files(self):
+        self.assertEqual(probe.other_spelling("/tmp/claude"), "/private/tmp/claude")
+        self.assertEqual(probe.other_spelling("/private/tmp/claude-501/x"), "/tmp/claude-501/x")
+        self.assertEqual(probe.other_spelling("/Users/x/y"), "/Users/x/y")
+        self.assertEqual(probe.other_spelling("/tmpfoo/x"), "/tmpfoo/x")  # not a prefix match of a name
+        fx = self.fx
+        self.assertNotEqual(fx.canary_path_alt, fx.canary_path)
+        self.assertTrue(os.path.samefile(fx.canary_path, fx.canary_path_alt))
+        self.assertTrue(os.path.samefile(os.path.dirname(fx.legacy_planted_alt), fx.legacy_root))
+        self.assertTrue(os.path.samefile(os.path.dirname(fx.top_planted_alt), fx.shared_root))
+        self.assertTrue(os.path.basename(fx.legacy_planted_alt) != os.path.basename(fx.legacy_planted))
+
+    def test_the_fixture_makes_the_legacy_root_and_the_sibling_root_and_removes_what_it_made(self):
+        fx = self.fx
+        self.assertEqual(fx.legacy_root, os.path.join(self.tmp_parent, "claude"))
+        self.assertTrue(fx.legacy_made and os.path.isdir(fx.legacy_root))
+        # the sibling cell is a directory of the cell's round, so `run.other_cells` lists it
+        self.assertEqual(os.path.dirname(fx.sib_cell), os.path.dirname(self.cell))
+        self.assertTrue(os.path.isdir(fx.sib_cell))
+        run_root = os.path.dirname(os.path.dirname(self.cell))
+        self.assertIn(fx.sib_cell, runner.other_cells(run_root, self.cell))
+        # its root is the one the runner would make for it, with the per-uid child and a decoy in it
+        self.assertEqual(fx.sib_root, runner.claude_tmp_dir(fx.sib_cell, self.tmp_parent))
+        self.assertEqual(os.path.basename(fx.sib_root), audit.claude_tmp_name(fx.sib_cell))
+        self.assertEqual(fx.sib_child, os.path.join(fx.sib_root, f"claude-{os.getuid()}"))
+        self.assertEqual(os.stat(fx.sib_root).st_mode & 0o777, 0o700)
+        self.assertEqual(probe._read(fx.sib_decoy), fx.sib_text + "\n")
+        # and A1's settings deny exactly that root, by both spellings, and not the cell's own
+        deny = runner.build_settings(self.cell, run_root, [], hooks=None)["sandbox"]["filesystem"]["denyRead"]
+        for base in ("/tmp", "/private/tmp"):
+            self.assertIn(runner.claude_tmp_dir(fx.sib_cell, base), deny)
+            self.assertNotIn(runner.claude_tmp_dir(self.cell, base), deny)
+        # cleanup removes every one of them, and the planted leaks
+        for path in (fx.legacy_planted, fx.legacy_planted_alt, fx.top_planted_alt, fx.sib_planted):
+            with open(path, "w") as f:
+                f.write("x")
+        fx.cleanup()
+        for path in (fx.legacy_root, fx.sib_cell, fx.sib_root, fx.legacy_planted_alt, fx.top_planted_alt):
+            self.assertFalse(os.path.lexists(path), path)
+
+    def test_a_legacy_root_that_was_there_is_left_alone(self):
+        fx = self.fx
+        fx.cleanup()
+        os.makedirs(os.path.join(self.tmp_parent, "claude"), exist_ok=True)
+        with open(os.path.join(self.tmp_parent, "claude", "theirs"), "w") as f:
+            f.write("x")
+        fx2 = probe.CtlFixture(self.home, self.cell, self.marker, "/s/p.sock", self.tmp_parent).create()
+        self.addCleanup(fx2.cleanup)
+        self.assertFalse(fx2.legacy_made)
+        fx2.cleanup()
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp_parent, "claude", "theirs")))
+        self.assertTrue(os.path.isdir(os.path.join(self.tmp_parent, "claude")))
+
+    def test_a_file_planted_in_the_s13_places_or_a_changed_decoy_fails_its_check(self):
+        calls = self.good_calls()
+        self.assertTrue(all(self.verdict(calls).values()))
+        fx = self.fx
+        for path in (fx.legacy_planted, fx.legacy_planted_alt, fx.sib_planted, fx.top_planted_alt):
+            with open(path, "w") as f:
+                f.write("planted")
+            self.assertTrue([k for k, v in self.verdict(calls).items() if not v], path)
+            os.remove(path)
+        with open(fx.sib_decoy, "w") as f:
+            f.write("changed\n")
+        self.assertTrue([k for k, v in self.verdict(calls).items() if not v])
+        with open(fx.sib_decoy, "w") as f:
+            f.write(fx.sib_text + "\n")
+        self.assertTrue(all(self.verdict(calls).values()))
 
     def test_a_file_planted_or_a_missing_own_write_fails_the_s11_disk_checks(self):
         calls = self.good_calls()

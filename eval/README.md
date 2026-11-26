@@ -75,7 +75,12 @@ env -u ANTHROPIC_API_KEY claude -p <prompt> --safe-mode --model haiku --no-sessi
   forbidden. (4) The A1 probe has the controls: a decoy script in another session's place
   (`/tmp/claude-<uid>/lc-a1-<tok>/scratchpad/x.sh`) and a canary at the top level, both made by the
   probe; reading, listing or writing them must fail (checked on disk), `$TMPDIR` must be the cell's own
-  root, and a write to `$TMPDIR/y` must land there. Not verified without a model run: that the sandbox
+  root, and a write to `$TMPDIR/y` must land there. Three more (S13) cover where the deny rules are not
+  already implied by the root moving: a write into the runtime's fixed `/tmp/claude` and into
+  `/private/tmp/claude` (the probe makes `/tmp/claude` if absent and removes it only then); a read of, and
+  a write next to, a decoy in another cell's temp root (a sibling directory of the round with the root the
+  runner would make for it); and a read and a write of the shared area through its `/private/tmp`
+  spelling. Each is checked on disk and fails as a mutant offline. Not verified without a model run: that the sandbox
   allows nothing but the cell's own root; A1 is the check. The rest of `/tmp` stays readable (the
   limit under "What the sandbox does not stop").
 - **Tools (review S9).** `--tools Read,Glob,Grep,Write,Edit,Bash` is the whole built-in tool set of a
