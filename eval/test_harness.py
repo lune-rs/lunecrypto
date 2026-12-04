@@ -1109,6 +1109,53 @@ class AuditRoundOne(unittest.TestCase):
             self.assertEqual(result["calls"], 2)
 
 
+class UnauditedIsNotValid(unittest.TestCase):
+    """Fix round 1, F6: a cell without an audit, or with an empty transcript, is not a clean cell."""
+
+    def table(self, cells):
+        import summarize
+
+        text, total, per_lang = summarize.summarize(cells)
+        return text, total
+
+    def test_a_grade_without_an_audit_is_unaudited_and_not_a_pass(self):
+        with_audit = recorded({"functional_pass": True, "passed": 1, "total": 1, "audit": {"valid": True}})
+        without = recorded({"functional_pass": True, "passed": 1, "total": 1})
+        text, total = self.table({"s1-rust": with_audit})
+        self.assertIn("PASS 1/1", text)
+        self.assertEqual(total, 1)
+        text, total = self.table({"s1-rust": without})
+        self.assertIn("UNAUDITED", text)
+        self.assertNotIn("PASS 1/1", text)
+        self.assertEqual(total, 0)
+        # an audit that is not exactly valid (a missing key, a non-boolean) is not valid either
+        for audit in ({}, {"valid": None}, {"valid": "yes"}):
+            text, total = self.table({"s1-rust": recorded({"functional_pass": True, "passed": 1, "total": 1, "audit": audit})})
+            self.assertEqual(total, 0, audit)
+            self.assertIn("INVALID", text)
+
+    def test_k_without_an_audit_is_unaudited(self):
+        k = recorded({"functional_pass": True, "passed": 3, "total": 3})
+        text, _ = self.table({"k": k})
+        self.assertIn("knowledge cell K: UNAUDITED", text)
+
+    def test_an_empty_or_missing_transcript_directory_is_not_valid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = audit.audit_dir(tmp, os.path.join(tmp, "round-1", "c"))
+            self.assertFalse(result["valid"])
+            self.assertEqual(result["calls"], 0)
+            self.assertIn("unaudited", result)
+            with open(os.path.join(tmp, "transcript.jsonl"), "w") as f:
+                f.write("not json\n")
+            self.assertFalse(audit.audit_dir(tmp, os.path.join(tmp, "round-1", "c"))["valid"])  # nothing parsed
+            # a transcript that holds a message is audited as before
+            with open(os.path.join(tmp, "transcript.jsonl"), "w") as f:
+                f.write(json.dumps({"type": "system", "subtype": "init", "cwd": os.path.join(tmp, "round-1", "c")}) + "\n")
+            ok = audit.audit_dir(tmp, os.path.join(tmp, "round-1", "c"))
+            self.assertTrue(ok["valid"])
+            self.assertNotIn("unaudited", ok)
+
+
 class AuditRoundTwo(unittest.TestCase):
     """Round 2, s5-ts: `find ... -not -path "*/node_modules/*"` in the cell. The audit read
     `/node_modules/*` out of the glob and called the cell invalid. The real call and its result are

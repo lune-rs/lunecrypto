@@ -420,8 +420,12 @@ def audit_dir(transcripts, cell, roots=(), repo=""):
     forbidden = [c for c in calls if c["class"] == "forbidden"]
     source = [c for c in calls if c["class"] == "source"]
     viol = violations(msgs)
-    return {"valid": not forbidden, "forbidden": forbidden, "consulted_source": source,
-            "calls": len(calls), "violations": viol}
+    result = {"valid": bool(msgs) and not forbidden, "forbidden": forbidden, "consulted_source": source,
+              "calls": len(calls), "violations": viol}
+    if not msgs:
+        # A lost or misplaced transcript is an unaudited cell, never a clean one.
+        result["unaudited"] = "no transcript message was loaded"
+    return result
 
 
 # ---- self-test: fixtures with known answers -----------------------------------------------------

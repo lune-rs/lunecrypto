@@ -69,9 +69,13 @@ def summarize(cells):
             if cell is None:
                 row.append("missing")
                 continue
-            valid = cell.get("audit", {}).get("valid", True)
+            cell_audit = cell.get("audit")
+            # No audit (or one that is not exactly valid) is not a pass: unaudited is not clean.
+            valid = isinstance(cell_audit, dict) and cell_audit.get("valid") is True
             ok = cell["functional_pass"] and valid
-            if not valid:
+            if cell_audit is None:
+                text = "UNAUDITED"
+            elif not valid:
                 text = "INVALID"
             else:
                 text = f"{'PASS' if ok else 'fail'} {cell['passed']}/{cell['total']}"
@@ -91,7 +95,9 @@ def summarize(cells):
     lines.append("")
     if k is None:
         lines.append("knowledge cell K: missing")
-    elif not k.get("audit", {}).get("valid", True):
+    elif k.get("audit") is None:
+        lines.append("knowledge cell K: UNAUDITED")
+    elif k["audit"].get("valid") is not True:
         lines.append("knowledge cell K: INVALID")
     else:
         lines.append(f"knowledge cell K: {'controls pass' if k['functional_pass'] else 'controls fail'} "
