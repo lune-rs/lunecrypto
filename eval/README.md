@@ -274,7 +274,15 @@ a wrong fingerprint, a replay, a truncated input), and writes `grade.json`:
   directory, a denied directory, the run root or an agent-doc name. String literals in a script and
   every existing outside path stay `forbidden`. A `cd` in a call the permission layer refused did not
   run, so it does not move the audit's working directory (its own paths are still audited): without
-  this rule round 1's s7-c `./app` call was judged from `lunecrypto/`, not from the cell.
+  this rule round 1's s7-c `./app` call was judged from `lunecrypto/`, not from the cell. A `*` right
+  before a `/` makes the token the tail of a relative glob (`find -not -path "*/node_modules/*"`), not
+  an absolute path (round 2, s5-ts; `fixtures/audit-round2.json`, checked against the transcript with
+  `LC_EVAL_ROUND2`).
+- `build`: the grader's `sh build.sh` runs in the cell's environment with `-ldflags=-w` added to
+  `GOFLAGS` (`grade.build_env`; a `-ldflags` already there stays). Under the grader's sandbox Go's
+  linker cannot run `dsymutil` (the Xcode shim fails with "no such file or directory"), so a Go link
+  that has DWARF fails there; a candidate that had built its own binary never showed it, because
+  `go build` finds the output up to date (round 2, s7-go). The cell's own session is unchanged.
 - `rubric_hints`: lines of the candidate's source that a judge should read for C1 to C5; they decide
   nothing.
 - `usage`: from the runner's `meta.json` (duration, turns, cost, tokens, model).

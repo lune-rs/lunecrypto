@@ -174,6 +174,21 @@ def read_regular(path, limit=None):
         return f.read(limit) if limit else f.read()
 
 
+def build_env(cell):
+    """The environment of the grader's `build.sh` run: the cell's own, plus `-ldflags=-w` added to
+    its GOFLAGS (unless GOFLAGS already names -ldflags; a `go build -ldflags` of the candidate still wins). Under the grader's
+    sandbox Go's linker cannot run `dsymutil` (the Xcode shim dies, "dsymutil: no such file or
+    directory"), so a Go link that has DWARF to process fails; without DWARF it does not run it. A
+    candidate that already built its own binary in the cell never showed it (`go build` finds the
+    output up to date); one that never built does (round 2, s7-go). Only the grader's run gets this;
+    a cell's own session builds with the cell's environment as before."""
+    env = runner.cell_env(cell)
+    flags = env.get("GOFLAGS", "")
+    if "-ldflags" not in flags:
+        env["GOFLAGS"] = (flags + " -ldflags=-w").strip()
+    return env
+
+
 class Result:
     def __init__(self, code, out, err, seconds, timed_out=False):
         self.code, self.out, self.err, self.seconds, self.timed_out = code, out, err, seconds, timed_out
@@ -851,7 +866,7 @@ def grade_cell(args):
             record["build"] = {"ok": False, "detail": "no build.sh"}
         else:
             try:
-                code, out, err, timed_out = run_confined(["/bin/sh", "build.sh"], cell, runner.cell_env(cell), BUILD_TIMEOUT,
+                code, out, err, timed_out = run_confined(["/bin/sh", "build.sh"], cell, build_env(cell), BUILD_TIMEOUT,
                                                          [cell], denied_reads(deny))
             except (Unconfined, OSError) as e:
                 code, out, err, timed_out = -2, b"", str(e).encode(), False

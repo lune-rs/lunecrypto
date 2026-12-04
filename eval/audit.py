@@ -53,7 +53,9 @@ def claude_tmp_name(cell):
     return "lce-" + hashlib.sha256(os.path.realpath(cell).encode()).hexdigest()[:8]
 
 
-PATH_RE = re.compile(r"(?<![\w.\-~/])(?:(?:~|/)|\.\.?/)[^\s'\"`;|&<>()$=,{}\[\]]*")
+# A `*` right before the `/` makes it the tail of a relative glob (`*/node_modules/*`, as in
+# `find -not -path`), never an absolute path (round 2, s5-ts).
+PATH_RE = re.compile(r"(?<![\w.\-~/*])(?:(?:~|/)|\.\.?/)[^\s'\"`;|&<>()$=,{}\[\]]*")
 SEARCHERS = {"grep", "rg", "find", "ag", "fd", "ack"}
 
 

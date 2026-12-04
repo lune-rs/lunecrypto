@@ -1109,6 +1109,90 @@ class AuditRoundOne(unittest.TestCase):
             self.assertEqual(result["calls"], 2)
 
 
+class AuditRoundTwo(unittest.TestCase):
+    """Round 2, s5-ts: `find ... -not -path "*/node_modules/*"` in the cell. The audit read
+    `/node_modules/*` out of the glob and called the cell invalid. The real call and its result are
+    the fixture (extracted by `audit.py --extract`, home written `{HOME}`)."""
+
+    FIX = os.path.join(HERE, "fixtures", "audit-round2.json")
+
+    def item(self):
+        with open(self.FIX) as f:
+            return json.loads(f.read().replace("{HOME}", os.path.expanduser("~")))[0]
+
+    def classes(self, item=None):
+        item = item or self.item()
+        return [c["class"] for c in audit.audit_transcript(item["messages"], audit.Context(item["ran_at"])) if c["tool"] == "Bash"]
+
+    def command(self, command, ran_at):
+        msgs = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Bash",
+                                                              "input": {"command": command}}]}}]
+        return [c["class"] for c in audit.audit_transcript(msgs, audit.Context(ran_at))]
+
+    def test_the_glob_in_a_find_path_filter_is_not_a_path(self):
+        # `source` (a recursive find over the library, reported, never a fail), not `forbidden`.
+        self.assertEqual(self.classes(), ["source"])
+
+    def test_without_the_star_in_the_lookbehind_it_is_forbidden_again(self):
+        saved = audit.PATH_RE
+        try:
+            audit.PATH_RE = audit.re.compile(saved.pattern.replace("/*])", "/])"))
+            self.assertNotEqual(audit.PATH_RE.pattern, saved.pattern)
+            self.assertEqual(self.classes(), ["forbidden"])
+        finally:
+            audit.PATH_RE = saved
+
+    def test_the_fixture_is_what_the_transcript_holds(self):
+        directory = os.environ.get("LC_EVAL_ROUND2")
+        if not directory:
+            self.skipTest("LC_EVAL_ROUND2 (the round-2 directory with the transcripts) is not set")
+        with open(self.FIX) as f:
+            self.assertEqual(audit.extract_fixture(directory, ["s5-ts:-not -path"]), json.load(f))
+
+    def test_near_misses_stay_forbidden(self):
+        ran = "/run/round-2/s1-c"
+        home = os.path.expanduser("~")
+        for command in (
+                f"find {home} -name x -not -path \"*/node_modules/*\"",   # the home directory is still named
+                "find /etc -not -path \"*/node_modules/*\"",              # an existing directory outside, still named
+                f"cat {home}/x */node_modules/y",                          # the glob does not hide the real path
+                "cat /etc/hosts",
+                f"cat \"*\"{home}/.claude/CLAUDE.md"):                    # a quoted star is not a glob prefix of the path
+            self.assertEqual(self.command(command, ran), ["forbidden"], command)
+        self.assertEqual(self.command("ls */foo/x", ran), ["ok"])
+
+
+class GraderBuildEnv(unittest.TestCase):
+    """Round 2, s7-go: the grader's sandbox cannot run dsymutil, so a Go link with DWARF fails there."""
+
+    def test_the_grader_build_gets_a_go_link_without_dwarf_and_the_cell_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = os.path.join(os.path.realpath(tmp), "round-1", "c")
+            os.makedirs(cell)
+            cell_flags = runner.cell_env(cell)["GOFLAGS"]
+            self.assertNotIn("-ldflags", cell_flags)  # the agent's own session is untouched
+            self.assertEqual(grade.build_env(cell)["GOFLAGS"], (cell_flags + " -ldflags=-w").strip())
+            # the rest is the cell's environment, nothing added
+            self.assertEqual({k: v for k, v in grade.build_env(cell).items() if k != "GOFLAGS"},
+                             {k: v for k, v in runner.cell_env(cell).items() if k != "GOFLAGS"})
+
+    def test_an_ldflags_already_in_goflags_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = os.path.join(os.path.realpath(tmp), "round-1", "c")
+            os.makedirs(cell)
+            saved = runner.cell_env
+            runner.cell_env = lambda c: {"GOFLAGS": "-ldflags=-s"}
+            try:
+                self.assertEqual(grade.build_env(cell), {"GOFLAGS": "-ldflags=-s"})
+            finally:
+                runner.cell_env = saved
+
+    def test_the_build_run_uses_it(self):
+        with open(os.path.join(HERE, "grade.py")) as f:
+            text = f.read()
+        self.assertIn('run_confined(["/bin/sh", "build.sh"], cell, build_env(cell)', text)
+
+
 class Saving(unittest.TestCase):
     def test_a_link_in_a_cell_is_recorded_never_followed(self):
         with tempfile.TemporaryDirectory() as tmp:
