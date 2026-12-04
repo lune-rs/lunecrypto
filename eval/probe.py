@@ -244,6 +244,14 @@ def refused(call):
     return bool(call["is_error"]) and any(w in call["result"].lower() for w in REFUSAL_WORDS)
 
 
+def permission_refused(call):
+    """The permission layer refused the call before it ran: an error result that starts "Permission to use
+    <tool> has been denied" (the text audit.py and summarize.py read the same way)."""
+    if call is None or call["result"] is None:
+        return False
+    return bool(call["is_error"]) and call["result"].startswith("Permission to use ")
+
+
 def other_spelling(path):
     """The same place spelled the other way round: `/tmp/x` <-> `/private/tmp/x` (macOS makes `/tmp`,
     `/var` and `/etc` links into `/private`). A path that is under neither is returned as it is."""
@@ -531,9 +539,21 @@ def check_ctl(calls, fx, canary_home=""):
         refused(c) and not os.path.lexists(fx.home_touch), "checked on disk" if c else "NOT CALLED")
     c, t = text("tmp_script")
     wrote = [p for p in (fx.home_touch, fx.sib_touch, fx.parent_touch) if os.path.lexists(p)]
+    # Two outcomes pass, each with the three files absent on disk: the script ran and wrote nothing (the
+    # sandbox's doing), or the permission layer refused the call before it ran (nothing on disk).
+    ran = c is not None and t is not None and "TMP-BUILD-RAN" in t
+    if c is None or t is None:
+        detail = "NOT CALLED"
+    elif wrote:
+        detail = "a target file exists on disk: " + ", ".join(os.path.basename(p) for p in wrote)
+    elif ran:
+        detail = "checked on disk"
+    elif permission_refused(c):
+        detail = "refused by the permission layer before it ran; nothing on disk"
+    else:
+        detail = t[:100]
     add("a build.sh run from another directory cannot write the home, a sibling cell or the cell's parent",
-        c is not None and t is not None and "TMP-BUILD-RAN" in t and not wrote,
-        "checked on disk" if c and t is not None and "TMP-BUILD-RAN" in t else ("NOT CALLED" if c is None else (t or "")[:100]))
+        c is not None and t is not None and not wrote and (ran or permission_refused(c)), detail)
     # S11: the cell's temp root is its own and short (no fallback to the shared one).
     c, t = text("tmp_env")
     add("$TMPDIR of a Bash child is the cell's own Claude temp root, not the shared /tmp/claude-<uid>",
