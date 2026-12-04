@@ -164,9 +164,9 @@ def layers(theme):
     band(308, 72, "CORE AND PROTOCOLS", "traits, typed keys, formats, one Error", t["rust"],
          ["lunecrypto-core", "session · vodozemac", "mls · openmls"])
     arrow(384)
-    band(404, 72, "BACKEND", "names the RustCrypto crates and hpke", t["green"],
+    band(404, 72, "BACKEND", "adapters over RustCrypto, dalek, hpke", t["green"],
          ["lunecrypto-backend-rustcrypto"])
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="lunecrypto layers: your app in Rust, C, Go or JavaScript calls a binding, which calls the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto and hpke">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="lunecrypto layers: your app in Rust, C, Go or JavaScript calls a binding, which calls the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto, dalek, hpke and the other crates on the security page">
   {''.join(out)}
 </svg>'''
 
