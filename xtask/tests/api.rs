@@ -79,6 +79,49 @@ fn a_changed_parameter_type_drops_a_baseline_line() -> TestResult {
     Ok(())
 }
 
+/// F4: rustfmt's trailing comma is formatting. A signature on one line and the same signature
+/// broken over lines (as rustfmt does past its width) are one frozen line, so moving an item or
+/// a toolchain bump cannot make a frozen line look removed.
+#[test]
+fn a_signature_on_one_line_and_over_several_lines_is_one_line() -> TestResult {
+    let one = lib(
+        "pub fn f<T: Clone>(key: &[u8], aad: &[u8]) -> Result<Vec<u8>, E> where T: Send { x }\n\
+         pub struct S;\nimpl S { pub fn g(&self, a: u8, b: u8) -> u8 { a } }\n",
+    )?;
+    let many = lib(
+        "pub fn f<T: Clone,>(\n    key: &[u8],\n    aad: &[u8],\n) -> Result<\n    Vec<u8>,\n    E,\n>\nwhere\n    T: Send,\n{ x }\n\
+         pub struct S;\nimpl S {\n    pub fn g(\n        &self,\n        a: u8,\n        b: u8,\n    ) -> u8 { a }\n}\n",
+    )?;
+    assert_eq!(one.lines, many.lines);
+    assert!(
+        one.lines
+            .iter()
+            .all(|l| !l.contains(",)") && !l.contains(",>")),
+        "{:?}",
+        one.lines
+    );
+    // a real change still drops the line
+    let changed = lib(
+        "pub fn f<T: Clone>(key: &[u8], aad: &[u8]) -> Result<Vec<u8>, E> where T: Sync { x }\n\
+         pub struct S;\nimpl S { pub fn g(&self, a: u8, b: u8) -> u8 { a } }\n",
+    )?;
+    let gone = dropped(&one, &changed);
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    assert!(gone[0].contains("where T: Send"), "{gone:?}");
+    Ok(())
+}
+
+/// The comma of a one-element tuple is part of the type: `(u8,)` is not `(u8)`.
+#[test]
+fn the_comma_of_a_one_element_tuple_is_kept() -> TestResult {
+    let tuple = lib("pub fn f() -> (u8,) { (0,) }")?;
+    let plain = lib("pub fn f() -> (u8) { 0 }")?;
+    assert!(has(&tuple.lines, "fn f() -> (u8,)"), "{:?}", tuple.lines);
+    assert!(has(&plain.lines, "fn f() -> (u8)"), "{:?}", plain.lines);
+    assert_ne!(tuple.lines, plain.lines);
+    Ok(())
+}
+
 #[test]
 fn a_removed_pub_a_removed_variant_and_an_added_fn() -> TestResult {
     let v1 = lib("pub fn f() {} pub enum E { A, B }")?;

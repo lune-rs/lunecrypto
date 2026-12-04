@@ -50,7 +50,7 @@ pub const BASELINE_SHA256: [(&str, &str); 5] = [
     ),
     (
         "rust",
-        "a28be078caa3cb5c0470756076d0f093653657fbddab10afd35069cddeb29925",
+        "d53b5605cb5c9ea3c53434f7b85f0d0507b85af56be1d44e868378ecf14859fa",
     ),
     (
         "ts",
