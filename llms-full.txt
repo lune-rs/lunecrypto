@@ -1511,6 +1511,10 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Advisories.** `cargo deny check advisories` against the RustSec database fetched on
   2026-11-25 reports none for any crate in the table, at the versions in `Cargo.lock`. No pinned
   version is yanked (crates.io, queried per version on the same day).
+- **RUSTSEC-2026-0620 (read 2026-12-05).** `curve25519-dalek` 5.0.0 (reached through
+  `ed25519-dalek`, `x25519-dalek`, `hpke` and `vodozemac`) computed wrong results for scalar
+  multiplication on an attacker-chosen point, on the AVX-512 backend only. No lunecrypto build
+  turns that backend on, and the lock now holds 5.1.0, the first fixed release.
 - **Newer releases.** crates.io's newest stable release of every crate in the table is the version
   in use (the two `hpke` rows are the 0.15.1 pin and vodozemac's 0.14.1). The only newer
   versions are release candidates of the MLS engine: `openmls` 0.10.0-rc.1 and `openmls_traits`

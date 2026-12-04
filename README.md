@@ -63,10 +63,10 @@ and uses it correctly.
   signatures and the ratchet after the first message are classical. MLS groups use classical
   suites. The security page says why.
 - 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
-  hpke, vodozemac, openmls). The one composition of our own is the PQXDH key agreement in
-  `lunecrypto-session`, a scoped exception that is unaudited (the security page says so). Each
-  vendor crate is named in exactly one crate and module, and a boundary check fails the build if
-  that slips.
+  hpke, vodozemac, openmls). Our own compositions are the PQXDH key agreement in
+  `lunecrypto-session` (a scoped exception) and the glue over openmls in `lunecrypto-mls`; both
+  are unaudited, and the security page says so. Each vendor crate is named in exactly one crate
+  and module, and a boundary check fails the build if that slips.
 - 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop inside the library, print as
   `[redacted]` and are compared in constant time. What a binding hands back is yours to wipe
   (`lc_wipe`, `lunecrypto.Wipe`, `fill(0)`), and Go and JS cannot wipe the copies their runtimes
@@ -148,7 +148,7 @@ and TypeScript (injecting randomness for tests is Rust only), and the gate runs 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/layers-dark.svg">
-    <img alt="Your app in Rust, C, Go or JavaScript calls a binding; bindings call the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto and hpke" src="docs/images/readme/layers-light.svg" width="100%">
+    <img alt="Your app in Rust, C, Go or JavaScript calls a binding; bindings call the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto, dalek, hpke and the other crates on the security page" src="docs/images/readme/layers-light.svg" width="100%">
   </picture>
 </p>
 
