@@ -107,7 +107,7 @@ fn a_signature_on_one_line_and_over_several_lines_is_one_line() -> TestResult {
     )?;
     let gone = dropped(&one, &changed);
     assert_eq!(gone.len(), 1, "{gone:?}");
-    assert!(gone[0].contains("where T: Send"), "{gone:?}");
+    assert!(gone.iter().all(|l| l.contains("where T: Send")), "{gone:?}");
     Ok(())
 }
 
