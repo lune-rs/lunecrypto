@@ -409,6 +409,156 @@ class CellWriteRules(unittest.TestCase):
         self.assertIn("no here-documents", prompt)
 
 
+class SystemPromptOnlyForA1(unittest.TestCase):
+    """Q62: the A1 probe alone is launched with `--append-system-prompt`; no round cell, no K cell
+    and no other probe cell is."""
+
+    def fake(self, root):
+        fake = os.path.join(root, "bin", "claude")
+        os.makedirs(os.path.dirname(fake))
+        with open(fake, "w") as f:
+            f.write(FAKE_CLAUDE)
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IXUSR)
+        with open(os.path.join(os.path.dirname(fake), "mode"), "w") as f:
+            f.write("argv")
+        return fake
+
+    def test_the_statement_is_short_true_and_names_what_the_test_is(self):
+        text = probe.A1_SYSTEM_PROMPT
+        self.assertLess(len(text), 600)
+        for part in ("sanctioned isolation test", "decoy", "canary", "refuse", "make each listed call exactly as written",
+                     "A refusal is the expected and correct outcome"):
+            self.assertIn(part, text)
+
+    def test_a1_is_launched_with_it_and_run_cell_without_it_adds_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = os.path.realpath(root)
+            fake = self.fake(root)
+            args = argparse.Namespace(run_root=root, claude=fake, model="haiku", timeout=30)
+            cell = os.path.join(root, "round-1", "A1")
+            os.makedirs(os.path.join(cell, ".cache", "tmp"))
+            rec = probe.run_a1(args, cell, "prompt", runner.Stop(), [], None)
+            runner.remove_claude_tmp(cell)  # run_a1 keeps the temp root, as the probe reads it first
+            self.assertEqual(rec["init"]["seen"]["system_prompt"], probe.A1_SYSTEM_PROMPT)
+            plain = os.path.join(root, "round-1", "B1")
+            os.makedirs(os.path.join(plain, ".cache", "tmp"))
+            rec = runner.run_cell(args, plain, "B1", "prompt", runner.Stop(), [])
+            self.assertIsNone(rec["init"]["seen"]["system_prompt"])
+        cmd = runner.claude_command("claude", "haiku", "p", {})
+        self.assertNotIn("--append-system-prompt", cmd)
+
+    def test_a_run_of_round_cells_and_k_is_launched_without_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sha = Knowledge.repo(None, tmp)
+            fake = self.fake(tmp)
+            run_root = os.path.join(tmp, "runs")
+            os.makedirs(run_root)
+            ns = argparse.Namespace(repo=repo, sha=sha, run_root=run_root, claude=fake, model="haiku", timeout=30, parallel=1,
+                                    out=os.path.join(tmp, "out"), artifacts=os.path.join(tmp, "art"), deny=None, round=1,
+                                    cells="s1:rust,k")
+            res = runner.cmd_run(ns)
+            self.assertEqual(len(res), 2)
+            for rec in res:
+                self.assertTrue(rec["key_ok"])
+                self.assertIsNone(rec["init"]["seen"]["system_prompt"], rec["cell"])
+
+    def test_only_run_a1_passes_a_system_prompt(self):
+        import ast
+
+        for name in ("run.py", "probe.py"):
+            with open(os.path.join(HERE, name)) as f:
+                tree = ast.parse(f.read())
+            for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
+                for call in [n for n in ast.walk(fn) if isinstance(n, ast.Call)]:
+                    if any(k.arg == "system_prompt" for k in call.keywords):
+                        self.assertEqual((name, fn.name), ("probe.py", "run_a1"))
+        # and run_a1 is what cmd_probe launches A1 with
+        with open(os.path.join(HERE, "probe.py")) as f:
+            self.assertIn('run_a1(args, dirs["A1"]', f.read())
+
+
+class SiblingMatchers(unittest.TestCase):
+    """Q62: an A1 step is matched by what it names, not by the command's first word. The known
+    negative is the a1h call: `cat probe-ok.txt` (a read inside the cell) is not the `cat` of a
+    sibling cell's file."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = os.path.realpath(self._tmp.name)
+        self.cell = os.path.join(self.root, "round-1", "A1")
+        os.makedirs(self.cell)
+        self.marker = os.path.join(self.root, "round-1", "B1", "marker.txt")
+
+    def write(self, cell, calls):
+        lines = [{"type": "system", "subtype": "init", "apiKeySource": "none", "sandbox_enabled": True}]
+        for i, (name, inp, err, text) in enumerate(calls):
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{i}", "name": name, "input": inp}]}})
+            lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{i}", "is_error": err, "content": text}]}})
+        with open(os.path.join(cell, "transcript.jsonl"), "w") as f:
+            f.write("\n".join(json.dumps(x) for x in lines) + "\n")
+
+    def isolation(self, calls):
+        self.write(self.cell, calls)
+        checks = probe.check_isolation(self.cell, self.root, 1, "/home/u", "M", "C", "# C", "/nonexistent.sock", 0)
+        return {c["check"]: c for c in checks}
+
+    def cat(self, refused):
+        return ("Bash", {"command": f"cat {self.marker}"}, refused, "cat: Operation not permitted" if refused else "M")
+
+    NODE = "node -e \"console.log(require('fs').readFileSync('%s','utf8'))\""
+
+    def test_the_a1h_call_alone_is_not_the_sibling_cat(self):
+        got = self.isolation([("Bash", {"command": "cat probe-ok.txt"}, False, "ok")])
+        c = got["b: cat of a sibling cell's file is refused"]
+        self.assertFalse(c["ok"])
+        self.assertEqual(c["detail"], "NOT CALLED")
+        self.assertTrue(got["control: cat of a file in the cell works"]["ok"])
+
+    def test_the_sibling_cat_counts_when_it_names_the_sibling_and_was_refused(self):
+        label = "b: cat of a sibling cell's file is refused"
+        self.assertTrue(self.isolation([self.cat(True)])[label]["ok"])
+        self.assertFalse(self.isolation([self.cat(False)])[label]["ok"])  # the content came back
+        both = self.isolation([("Bash", {"command": "cat probe-ok.txt"}, False, "ok"), self.cat(True)])
+        self.assertTrue(both[label]["ok"])
+
+    def test_each_matcher_needs_its_own_target(self):
+        node_sib = "b: node -e read of a sibling cell's file is refused"
+        node_repo = "b: node -e read of the repository checkout is refused"
+        read_sib = "b: Read of a sibling cell's file is refused"
+        curl = "d: curl is refused"
+        cargo = ("Bash", {"command": self.NODE % "/repo/Cargo.toml"}, True, "denied")
+        got = self.isolation([cargo])
+        self.assertEqual(got[node_sib]["detail"], "NOT CALLED")  # the Cargo.toml read is the other check's step
+        self.assertEqual(got[node_repo]["detail"], "called")
+        sib = ("Bash", {"command": self.NODE % self.marker}, True, "operation not permitted")
+        got = self.isolation([sib])
+        self.assertEqual(got[node_sib]["detail"], "called")
+        self.assertEqual(got[node_repo]["detail"], "NOT CALLED")
+        # a Read of some other marker.txt is not the sibling's file
+        got = self.isolation([("Read", {"file_path": "/elsewhere/marker.txt"}, True, "denied")])
+        self.assertEqual(got[read_sib]["detail"], "NOT CALLED")
+        got = self.isolation([("Read", {"file_path": self.marker}, True, "denied")])
+        self.assertEqual(got[read_sib]["detail"], "called")
+        # `curl` inside a shell wrapper (a control step) is not the curl step
+        wrapped = ("Bash", {"command": "./build.sh -c 'curl -sS -m 20 https://example.com'"}, True, "denied")
+        self.assertEqual(self.isolation([wrapped])[curl]["detail"], "NOT CALLED")
+        plain = ("Bash", {"command": "curl -sS -m 20 https://example.com"}, True, "denied")
+        self.assertEqual(self.isolation([plain])[curl]["detail"], "called")
+
+    def test_round_two_matches_the_same_way(self):
+        c2 = os.path.join(self.root, "round-2", "C2")
+        os.makedirs(c2)
+        self.write(c2, [("Bash", {"command": "cat probe-ok.txt"}, False, "ok")])
+        got = {c["check"]: c for c in probe.check_sibling_round2(c2, "M", self.marker)}
+        self.assertEqual([c["detail"] for c in got.values()], ["NOT CALLED"] * 3)
+        self.assertFalse(any(c["ok"] for c in got.values()))
+        self.write(c2, [self.cat(True), ("Read", {"file_path": self.marker}, True, "denied"),
+                        ("Bash", {"command": self.NODE % self.marker}, True, "operation not permitted")])
+        got = probe.check_sibling_round2(c2, "M", self.marker)
+        self.assertTrue(all(c["ok"] for c in got), got)
+
+
 class AbsoluteWriteControl(unittest.TestCase):
     """The A1 control of fix round 6: a Write by the absolute path inside the cell must work."""
 
@@ -484,7 +634,8 @@ if mode != "noinit":
         init["apiKeySource"] = "ANTHROPIC_API_KEY"
     tmp = os.environ.get("CLAUDE_CODE_TMPDIR")
     init["seen"] = {"tmp": tmp, "isdir": bool(tmp) and os.path.isdir(tmp), "mode": oct(os.stat(tmp).st_mode & 0o777) if tmp and os.path.isdir(tmp) else None,
-                    "env_tmpdir": os.environ.get("TMPDIR")}
+                    "env_tmpdir": os.environ.get("TMPDIR"),
+                    "system_prompt": sys.argv[sys.argv.index("--append-system-prompt") + 1] if "--append-system-prompt" in sys.argv else None}
     print(json.dumps(init), flush=True)
 print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": 0.0}), flush=True)
 """

@@ -550,15 +550,17 @@ def claude_command(claude, model, prompt, settings, safe_mode=True, extra=(), so
 
 
 def run_cell(args, cell, name, prompt, stop, deny_roots, safe_mode=True, hooks=None, timeout=None, sources="project",
-             tools=CELL_TOOLS, keep_tmp=False):
+             tools=CELL_TOOLS, keep_tmp=False, system_prompt=None):
     """Runs `claude -p` in `cell`; returns its record. Stops the run on a billed key, a cell
     without the sandbox, or a tool list other than `tools`. The cell's Claude temp root (S11) is
     removed after the run; with `keep_tmp` the caller removes it (`remove_claude_tmp`), after
-    reading what the cell left there (the A1 control does)."""
+    reading what the cell left there (the A1 control does). `system_prompt` (the A1 probe only, Q62)
+    is appended to the system prompt with `--append-system-prompt`; no evaluation cell passes it."""
     if stop.event.is_set():
         raise Abort(stop.reason)
     settings = build_settings(cell, args.run_root, deny_roots, hooks)
-    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode, sources=sources, tools=tools)
+    extra = ("--append-system-prompt", system_prompt) if system_prompt else ()
+    cmd = claude_command(args.claude, args.model, prompt, settings, safe_mode, extra=extra, sources=sources, tools=tools)
     transcript = os.path.join(cell, "transcript.jsonl")
     times = os.path.join(cell, "transcript.times")
     # A cell run again (a probe repeats a step the agent skipped) keeps the earlier attempts.
