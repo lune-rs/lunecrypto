@@ -57,18 +57,26 @@ and uses it correctly.
 - 🛡️ **Misuse-resistant by construction.** No caller-chosen nonces, typed keys, one default per
   task and no algorithm menu. Every decryption or verification failure is the same opaque
   `Error::Rejected`. Nothing tells a padding failure from a bad tag.
-- ⚛️ **Post-quantum by default.** Signatures, key encapsulation, sealed boxes, key agreement and
-  1:1 sessions resist a future quantum computer. The key exchanges are hybrids, so a classical
-  primitive has to break too. (MLS groups use classical suites; the security page says why.)
-- 🧱 **No homemade cryptography.** Every primitive comes from an established crate (RustCrypto,
-  hpke, vodozemac, openmls). Each vendor crate is named in exactly one adapter module, and a
-  boundary check fails the build if that slips.
-- 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop, print as `[redacted]` and are
-  compared in constant time. The C, Go and JS bindings wipe what they hand back.
+- ⚛️ **Post-quantum by default.** Signatures, key encapsulation, sealed boxes and key agreement
+  resist a future quantum computer, and the key exchanges are hybrids, so a classical primitive
+  has to break too. 1:1 sessions are post-quantum for the key agreement only: their identities,
+  signatures and the ratchet after the first message are classical. MLS groups use classical
+  suites. The security page says why.
+- 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
+  hpke, vodozemac, openmls). The one composition of our own is the PQXDH key agreement in
+  `lunecrypto-session`, a scoped exception that is unaudited (the security page says so). Each
+  vendor crate is named in exactly one crate and module, and a boundary check fails the build if
+  that slips.
+- 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop inside the library, print as
+  `[redacted]` and are compared in constant time. What a binding hands back is yours to wipe
+  (`lc_wipe`, `lunecrypto.Wipe`, `fill(0)`), and Go and JS cannot wipe the copies their runtimes
+  made.
 - 🧪 **Proven against upstream vectors.** Wycheproof, NIST ACVP, RFC and draft vectors are
   vendored unmodified, and every trait has a contract suite that every backend and binding must
-  pass. Wire formats have frozen golden files that independent references in Python and Go
-  reproduce.
+  pass. Wire formats have frozen golden files. Independent references in Python and Go reproduce
+  the AEAD box, kex and MLS fingerprint goldens byte for byte, and open and cross-produce the
+  sealed box and session goldens; the recorded session ratchet and MLS fixtures are checked by
+  decrypting or importing them.
 - 🌐 **Everywhere Rust goes.** The core builds `no_std` for `wasm32`. The npm package runs in Node
   and in the browser, and the C library is checked for iOS and Android.
 - 🤖 **Docs an agent can follow.** [`llms.txt`](llms.txt) indexes every task. Each public item has
@@ -140,7 +148,7 @@ and TypeScript (injecting randomness for tests is Rust only), and the gate runs 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/layers-dark.svg">
-    <img alt="Your app in Rust, C, Go or JavaScript calls a binding; bindings call the facade; the facade composes the core traits and protocol crates with one backend of adapters over third-party crates" src="docs/images/readme/layers-light.svg" width="100%">
+    <img alt="Your app in Rust, C, Go or JavaScript calls a binding; bindings call the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto and hpke" src="docs/images/readme/layers-light.svg" width="100%">
   </picture>
 </p>
 

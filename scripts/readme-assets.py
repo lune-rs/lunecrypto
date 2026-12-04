@@ -161,12 +161,12 @@ def layers(theme):
     band(212, 72, "FACADE", "the only crate that picks a backend", t["rust"],
          ["aead · hash · mac · kdf", "sign · kem · sealed · kex", "session · mls"])
     arrow(288)
-    band(308, 72, "CORE", "traits, typed keys, formats, one Error", t["rust"],
-         ["lunecrypto-core", "lunecrypto-session", "lunecrypto-mls"])
+    band(308, 72, "CORE AND PROTOCOLS", "traits, typed keys, formats, one Error", t["rust"],
+         ["lunecrypto-core", "session · vodozemac", "mls · openmls"])
     arrow(384)
-    band(404, 72, "BACKEND", "the only code that names a crypto crate", t["green"],
-         ["RustCrypto · hpke · vodozemac · openmls"])
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="lunecrypto layers: your app in Rust, C, Go or JavaScript calls a binding, which calls the facade; the facade composes the core traits and protocol crates with one backend of adapters over audited crates">
+    band(404, 72, "BACKEND", "names the RustCrypto crates and hpke", t["green"],
+         ["lunecrypto-backend-rustcrypto"])
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="lunecrypto layers: your app in Rust, C, Go or JavaScript calls a binding, which calls the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto and hpke">
   {''.join(out)}
 </svg>'''
 
