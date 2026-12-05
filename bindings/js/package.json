@@ -1,6 +1,6 @@
 {
   "name": "lunecrypto",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "lunecrypto for JavaScript and TypeScript: the Rust library compiled to WASM (M4, D62).",
   "private": true,
   "type": "module",

@@ -13,6 +13,7 @@ members = [
 ]
 
 [workspace.package]
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.91"
 publish = false
@@ -60,6 +61,7 @@ js-sys = { version = "=0.3.107", default-features = false }
 # Non-cryptographic tooling (xtask, testkit): caret versions, Cargo.lock is committed (D38).
 syn = "3"
 proc-macro2 = "1"
+quote = "1"
 toml = "1"
 serde = "1"
 serde_json = "1"

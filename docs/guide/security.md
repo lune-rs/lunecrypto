@@ -1,7 +1,7 @@
 # Dependencies and security status
 
-This page lists every cryptographic and support crate lunecrypto depends on or plans to
-depend on, and says what is known about its audit status. It is written to be checked, not
+This page lists every cryptographic and support crate lunecrypto depends on, and says what is
+known about its audit status. It is written to be checked, not
 to reassure: a claim has a source that was read, or it says "not verified". `cargo xtask docs
 --check` fails when the table disagrees with `cargo metadata` (a crate in use without a row,
 a row marked `in use` for a crate that is absent, a wrong version).
@@ -15,48 +15,69 @@ lunecrypto wire format carries a suite id so that a weak primitive can be replac
 
 ## Dependency table
 
-Status `in use` means the crate is in the dependency tree of the current release.
-`planned (..)`, with the milestone in the brackets, is the status of a crate a later milestone
-will add; no row uses it now. A version is the one resolved in `Cargo.lock` for `in use`, and the
-version pinned by the plan for `planned`. Licenses are those
-reported by crates.io for that version.
+Status `in use` means the crate is in the dependency tree of the current release. A version is
+the one resolved in `Cargo.lock`. Licenses are those reported by crates.io for that version. A
+README is quoted as it stands on the cited URL on the read date, which may be newer than the
+version in use; where a row says the crates.io copy, the README shipped in that exact version was
+read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 
 <!-- deps-table:start -->
 | Crate | Version | License | Purpose | Audit status | Status |
 |---|---|---|---|---|---|
-| `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD); IETF ChaCha20-Poly1305 (96-bit nonce) for the MLS provider's suite `0x0003`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
-| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-21). The audited crate version is not verified; the report date (2020-02, from the PDF file name in the README) predates this version, so this version is not shown to be covered. | in use |
-| `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-21). | in use |
-| `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-21). | in use |
-| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-21). | in use |
-| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-21). | in use |
-| `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-21). | in use |
-| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-24). | in use |
-| `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README was not read separately. Not verified elsewhere. | in use |
-| `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-24). The audit report was not read, so its date, version and scope are not verified; the `low-level-api` constructor lunecrypto uses is not shown to be covered by it. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
-| `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-21). The audited version and whether the report covers the `rng` feature are not verified. | in use |
-| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | JavaScript interop for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.2.130, read 2026-11-24). Not verified elsewhere. | in use |
-| `js-sys` | 0.3.107 | MIT OR Apache-2.0 | JavaScript built-in types (`Uint8Array`, `Error`) for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.3.107, read 2026-11-24). Not verified elsewhere. | in use |
-| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-21). Not verified elsewhere. | in use |
-| `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-21); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-21). | in use |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`), for the MLS storage values (`lunecrypto-mls`, as openmls writes them; step 4), and tooling in `xtask` and the testkit; not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.154, read 2026-11-24). Not verified elsewhere. | in use |
-| `openmls` | 0.9.2 | MIT | MLS (RFC 9420) group engine for `lunecrypto-mls` (named only in its `openmls` module), run over a provider built on lunecrypto's own primitives, never over openmls's stock providers (decision D14); no default features, `js` on wasm32-unknown-unknown only; the draft features (`virtual-clients-draft`, `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`), `test-utils`, `libcrux-provider`, `sqlite-provider` and `fork-resolution` are off and `cargo xtask boundaries` fails if one comes on | The crate README states no audit (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/README.md, read 2026-11-24). The project's blog reports an independent audit by SRLabs, funded by the Sovereign Tech Agency (https://blog.openmls.tech/posts/2026-05-27-independent-audit/, dated 2026-05-27, read 2026-11-24): 8 issues, one rated High (improper authentication of MACs), fixed in releases the post names as "8.1 and 7.3" (read as 0.8.1 and 0.7.3, not verified), and one Low issue still open when it was written. The report itself was not read, so the audited version, whether it covers 0.9.2 and the state of the Low issue now are not verified. The repository lists seven security advisories (https://github.com/openmls/openmls/security/advisories, read 2026-11-24); each one's advisory page names a patched version at or below 0.9.2, among them GHSA-gc79-23g3-8g52 (patched 0.9.1), GHSA-p276-g3f3-wwgh and GHSA-94v4-rg25-x625 (both patched 0.9.2, published 2026-10-22). They were published between 2025-09-26 and 2026-10-22, so more are to be expected; a bump of openmls is its own commit. | in use |
-| `openmls_traits` | 0.6.0 | MIT | The provider traits (`OpenMlsCrypto`, `OpenMlsRand`, `StorageProvider`) that `lunecrypto-mls` implements over lunecrypto's primitives (decisions D85, D86); no feature of lunecrypto's is on (`default` is empty and comes from openmls itself); `cargo xtask boundaries` fails if another one comes on | No audit stated in its README (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/traits/README.md, read 2026-11-24). It is part of the openmls repository; whether the SRLabs audit named under `openmls` covers it is not verified. | in use |
-| `tls_codec` | 0.5.0 | Apache-2.0 OR MIT | TLS presentation-language encoding (RFC 8446 with the extensions MLS needs) that openmls uses for every MLS message; transitive, brought in by openmls and re-exported by it, so lunecrypto does not name it. It parses untrusted network bytes inside openmls; lunecrypto caps every input before parsing (decision D89) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/formats/master/tls_codec/README.md, read 2026-11-24). Not verified elsewhere. | in use |
-| `rayon` | 1.12.0 | MIT OR Apache-2.0 | Data parallelism; a required dependency of openmls 0.9.2, which encrypts update-path nodes in `par_iter` on native targets (sequential on wasm32), so commit bytes are not reproducible under a fixed Rng there (decision D95). Transitive; lunecrypto does not name it | No audit stated in the README (https://raw.githubusercontent.com/rayon-rs/rayon/main/README.md, read 2026-11-24). Not verified elsewhere. | in use |
-| `web-time` | 1.1.0 | MIT OR Apache-2.0 | `std::time` replacement for wasm32-unknown-unknown, switched on by openmls's `js` feature (key-package lifetimes and secret-tree timestamps read it); transitive, present only in the wasm32 graph | No audit stated in the README (https://raw.githubusercontent.com/daxpedda/web-time/main/README.md, read 2026-11-24). Not verified elsewhere. | in use |
+| `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD); IETF ChaCha20-Poly1305 (96-bit nonce) for the MLS provider's suite `0x0003`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
+| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
+| `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-25). | in use |
+| `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-25). | in use |
+| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
+| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-25). | in use |
+| `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
+| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
+| `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README (the copy published on crates.io, read 2026-11-25) has the same "Audit History" text. Not verified elsewhere. | in use |
+| `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-25). The report was read (https://matrix.org/media/Least%20Authority%20-%20Matrix%20vodozemac%20Final%20Audit%20Report.pdf, read 2026-11-25): Least Authority, final report of 30 March 2022, the vodozemac repository only (revisions 7c11a50 and, for the verification, 57d8d87; the language bindings are out of scope). Its own status table leaves three of 18 items unresolved: issue I (keys in memory not safe against swap access and side channels), issue J (the 8-byte MAC, see D67 below) and suggestion 8. It is four years older than 0.11.2 and `Session::from_root_key_material` (added in 0.11.0, the changelog's PR 341), so the constructor lunecrypto uses is not covered by it. 0.11.2's changelog lists three security fixes (GHSA-pqp6-f7wc-6498, medium; GHSA-mxcm-mrw6-c446 and GHSA-v27v-f96q-qhjq, low); the pinned version has them. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
+| `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): it covers `chacha20` at stream-ciphers git commit 1235638 (December 2019), found no vulnerability, and does not mention a random number generator, so the `rng` feature and this version are not shown to be covered. | in use |
+| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Operating-system randomness (`crypto.getRandomValues` on wasm32-unknown-unknown) | No audit stated in the README (https://raw.githubusercontent.com/rust-random/getrandom/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | JavaScript interop for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.2.130, read 2026-11-25). Not verified elsewhere. | in use |
+| `js-sys` | 0.3.107 | MIT OR Apache-2.0 | JavaScript built-in types (`Uint8Array`, `Error`) for the WASM binding (`lunecrypto-wasm` only); glue code, no cryptography | No audit stated in the README (the crate README as published on crates.io at 0.3.107, read 2026-11-25). Not verified elsewhere. | in use |
+| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-25). | in use |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`), for the MLS storage values (`lunecrypto-mls`, as openmls writes them; step 4), and tooling in `xtask` and the testkit; not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.154, read 2026-11-25). Not verified elsewhere. | in use |
+| `openmls` | 0.9.2 | MIT | MLS (RFC 9420) group engine for `lunecrypto-mls` (named only in its `openmls` module), run over a provider built on lunecrypto's own primitives, never over openmls's stock providers (decision D14); no default features, `js` on wasm32-unknown-unknown only; the draft features (`virtual-clients-draft`, `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`), `test-utils`, `libcrux-provider`, `sqlite-provider` and `fork-resolution` are off and `cargo xtask boundaries` fails if one comes on | The crate README states no audit (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/README.md, read 2026-11-25). The project's blog reports an independent audit by SRLabs, funded by the Sovereign Tech Agency (https://blog.openmls.tech/posts/2026-05-27-independent-audit/, dated 2026-05-27, read 2026-11-25): 8 issues, one rated High (improper authentication of MACs), fixed in releases the post names as "8.1 and 7.3" (read as 0.8.1 and 0.7.3, not verified), and one Low issue still open when it was written. The report was read (https://blog.openmls.tech/SRL-OpenMLS_security_assurance_assessment.pdf, linked from that post, read 2026-11-25): SRLabs, version 1.2 of 11 March 2026, twelve weeks from 16 October 2025, the `openmls`, `traits` and `basic_credential` crates up to commit a3402f2 of 22 October 2025. The `v0.9.2` tag is 214 commits after that commit (GitHub compare API, read 2026-11-25), so 0.9.2 is not shown to be covered. Its status table: eight issues, one High (S3-7, MAC verification accepts truncated or empty tags) and three Medium, all marked mitigated; S1-3 (Low, state and storage provider can desynchronise) acknowledged; S0-1 (Info, unbounded allocations) risk accepted. The blog post's open Low issue is therefore not identified in the report; its state is not verified. The repository lists seven security advisories (https://github.com/openmls/openmls/security/advisories, read 2026-11-25 through the GitHub API); each one's advisory page names a patched version at or below 0.9.2, among them GHSA-gc79-23g3-8g52 (patched 0.9.1), GHSA-p276-g3f3-wwgh and GHSA-94v4-rg25-x625 (both patched 0.9.2, published 2026-10-22). They were published between 2025-09-26 and 2026-10-22, so more are to be expected; a bump of openmls is its own commit. | in use |
+| `openmls_traits` | 0.6.0 | MIT | The provider traits (`OpenMlsCrypto`, `OpenMlsRand`, `StorageProvider`) that `lunecrypto-mls` implements over lunecrypto's primitives (decisions D85, D86); no feature of lunecrypto's is on (`default` is empty and comes from openmls itself); `cargo xtask boundaries` fails if another one comes on | No audit stated in its README (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/traits/README.md, read 2026-11-25). It is part of the openmls repository; the SRLabs report named under `openmls` lists the `traits` crate in scope (medium priority) at the commit named there, so it is not shown to cover version 0.6.0. | in use |
+| `tls_codec` | 0.5.0 | Apache-2.0 OR MIT | TLS presentation-language encoding (RFC 8446 with the extensions MLS needs) that openmls uses for every MLS message; transitive, brought in by openmls and re-exported by it, so lunecrypto does not name it. It parses untrusted network bytes inside openmls; lunecrypto caps every input before parsing (decision D89) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/formats/master/tls_codec/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `rayon` | 1.12.0 | MIT OR Apache-2.0 | Data parallelism; a required dependency of openmls 0.9.2, which encrypts update-path nodes in `par_iter` on native targets (sequential on wasm32), so commit bytes are not reproducible under a fixed Rng there (decision D95). Transitive; lunecrypto does not name it | No audit stated in the README (https://raw.githubusercontent.com/rayon-rs/rayon/main/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `web-time` | 1.1.0 | MIT OR Apache-2.0 | `std::time` replacement for wasm32-unknown-unknown, switched on by openmls's `js` feature (key-package lifetimes and secret-tree timestamps read it); transitive, present only in the wasm32 graph | No audit stated in the README (https://raw.githubusercontent.com/daxpedda/web-time/main/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 <!-- deps-table:end -->
 
 openmls's stock providers (`openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_libcrux_crypto`) and the crates behind them (`hpke-rs`, `fpe`) are never dependencies of any lunecrypto crate: `cargo xtask boundaries` fails if one is in the resolved graph. The M6 plan probed `cargo deny check` with `openmls_rust_crypto` added and reports three advisories and the MPL-2.0 licence (decision D14); that probe was not re-run for this page. lunecrypto's own provider for openmls is covered by the primitives' vectors and by the upstream openmls test suite run against it (`scripts/mls-upstream-check.sh`, outside the gate); the section "Groups: MLS (M6)" below says what that evidence is and what it is not.
 
 The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code and its `aes` feature (AES-128-GCM over the same `aes-gcm` 0.11.1 as the row above) serve only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed` or `kex`.
+
+### Newer releases and advisories (read 2026-11-25)
+
+- **Advisories.** `cargo deny check advisories` against the RustSec database fetched on
+  2026-11-25 reports none for any crate in the table, at the versions in `Cargo.lock`. No pinned
+  version is yanked (crates.io, queried per version on the same day).
+- **RUSTSEC-2026-0620 (read 2026-12-05).** `curve25519-dalek` 5.0.0 (reached through
+  `ed25519-dalek`, `x25519-dalek`, `hpke` and `vodozemac`) computed wrong results for scalar
+  multiplication on an attacker-chosen point, on the AVX-512 backend only. No lunecrypto build
+  turns that backend on, and the lock now holds 5.1.0, the first fixed release.
+- **Newer releases.** crates.io's newest stable release of every crate in the table is the version
+  in use (the two `hpke` rows are the 0.15.1 pin and vodozemac's 0.14.1). The only newer
+  versions are release candidates of the MLS engine: `openmls` 0.10.0-rc.1 and `openmls_traits`
+  0.7.0-rc.1, both published 2026-11-23. The 0.10.0 changelog (as tagged in the repository) lists no
+  security fix that 0.9.2 lacks: its security entries (GHSA-p276-g3f3-wwgh, GHSA-94v4-rg25-x625,
+  GHSA-gc79-23g3-8g52) are the ones already patched in 0.9.1 and 0.9.2. It also raises openmls's
+  minimum Rust version to 1.94, so adopting it is a bump of its own (a minor release of lunecrypto
+  that raises the MSRV) and is not done here. A bump is never made without reading the changelog.
+- **vodozemac, unreleased.** vodozemac's main branch lists `Session::from_root_key_material_inbound`
+  (the receiving counterpart lunecrypto needs, see D25 below) under "Unreleased". 0.11.2, the
+  newest release, does not have it, and lunecrypto does not depend on it.
 
 ## Mitigations
 
@@ -173,7 +194,7 @@ runtimes. Read [bindings](bindings.md) for the rules; the facts that matter for 
   the C binding for key handling.
 - **No guarantee beyond what the underlying crates give.** The bindings inherit every statement on
   this page: the unaudited post-quantum crates, the Argon2id bounds, the strictness choices. The
-  ABI and the packages are 0.x and have had no independent review.
+  ABI and the packages have had no independent review.
 - **Supply chain.** The WASM package adds two crates (`wasm-bindgen`, `js-sys`; rows above) and
   two JavaScript development dependencies (`playwright-core` for the browser test and `typescript`
   for the examples), exactly pinned with committed lockfiles; neither ships to a user of the
@@ -188,14 +209,15 @@ composition, in these words:
 
 The vodozemac line: vodozemac's README states "one security audit by Least Authority, with no
 significant findings"
-(https://raw.githubusercontent.com/matrix-org/vodozemac/main/README.md, read 2026-11-21). The audit report itself was not read, so its
-version and scope are not verified. The `low-level-api` constructors that this composition
-uses (`Session::from_root_key_material`; `from_root_key_material_inbound` is listed under
-"Unreleased" in https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-21) postdate the 2022 audit
-(roadmap assumption, the report's date was taken from its title only: not verified), so they
-are not shown to be covered by it. vodozemac 0.11.2 is a dependency of `lunecrypto-session`
-(row above); its public API is `lunecrypto::session` (feature `session`), described in the next
-section.
+(https://raw.githubusercontent.com/matrix-org/vodozemac/main/README.md, read 2026-11-25). The
+report (linked from the README, read 2026-11-25) is the final report of 30 March 2022, on the
+vodozemac repository only, and it leaves three of its 18 items unresolved (see the table row). The
+`low-level-api` constructors that this composition uses are newer than it:
+`Session::from_root_key_material` was added in 0.11.0 (2026-09-11; the changelog's 0.11.0 section,
+https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-25), and
+`from_root_key_material_inbound` is listed under "Unreleased" there, not in 0.11.2. They are not
+covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
+public API is `lunecrypto::session` (feature `session`), described in the next section.
 
 ## Sessions: PQXDH and the Double Ratchet (M5)
 
@@ -203,8 +225,8 @@ section.
 `SessionAccount`, `Session`) starts a conversation with PQXDH (Signal, Revision 3) and runs it with
 vodozemac's Olm Double Ratchet. The key agreement, its bundle and message formats, the key
 schedule into vodozemac and the prekey store are lunecrypto's own composition under the D12
-exception above. **That composition is unaudited, has had no independent review, and is 0.x until
-the M7 freeze** (a format change after it is a new suite id). It rests on lunecrypto's own X25519,
+exception above. **That composition is unaudited and has had no independent review; its formats are
+frozen at 1.0** (a change is a new suite id). It rests on lunecrypto's own X25519,
 ML-KEM-1024, HKDF-SHA-256, Ed25519 and XChaCha20-Poly1305 (rows above, with their statuses) and
 on vodozemac for the ratchet. The byte-level definition is in [formats](formats.md), suite
 `0x0004`. What it gives and what it does not:
@@ -262,8 +284,10 @@ The deviations from the specifications, each a decision of the milestone:
   and `export` and in the rules page.
 - **Message bytes are not canonical.** The ratchet crate checks its MAC over the fields it
   re-encodes, so an inserted unknown field still decrypts (it adds no plaintext and no forgery).
-  Use your own message ids. Out-of-order delivery is limited by vodozemac: at most 40 skipped
-  message keys are kept and a gap above 2000 is refused.
+  Use your own message ids. A stricter parse would change no format, so it can come in a 1.x
+  release; until then do not rely on message bytes being unique. Out-of-order delivery is
+  limited by vodozemac: at most 40 skipped message keys are kept and a gap above 2000 is
+  refused.
 - **The session pickle is vodozemac's JSON.** A different vodozemac version may not read it; the
   exact pin is part of the format.
 
@@ -281,7 +305,7 @@ undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes
 lunecrypto writes over its own primitives (decision D14: openmls's stock providers are never
 dependencies). **The glue between lunecrypto and openmls (the provider, the storage, the trust
 gates, the envelopes) is lunecrypto's own, has had no independent review and is unaudited, and its
-envelope layouts are 0.x until the M7 freeze.** openmls's own audit status is in the table above
+envelope layouts are frozen at 1.0.** openmls's own audit status is in the table above
 and is not shown to cover this version or this glue. What it gives and what it does not:
 
 - **Suites.** The default is `0x0003`
@@ -326,6 +350,12 @@ and is not shown to cover this version or this glue. What it gives and what it d
   parser negatives made from recorded bytes); everything else is covered by a fixture recorded
   once and checked by import and process, and by round trips that assert behaviour. Stored X25519
   private keys are in the clamped form of the `hpke` crate; only public keys are exchanged.
+- **Groups hold about 350 members (decision D101).** The Welcome carries the ratchet tree, and the
+  HPKE `info` input of its encryption is bounded by the `hpke` crate (it panics at 2^16 bytes, so
+  lunecrypto refuses at 65530). Measured: 361 members work and the 362nd is refused, with identities of
+  8 to 10 bytes; longer identities lower the limit. An add that would exceed it is
+  `InvalidParameter` and leaves the group unchanged; joining such a Welcome is `Rejected`; never a
+  panic. A larger group needs the tree delivered out of band, which v1 does not offer.
 - **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the
   gate and needs the network. It clones openmls at tag `v0.9.2`, proves the clone's `openmls/src`,
   `traits/src` and `openmls_test/src` equal the crates.io packages, builds a shim named
@@ -367,6 +397,24 @@ and is not shown to cover this version or this glue. What it gives and what it d
   and Go the produced bytes sit in the handle's zeroizing outbox until the next producing call or
   the free; the wrappers read the outbox only after a success status, so a failed call never hands
   out an earlier plaintext. The handle rules are in [bindings](bindings.md).
+
+## Stability at 1.0 (decision D108, D109)
+
+Version 1.0.0 freezes the interfaces and the formats. The public Rust API of `lunecrypto`,
+`lunecrypto-core`, `lunecrypto-session` and `lunecrypto-mls`, the C ABI, the Go packages and the
+JavaScript/TypeScript surface only gain items in 1.x: a name, a signature or a behaviour that
+exists is not removed or changed, and a break needs a new major version. Every wire format is
+versioned and frozen: its golden vectors never change, and a change is a new version byte or a new
+suite id that readers of the old one can still tell apart. A raised minimum Rust version is a minor
+release. What the freeze does not do is audit anything: the unaudited rows above and the
+unaudited compositions (D12 sessions, the MLS glue) stay unaudited, and a flaw in a dependency
+is fixed by a bump (its own commit and release), never by a quiet change of a format.
+The gate enforces this: `cargo xtask api --check` compares the public Rust items, the C header,
+the Go packages, the TypeScript declarations and the SHA-256 of every golden file with the
+snapshots in `api/`, and with the frozen copy in `api/baseline-1.0.0/`, and fails when anything
+frozen is removed or changed.
+Known, parked and still possible after 1.0 without a format change: the stricter parse of session
+messages (the "Message bytes are not canonical" item above) and a larger MLS group limit (D101).
 
 ## Duplicate hpke (D23)
 

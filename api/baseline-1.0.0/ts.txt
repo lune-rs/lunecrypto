@@ -1,0 +1,310 @@
+export class Aes256GcmKey // gitleaks:allow (an API name or signature, not a secret)
+export class Aes256GcmKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class Aes256GcmKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class Aes256GcmKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class Aes256GcmKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class Aes256GcmKey :: static fromBytes(bytes: Uint8Array): Aes256GcmKey // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519SigningKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519SigningKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519SigningKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519SigningKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519SigningKey :: static fromBytes(bytes: Uint8Array): Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519VerifyingKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519VerifyingKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519VerifyingKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519VerifyingKey :: static fromBytes(bytes: Uint8Array): Ed25519VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export class Ed25519VerifyingKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class HkdfSha256Prk
+export class HkdfSha256Prk :: [Symbol.dispose](): void
+export class HkdfSha256Prk :: exposeSecret(): Uint8Array
+export class HkdfSha256Prk :: free(): void
+export class HkdfSha256Prk :: private constructor()
+export class HkdfSha256Prk :: static fromBytes(bytes: Uint8Array): HkdfSha256Prk
+export class HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+export class HmacSha256Key :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class HmacSha256Key :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class HmacSha256Key :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class HmacSha256Key :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class HmacSha256Key :: static fromBytes(bytes: Uint8Array): HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65SigningKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65SigningKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65SigningKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65SigningKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65SigningKey :: static fromBytes(bytes: Uint8Array): MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65VerifyingKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65VerifyingKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65VerifyingKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65VerifyingKey :: static fromBytes(bytes: Uint8Array): MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa65VerifyingKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87SigningKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87SigningKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87SigningKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87SigningKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87SigningKey :: static fromBytes(bytes: Uint8Array): MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87VerifyingKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87VerifyingKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87VerifyingKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87VerifyingKey :: static fromBytes(bytes: Uint8Array): MlDsa87VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlDsa87VerifyingKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024DecapsulationKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024DecapsulationKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024DecapsulationKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024DecapsulationKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024DecapsulationKey :: static fromBytes(bytes: Uint8Array): MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024EncapsulationKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024EncapsulationKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024EncapsulationKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024EncapsulationKey :: static fromBytes(bytes: Uint8Array): MlKem1024EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem1024EncapsulationKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768DecapsulationKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768DecapsulationKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768DecapsulationKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768DecapsulationKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768DecapsulationKey :: static fromBytes(bytes: Uint8Array): MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768EncapsulationKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768EncapsulationKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768EncapsulationKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768EncapsulationKey :: static fromBytes(bytes: Uint8Array): MlKem768EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class MlKem768EncapsulationKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlsClient
+export class MlsClient :: [Symbol.dispose](): void
+export class MlsClient :: export(key: XChaCha20Poly1305Key): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlsClient :: fingerprint(): Uint8Array
+export class MlsClient :: forgetKeyPackagesBefore(before: bigint): number // gitleaks:allow (an API name or signature, not a secret)
+export class MlsClient :: free(): void
+export class MlsClient :: identity(): Uint8Array
+export class MlsClient :: join(welcome: Uint8Array): MlsPendingJoin
+export class MlsClient :: keyPackageCount(): number // gitleaks:allow (an API name or signature, not a secret)
+export class MlsClient :: keyPackages(n: number): Uint8Array[] // gitleaks:allow (an API name or signature, not a secret)
+export class MlsClient :: keyPackagesForSuite(suite: number, n: number): Uint8Array[] // gitleaks:allow (an API name or signature, not a secret)
+export class MlsClient :: private constructor()
+export class MlsClient :: static generate(identity: Uint8Array): MlsClient
+export class MlsClient :: static import(key: XChaCha20Poly1305Key, envelope: Uint8Array): MlsClient // gitleaks:allow (an API name or signature, not a secret)
+export class MlsGroup
+export class MlsGroup :: [Symbol.dispose](): void
+export class MlsGroup :: add(packages: Uint8Array[], fingerprints: Uint8Array[]): MlsOutgoing
+export class MlsGroup :: confirmCommit(): void
+export class MlsGroup :: discardCommit(): void
+export class MlsGroup :: discardStaged(): void
+export class MlsGroup :: encrypt(plaintext: Uint8Array): Uint8Array
+export class MlsGroup :: epoch(): bigint
+export class MlsGroup :: epochAuthenticator(): Uint8Array
+export class MlsGroup :: export(key: XChaCha20Poly1305Key): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class MlsGroup :: free(): void
+export class MlsGroup :: groupId(): Uint8Array
+export class MlsGroup :: hasPendingCommit(): boolean
+export class MlsGroup :: hasStagedCommit(): boolean
+export class MlsGroup :: isActive(): boolean
+export class MlsGroup :: leafIndex(): number
+export class MlsGroup :: members(): MlsMember[]
+export class MlsGroup :: mergeStaged(verified: Uint8Array[]): void
+export class MlsGroup :: private constructor()
+export class MlsGroup :: process(message: Uint8Array): MlsProcessed
+export class MlsGroup :: remove(leaves: number[]): MlsOutgoing
+export class MlsGroup :: selfUpdate(): MlsOutgoing
+export class MlsGroup :: static create(client: MlsClient): MlsGroup
+export class MlsGroup :: static createForSuite(client: MlsClient, suite: number): MlsGroup
+export class MlsGroup :: static import(key: XChaCha20Poly1305Key, envelope: Uint8Array): MlsGroup // gitleaks:allow (an API name or signature, not a secret)
+export class MlsGroup :: suite(): number
+export class MlsPendingJoin
+export class MlsPendingJoin :: [Symbol.dispose](): void
+export class MlsPendingJoin :: accept(client: MlsClient, inviter: Uint8Array): MlsGroup
+export class MlsPendingJoin :: free(): void
+export class MlsPendingJoin :: inviter(): MlsMember
+export class MlsPendingJoin :: members(): MlsMember[]
+export class MlsPendingJoin :: private constructor()
+export class Session
+export class Session :: [Symbol.dispose](): void
+export class Session :: decrypt(message: Uint8Array): Uint8Array
+export class Session :: encrypt(plaintext: Uint8Array): Uint8Array
+export class Session :: export(key: XChaCha20Poly1305Key): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class Session :: free(): void
+export class Session :: id(): Uint8Array
+export class Session :: peerIdentity(): SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
+export class Session :: private constructor()
+export class Session :: static import(key: XChaCha20Poly1305Key, envelope: Uint8Array): Session // gitleaks:allow (an API name or signature, not a secret)
+export class Session :: static initiate(account: SessionAccount, bundle: SessionBundle, trusted: SessionIdentityKey, plaintext: Uint8Array): SessionInitiation // gitleaks:allow (an API name or signature, not a secret)
+export class SessionAccount
+export class SessionAccount :: [Symbol.dispose](): void
+export class SessionAccount :: accept(message: Uint8Array): SessionAccepted
+export class SessionAccount :: bundles(n: number): Uint8Array[]
+export class SessionAccount :: export(key: XChaCha20Poly1305Key): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class SessionAccount :: forgetPreviousSignedPrekeys(): void // gitleaks:allow (an API name or signature, not a secret)
+export class SessionAccount :: free(): void
+export class SessionAccount :: identityKey(): SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
+export class SessionAccount :: lastResortBundle(): Uint8Array
+export class SessionAccount :: needsRotation(): boolean
+export class SessionAccount :: private constructor()
+export class SessionAccount :: rotateSignedPrekeys(): void // gitleaks:allow (an API name or signature, not a secret)
+export class SessionAccount :: static generate(): SessionAccount
+export class SessionAccount :: static import(key: XChaCha20Poly1305Key, envelope: Uint8Array): SessionAccount // gitleaks:allow (an API name or signature, not a secret)
+export class SessionBundle
+export class SessionBundle :: [Symbol.dispose](): void
+export class SessionBundle :: free(): void
+export class SessionBundle :: identityKey(): SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
+export class SessionBundle :: private constructor()
+export class SessionBundle :: static parse(bytes: Uint8Array): SessionBundle
+export class SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
+export class SessionIdentityKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class SessionIdentityKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class SessionIdentityKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class SessionIdentityKey :: static fromBytes(bytes: Uint8Array): SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
+export class SessionIdentityKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class X25519PublicKey // gitleaks:allow (an API name or signature, not a secret)
+export class X25519PublicKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class X25519PublicKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class X25519PublicKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class X25519PublicKey :: static fromBytes(bytes: Uint8Array): X25519PublicKey // gitleaks:allow (an API name or signature, not a secret)
+export class X25519PublicKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
+export class X25519SecretKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class X25519SecretKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class X25519SecretKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class X25519SecretKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class X25519SecretKey :: static fromBytes(bytes: Uint8Array): X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
+export class XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+export class XChaCha20Poly1305Key :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class XChaCha20Poly1305Key :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class XChaCha20Poly1305Key :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class XChaCha20Poly1305Key :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class XChaCha20Poly1305Key :: static fromBytes(bytes: Uint8Array): XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+export class XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class XWingDecapsulationKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class XWingDecapsulationKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class XWingDecapsulationKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class XWingDecapsulationKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class XWingDecapsulationKey :: static fromBytes(bytes: Uint8Array): XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class XWingEncapsulationKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class XWingEncapsulationKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class XWingEncapsulationKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class XWingEncapsulationKey :: static fromBytes(bytes: Uint8Array): XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class XWingEncapsulationKey :: toBytes(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>
+export enum ErrorCode
+export enum ErrorCode :: InvalidParameter = 3
+export enum ErrorCode :: Rejected = 1
+export enum ErrorCode :: Rng = 2
+export function aeadAes256gcmGenerateKey(): Aes256GcmKey // gitleaks:allow (an API name or signature, not a secret)
+export function aeadAes256gcmOpen(key: Aes256GcmKey, sealed: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function aeadAes256gcmSeal(key: Aes256GcmKey, plaintext: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function aeadGenerateKey(): XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+export function aeadOpen(key: XChaCha20Poly1305Key, sealed: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function aeadSeal(key: XChaCha20Poly1305Key, plaintext: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function aeadXchacha20poly1305GenerateKey(): XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+export function aeadXchacha20poly1305Open(key: XChaCha20Poly1305Key, sealed: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function aeadXchacha20poly1305Seal(key: XChaCha20Poly1305Key, plaintext: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function errorMessage(code: number): string | undefined
+export function hashBlake3Digest(data: Uint8Array): Uint8Array
+export function hashDigest(data: Uint8Array): Uint8Array
+export function hashSha256Digest(data: Uint8Array): Uint8Array
+export function hashSha3256Digest(data: Uint8Array): Uint8Array
+export function hashSha512Digest(data: Uint8Array): Uint8Array
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput
+export function kdfDerive(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, length_bytes: number): Uint8Array
+export function kdfHkdfSha256Derive(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, length_bytes: number): Uint8Array
+export function kdfHkdfSha256Expand(prk: HkdfSha256Prk, info: Uint8Array, length_bytes: number): Uint8Array
+export function kdfHkdfSha256Extract(ikm: Uint8Array, salt: Uint8Array): HkdfSha256Prk
+export function kemDecapsulate(key: XWingDecapsulationKey, ciphertext: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function kemEncapsulate(key: XWingEncapsulationKey): KemEncapsulation // gitleaks:allow (an API name or signature, not a secret)
+export function kemEncapsulationKey(key: XWingDecapsulationKey): XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemGenerateKey(): XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem1024Decapsulate(key: MlKem1024DecapsulationKey, ciphertext: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem1024Encapsulate(key: MlKem1024EncapsulationKey): KemEncapsulation // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem1024EncapsulationKey(key: MlKem1024DecapsulationKey): MlKem1024EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem1024GenerateKey(): MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem768Decapsulate(key: MlKem768DecapsulationKey, ciphertext: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem768Encapsulate(key: MlKem768EncapsulationKey): KemEncapsulation // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem768EncapsulationKey(key: MlKem768DecapsulationKey): MlKem768EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemMlkem768GenerateKey(): MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemXwingDecapsulate(key: XWingDecapsulationKey, ciphertext: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function kemXwingEncapsulate(key: XWingEncapsulationKey): KemEncapsulation // gitleaks:allow (an API name or signature, not a secret)
+export function kemXwingEncapsulationKey(key: XWingDecapsulationKey): XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kemXwingGenerateKey(): XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kexGenerateKey(): XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kexInitiate(peer: XWingEncapsulationKey, context: Uint8Array): KexInitiation // gitleaks:allow (an API name or signature, not a secret)
+export function kexPublicKey(key: XWingDecapsulationKey): XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function kexRespond(key: XWingDecapsulationKey, message: Uint8Array, context: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function kexX25519DiffieHellman(key: X25519SecretKey, peer: X25519PublicKey): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function kexX25519GenerateKey(): X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
+export function kexX25519PublicKey(key: X25519SecretKey): X25519PublicKey // gitleaks:allow (an API name or signature, not a secret)
+export function macCompute(key: HmacSha256Key, data: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function macGenerateKey(): HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+export function macHmacSha256Compute(key: HmacSha256Key, data: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function macHmacSha256GenerateKey(): HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+export function macHmacSha256Verify(key: HmacSha256Key, data: Uint8Array, tag: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
+export function macVerify(key: HmacSha256Key, data: Uint8Array, tag: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
+export function mlsMemberFingerprint(identity: Uint8Array, signature_key: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function mlsParseKeyPackage(key_package: Uint8Array): MlsKeyPackageInfo // gitleaks:allow (an API name or signature, not a secret)
+export function passwordArgon2idHash(password: Uint8Array): string
+export function passwordArgon2idVerify(password: Uint8Array, phc: string): void
+export function passwordHash(password: Uint8Array): string
+export function passwordVerify(password: Uint8Array, phc: string): void
+export function sealedGenerateKey(): XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function sealedOpen(key: XWingDecapsulationKey, sealed_box: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function sealedPublicKey(key: XWingDecapsulationKey): XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export function sealedSeal(key: XWingEncapsulationKey, plaintext: Uint8Array, aad: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function sessionIdentityFingerprint(key: SessionIdentityKey): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function sessionMessageSessionId(message: Uint8Array): Uint8Array
+export function signEd25519GenerateKey(): Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export function signEd25519Sign(key: Ed25519SigningKey, msg: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function signEd25519Verify(key: Ed25519VerifyingKey, msg: Uint8Array, sig: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
+export function signEd25519VerifyingKey(key: Ed25519SigningKey): Ed25519VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export function signGenerateKey(): MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa65GenerateKey(): MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa65Sign(key: MlDsa65SigningKey, msg: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa65Verify(key: MlDsa65VerifyingKey, msg: Uint8Array, sig: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa65VerifyingKey(key: MlDsa65SigningKey): MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa87GenerateKey(): MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa87Sign(key: MlDsa87SigningKey, msg: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa87Verify(key: MlDsa87VerifyingKey, msg: Uint8Array, sig: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
+export function signMldsa87VerifyingKey(key: MlDsa87SigningKey): MlDsa87VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export function signSign(key: MlDsa65SigningKey, msg: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export function signVerify(key: MlDsa65VerifyingKey, msg: Uint8Array, sig: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
+export function signVerifyingKey(key: MlDsa65SigningKey): MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+export interface InitOutput
+export interface KemEncapsulation
+export interface KemEncapsulation :: ciphertext: Uint8Array
+export interface KemEncapsulation :: sharedSecret: Uint8Array
+export interface KexInitiation
+export interface KexInitiation :: message: Uint8Array
+export interface KexInitiation :: sharedKey: Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsCommitView
+export interface MlsCommitView :: added: MlsMember[]
+export interface MlsCommitView :: changed: MlsMember[]
+export interface MlsCommitView :: removed: MlsMember[]
+export interface MlsCommitView :: removesSelf: boolean
+export interface MlsCommitView :: sender: MlsMember
+export interface MlsKeyPackageInfo // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsKeyPackageInfo :: fingerprint: Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsKeyPackageInfo :: identity: Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsKeyPackageInfo :: signatureKey: Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsKeyPackageInfo :: suite: number // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsMember
+export interface MlsMember :: fingerprint: Uint8Array
+export interface MlsMember :: identity: Uint8Array
+export interface MlsMember :: leafIndex: number
+export interface MlsMember :: signatureKey: Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export interface MlsOutgoing
+export interface MlsOutgoing :: commit: Uint8Array
+export interface MlsOutgoing :: welcome?: Uint8Array
+export interface SessionAccepted
+export interface SessionAccepted :: peer: SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
+export interface SessionAccepted :: plaintext: Uint8Array
+export interface SessionAccepted :: session: Session
+export interface SessionInitiation
+export interface SessionInitiation :: message: Uint8Array
+export interface SessionInitiation :: session: Session
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module
+export type MlsProcessed = | { kind: "application"; sender: MlsMember; plaintext: Uint8Array } | { kind: "proposal"; sender: MlsMember } | { kind: "commit"; commit: MlsCommitView }
+export type SyncInitInput = BufferSource | WebAssembly.Module

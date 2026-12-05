@@ -10,6 +10,7 @@
   <a href="#-whats-inside"><b>What's inside</b></a> ·
   <a href="#-in-your-app"><b>In your app</b></a> ·
   <a href="#-how-it-is-built"><b>How it is built</b></a> ·
+  <a href="#-the-10-freeze"><b>The 1.0 freeze</b></a> ·
   <a href="#-docs"><b>Docs</b></a> ·
   <a href="#-build-and-test"><b>Build</b></a>
 </p>
@@ -19,7 +20,7 @@
   <img alt="Rust 1.92.0, MSRV 1.91" src="https://img.shields.io/badge/rust-1.92.0%20(MSRV%201.91)-7c9cff?style=flat-square">
   <img alt="Languages" src="https://img.shields.io/badge/bindings-C%20·%20Go%20·%20JS%2FTS-5cc98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3c4255?style=flat-square">
-  <img alt="Status" src="https://img.shields.io/badge/status-0.x%2C%20pre--release-c9a227?style=flat-square">
+  <img alt="Status" src="https://img.shields.io/badge/status-1.0.0%2C%20frozen-5cc98a?style=flat-square">
 </p>
 
 **lunecrypto** is the cryptography library behind every lune-rs project. It is a thin Rust wrapper
@@ -30,11 +31,12 @@ JavaScript/TypeScript**, and the docs are written so that **an AI agent** picks 
 and uses it correctly.
 
 > [!WARNING]
-> **Pre-release (0.x).** Nothing is published yet, and the API, the C ABI and the wire formats can
-> still change until the 1.0 freeze. Several of the wrapped crates have **no independent audit**,
-> and the session and MLS layers add unaudited glue. [The security page](docs/guide/security.md)
-> lists every dependency and its audit status, with sources. Read it before you rely on this
-> library.
+> **1.0.0, frozen, not published.** The Rust, C, Go and JavaScript interfaces and every wire
+> format are stable: later 1.x versions only add, and a break needs a new major version. Minimum
+> Rust version raises are minor releases. Nothing is published yet (no crates.io, Go proxy or npm
+> release). Several of the wrapped crates have **no independent audit**, and the session and MLS
+> layers add unaudited glue. [The security page](docs/guide/security.md) lists every dependency
+> and its audit status, with sources. Read it before you rely on this library.
 
 ## 📦 What's inside
 
@@ -55,18 +57,26 @@ and uses it correctly.
 - 🛡️ **Misuse-resistant by construction.** No caller-chosen nonces, typed keys, one default per
   task and no algorithm menu. Every decryption or verification failure is the same opaque
   `Error::Rejected`. Nothing tells a padding failure from a bad tag.
-- ⚛️ **Post-quantum by default.** Signatures, key encapsulation, sealed boxes, key agreement and
-  1:1 sessions resist a future quantum computer. The key exchanges are hybrids, so a classical
-  primitive has to break too. (MLS groups use classical suites; the security page says why.)
-- 🧱 **No homemade cryptography.** Every primitive comes from an established crate (RustCrypto,
-  hpke, vodozemac, openmls). Each vendor crate is named in exactly one adapter module, and a
-  boundary check fails the build if that slips.
-- 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop, print as `[redacted]` and are
-  compared in constant time. The C, Go and JS bindings wipe what they hand back.
+- ⚛️ **Post-quantum by default.** Signatures, key encapsulation, sealed boxes and key agreement
+  resist a future quantum computer, and the key exchanges are hybrids, so a classical primitive
+  has to break too. 1:1 sessions are post-quantum for the key agreement only: their identities,
+  signatures and the ratchet after the first message are classical. MLS groups use classical
+  suites. The security page says why.
+- 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
+  hpke, vodozemac, openmls). Our own compositions are the PQXDH key agreement in
+  `lunecrypto-session` (a scoped exception) and the glue over openmls in `lunecrypto-mls`; both
+  are unaudited, and the security page says so. Each vendor crate is named in exactly one crate
+  and module, and a boundary check fails the build if that slips.
+- 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop inside the library, print as
+  `[redacted]` and are compared in constant time. What a binding hands back is yours to wipe
+  (`lc_wipe`, `lunecrypto.Wipe`, `fill(0)`), and Go and JS cannot wipe the copies their runtimes
+  made.
 - 🧪 **Proven against upstream vectors.** Wycheproof, NIST ACVP, RFC and draft vectors are
   vendored unmodified, and every trait has a contract suite that every backend and binding must
-  pass. Wire formats have frozen golden files that independent references in Python and Go
-  reproduce.
+  pass. Wire formats have frozen golden files. Independent references in Python and Go reproduce
+  the AEAD box, kex and MLS fingerprint goldens byte for byte, and open and cross-produce the
+  sealed box and session goldens; the recorded session ratchet and MLS fixtures are checked by
+  decrypting or importing them.
 - 🌐 **Everywhere Rust goes.** The core builds `no_std` for `wasm32`. The npm package runs in Node
   and in the browser, and the C library is checked for iOS and Android.
 - 🤖 **Docs an agent can follow.** [`llms.txt`](llms.txt) indexes every task. Each public item has
@@ -138,7 +148,7 @@ and TypeScript (injecting randomness for tests is Rust only), and the gate runs 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/layers-dark.svg">
-    <img alt="Your app in Rust, C, Go or JavaScript calls a binding; bindings call the facade; the facade composes the core traits and protocol crates with one backend of adapters over third-party crates" src="docs/images/readme/layers-light.svg" width="100%">
+    <img alt="Your app in Rust, C, Go or JavaScript calls a binding; bindings call the facade; the facade composes the core traits, the session and MLS crates (which own vodozemac and openmls) and one backend of adapters over RustCrypto, dalek, hpke and the other crates on the security page" src="docs/images/readme/layers-light.svg" width="100%">
   </picture>
 </p>
 
@@ -156,6 +166,16 @@ and TypeScript (injecting randomness for tests is Rust only), and the gate runs 
 Dependencies point inward only, and `cargo xtask boundaries` enforces it. A new backend or
 language binding is a new crate plus one registration line in the facade.
 
+## 🧊 The 1.0 freeze
+
+[`api/`](api/) holds one snapshot per surface, a line per fact: the public Rust items (`rust.txt`),
+the C header (`c.txt`), the Go packages (`go.txt`), the TypeScript declarations (`ts.txt`) and the
+SHA-256 of every golden file (`goldens.txt`); `excluded.txt` lists the `#[doc(hidden)]` Rust items,
+which are not API. `api/baseline-1.0.0/` is the frozen copy of the five surfaces, pinned by hash in
+`xtask`. `cargo xtask api` rewrites the snapshots, and `cargo xtask api --check` (part of
+`scripts/gate.sh`) fails when a snapshot is stale and when any line of the baseline is gone or
+changed: later versions only add.
+
 ## 📚 Docs
 
 | | |
@@ -166,7 +186,7 @@ language binding is a new crate plus one registration line in the facade.
 | ⚠️ [Errors](docs/guide/errors.md) | Every error code and what it means. |
 | 📐 [Wire formats](docs/guide/formats.md) | The box layouts, the suite registry and the session and MLS envelopes. |
 | 🛡️ [Security](docs/guide/security.md) | Every dependency and its audit status, the mitigations, and the scoped exceptions. |
-| 🔌 [C, Go and JavaScript](docs/guide/bindings.md) | Building and linking each binding, naming, the buffer protocol, handles and what is wiped. |
+| 🔌 [Using lunecrypto from your project](docs/guide/bindings.md) | Setting up a Rust `Cargo.toml`, or building and linking C, Go and JavaScript: layout, naming, the buffer protocol, handles and what is wiped. |
 
 Identifiers such as `D12` in these documents refer to the project's internal decision log, which
 is not part of this repository. Where a rule matters, the document states it.

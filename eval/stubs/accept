@@ -1,0 +1,3 @@
+#!/bin/sh
+# A candidate that accepts everything and does nothing: every check must fail.
+exit 0

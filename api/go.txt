@@ -1,0 +1,355 @@
+lunecrypto/go func Wipe(b []byte)
+lunecrypto/go method (*Error) Error() string
+lunecrypto/go method (*Error) Is(target error) bool
+lunecrypto/go type Error struct
+lunecrypto/go type Error struct field Code int32
+lunecrypto/go var ErrInvalidParameter = &Error{Code: 3}
+lunecrypto/go var ErrRejected = &Error{Code: 1}
+lunecrypto/go var ErrRng = &Error{Code: 2}
+lunecrypto/go/aead func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead func Open(key *Key, sealed, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead func Seal(key *Key, plaintext, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead type Key = xchacha20poly1305.Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm func Open(key *Key, sealed, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm func Seal(key *Key, plaintext, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm method (*Key) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm method (*Key) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm method (Key) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm method (Key) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/aes256gcm type Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 func Open(key *Key, sealed, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 func Seal(key *Key, plaintext, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 method (*Key) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 method (*Key) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 method (Key) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 method (Key) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/aead/xchacha20poly1305 type Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/hash func Digest(data []byte) [32]byte
+lunecrypto/go/hash/blake3 func Digest(data []byte) [32]byte
+lunecrypto/go/hash/sha256 func Digest(data []byte) [32]byte
+lunecrypto/go/hash/sha3256 func Digest(data []byte) [32]byte
+lunecrypto/go/hash/sha512 func Digest(data []byte) [64]byte
+lunecrypto/go/kdf func Derive(ikm, salt, info []byte, length int) ([]byte, error)
+lunecrypto/go/kdf/hkdfsha256 func Derive(ikm, salt, info []byte, length int) ([]byte, error)
+lunecrypto/go/kdf/hkdfsha256 func Expand(prk *Prk, info []byte, length int) ([]byte, error)
+lunecrypto/go/kdf/hkdfsha256 func Extract(ikm, salt []byte) *Prk
+lunecrypto/go/kdf/hkdfsha256 func PrkFromBytes(b []byte) (*Prk, error)
+lunecrypto/go/kdf/hkdfsha256 method (*Prk) Bytes() []byte
+lunecrypto/go/kdf/hkdfsha256 method (*Prk) Wipe()
+lunecrypto/go/kdf/hkdfsha256 method (Prk) GoString() string
+lunecrypto/go/kdf/hkdfsha256 method (Prk) String() string
+lunecrypto/go/kdf/hkdfsha256 type Prk struct
+lunecrypto/go/kem func Decapsulate(key *DecapsulationKey, ciphertext []byte) (*SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem func DecapsulationKeyFromBytes(b []byte) (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem func Encapsulate(key *EncapsulationKey) ([]byte, *SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem func EncapsulationKeyFromBytes(b []byte) (*EncapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem func GenerateKey() (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem type DecapsulationKey = xwing.DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem type EncapsulationKey = xwing.EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem type SharedSecret = xwing.SharedSecret
+lunecrypto/go/kem/mlkem1024 func Decapsulate(key *DecapsulationKey, ciphertext []byte) (*SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 func DecapsulationKeyFromBytes(b []byte) (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 func Encapsulate(key *EncapsulationKey) ([]byte, *SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 func EncapsulationKeyFromBytes(b []byte) (*EncapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 func GenerateKey() (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (*DecapsulationKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (*DecapsulationKey) EncapsulationKey() *EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (*DecapsulationKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (*EncapsulationKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (*SharedSecret) Bytes() []byte
+lunecrypto/go/kem/mlkem1024 method (*SharedSecret) Wipe()
+lunecrypto/go/kem/mlkem1024 method (DecapsulationKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (DecapsulationKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 method (SharedSecret) GoString() string
+lunecrypto/go/kem/mlkem1024 method (SharedSecret) String() string
+lunecrypto/go/kem/mlkem1024 type DecapsulationKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 type EncapsulationKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem1024 type SharedSecret struct
+lunecrypto/go/kem/mlkem768 func Decapsulate(key *DecapsulationKey, ciphertext []byte) (*SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 func DecapsulationKeyFromBytes(b []byte) (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 func Encapsulate(key *EncapsulationKey) ([]byte, *SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 func EncapsulationKeyFromBytes(b []byte) (*EncapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 func GenerateKey() (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (*DecapsulationKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (*DecapsulationKey) EncapsulationKey() *EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (*DecapsulationKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (*EncapsulationKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (*SharedSecret) Bytes() []byte
+lunecrypto/go/kem/mlkem768 method (*SharedSecret) Wipe()
+lunecrypto/go/kem/mlkem768 method (DecapsulationKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (DecapsulationKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 method (SharedSecret) GoString() string
+lunecrypto/go/kem/mlkem768 method (SharedSecret) String() string
+lunecrypto/go/kem/mlkem768 type DecapsulationKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 type EncapsulationKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/mlkem768 type SharedSecret struct
+lunecrypto/go/kem/xwing func Decapsulate(key *DecapsulationKey, ciphertext []byte) (*SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing func DecapsulationKeyFromBytes(b []byte) (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing func Encapsulate(key *EncapsulationKey) ([]byte, *SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing func EncapsulationKeyFromBytes(b []byte) (*EncapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing func GenerateKey() (*DecapsulationKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (*DecapsulationKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (*DecapsulationKey) EncapsulationKey() *EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (*DecapsulationKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (*EncapsulationKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (*SharedSecret) Bytes() []byte
+lunecrypto/go/kem/xwing method (*SharedSecret) Wipe()
+lunecrypto/go/kem/xwing method (DecapsulationKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (DecapsulationKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing method (SharedSecret) GoString() string
+lunecrypto/go/kem/xwing method (SharedSecret) String() string
+lunecrypto/go/kem/xwing type DecapsulationKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing type EncapsulationKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kem/xwing type SharedSecret struct
+lunecrypto/go/kex func GenerateKey() (*SecretKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex func Initiate(peer *PublicKey, context []byte) ([]byte, *SharedKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex func PublicKeyFromBytes(b []byte) (*PublicKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex func Respond(key *SecretKey, message, context []byte) (*SharedKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex func SecretKeyFromBytes(b []byte) (*SecretKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (*PublicKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (*SecretKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (*SecretKey) PublicKey() *PublicKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (*SecretKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (*SharedKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (*SharedKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (SecretKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (SecretKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (SharedKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex method (SharedKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex type PublicKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex type SecretKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex type SharedKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 func DiffieHellman(key *SecretKey, peer *PublicKey) (*SharedSecret, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 func GenerateKey() (*SecretKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 func PublicKeyFromBytes(b []byte) (*PublicKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 func SecretKeyFromBytes(b []byte) (*SecretKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (*PublicKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (*SecretKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (*SecretKey) PublicKey() *PublicKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (*SecretKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (*SharedSecret) Bytes() []byte
+lunecrypto/go/kex/x25519 method (*SharedSecret) Wipe()
+lunecrypto/go/kex/x25519 method (SecretKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (SecretKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 method (SharedSecret) GoString() string
+lunecrypto/go/kex/x25519 method (SharedSecret) String() string
+lunecrypto/go/kex/x25519 type PublicKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 type SecretKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/kex/x25519 type SharedSecret struct
+lunecrypto/go/mac func Compute(key *Key, data []byte) (*Tag, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac func Verify(key *Key, data, tag []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac type Key = hmacsha256.Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac type Tag = hmacsha256.Tag
+lunecrypto/go/mac/hmacsha256 func Compute(key *Key, data []byte) (*Tag, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 func TagFromBytes(b []byte) (*Tag, error)
+lunecrypto/go/mac/hmacsha256 func Verify(key *Key, data, tag []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 method (*Key) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 method (*Key) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 method (*Tag) Bytes() []byte
+lunecrypto/go/mac/hmacsha256 method (Key) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 method (Key) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 type Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha256 type Tag struct
+lunecrypto/go/mls const FingerprintLen = ffi.MlsFingerprintLen
+lunecrypto/go/mls const ProcessedApplication ProcessedKind = 1
+lunecrypto/go/mls const ProcessedCommit ProcessedKind = 3
+lunecrypto/go/mls const ProcessedProposal ProcessedKind = 2
+lunecrypto/go/mls const SignatureKeyLen = ffi.MlsSignatureKeyLen // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls const SuiteAES128GCM Suite = ffi.MlsSuiteAES128GCM
+lunecrypto/go/mls const SuiteChaCha20Poly1305 Suite = ffi.MlsSuiteChaCha20Poly1305
+lunecrypto/go/mls func CreateGroup(client *Client) (*Group, error)
+lunecrypto/go/mls func CreateGroupForSuite(client *Client, suite Suite) (*Group, error)
+lunecrypto/go/mls func GenerateClient(identity []byte) (*Client, error)
+lunecrypto/go/mls func ImportClient(key *aead.Key, envelope []byte) (*Client, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls func ImportGroup(key *aead.Key, envelope []byte) (*Group, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls func MemberFingerprint(identity []byte, signatureKey [SignatureKeyLen]byte) ([FingerprintLen]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls func ParseKeyPackage(keyPackage []byte) (*KeyPackageInfo, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls func VerifyKeyPackage(info *KeyPackageInfo, expected [FingerprintLen]byte) (TrustedKeyPackage, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Client) Close()
+lunecrypto/go/mls method (*Client) Export(key *aead.Key) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Client) Fingerprint() ([FingerprintLen]byte, error)
+lunecrypto/go/mls method (*Client) ForgetKeyPackagesBefore(notBefore uint64) (int, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Client) GoString() string
+lunecrypto/go/mls method (*Client) Identity() ([]byte, error)
+lunecrypto/go/mls method (*Client) Join(welcome []byte) (*PendingJoin, error)
+lunecrypto/go/mls method (*Client) KeyPackageCount() (int, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Client) KeyPackages(n int) ([][]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Client) KeyPackagesForSuite(suite Suite, n int) ([][]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Client) String() string
+lunecrypto/go/mls method (*Group) Add(keyPackages []TrustedKeyPackage) (*Outgoing, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Group) Close()
+lunecrypto/go/mls method (*Group) ConfirmCommit() error
+lunecrypto/go/mls method (*Group) DiscardCommit() error
+lunecrypto/go/mls method (*Group) DiscardStaged() error
+lunecrypto/go/mls method (*Group) Encrypt(plaintext []byte) ([]byte, error)
+lunecrypto/go/mls method (*Group) Epoch() (uint64, error)
+lunecrypto/go/mls method (*Group) EpochAuthenticator() ([]byte, error)
+lunecrypto/go/mls method (*Group) Export(key *aead.Key) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls method (*Group) GoString() string
+lunecrypto/go/mls method (*Group) GroupID() ([]byte, error)
+lunecrypto/go/mls method (*Group) HasPendingCommit() (bool, error)
+lunecrypto/go/mls method (*Group) HasStagedCommit() (bool, error)
+lunecrypto/go/mls method (*Group) IsActive() (bool, error)
+lunecrypto/go/mls method (*Group) LeafIndex() (uint32, error)
+lunecrypto/go/mls method (*Group) Members() ([]Member, error)
+lunecrypto/go/mls method (*Group) MergeStaged(verified [][FingerprintLen]byte) error
+lunecrypto/go/mls method (*Group) Process(message []byte) (*Processed, error)
+lunecrypto/go/mls method (*Group) Remove(leafIndices []uint32) (*Outgoing, error)
+lunecrypto/go/mls method (*Group) SelfUpdate() (*Outgoing, error)
+lunecrypto/go/mls method (*Group) String() string
+lunecrypto/go/mls method (*Group) Suite() (Suite, error)
+lunecrypto/go/mls method (*PendingJoin) Accept(client *Client, expectedInviter [FingerprintLen]byte) (*Group, error)
+lunecrypto/go/mls method (*PendingJoin) Close()
+lunecrypto/go/mls method (*PendingJoin) GoString() string
+lunecrypto/go/mls method (*PendingJoin) Inviter() (Member, error)
+lunecrypto/go/mls method (*PendingJoin) Members() ([]Member, error)
+lunecrypto/go/mls method (*PendingJoin) String() string
+lunecrypto/go/mls method (TrustedKeyPackage) Fingerprint() [FingerprintLen]byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type Client struct
+lunecrypto/go/mls type CommitView struct
+lunecrypto/go/mls type CommitView struct field Added []Member
+lunecrypto/go/mls type CommitView struct field Changed []Member
+lunecrypto/go/mls type CommitView struct field Removed []Member
+lunecrypto/go/mls type CommitView struct field RemovesSelf bool
+lunecrypto/go/mls type CommitView struct field Sender Member
+lunecrypto/go/mls type Group struct
+lunecrypto/go/mls type KeyPackageInfo struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type KeyPackageInfo struct field Fingerprint [FingerprintLen]byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type KeyPackageInfo struct field Identity []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type KeyPackageInfo struct field SignatureKey [SignatureKeyLen]byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type KeyPackageInfo struct field Suite Suite // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type Member struct
+lunecrypto/go/mls type Member struct field Fingerprint [FingerprintLen]byte
+lunecrypto/go/mls type Member struct field Identity []byte
+lunecrypto/go/mls type Member struct field LeafIndex uint32
+lunecrypto/go/mls type Member struct field SignatureKey [SignatureKeyLen]byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mls type Outgoing struct
+lunecrypto/go/mls type Outgoing struct field Commit []byte
+lunecrypto/go/mls type Outgoing struct field Welcome []byte
+lunecrypto/go/mls type PendingJoin struct
+lunecrypto/go/mls type Processed struct
+lunecrypto/go/mls type Processed struct field Commit *CommitView
+lunecrypto/go/mls type Processed struct field Kind ProcessedKind
+lunecrypto/go/mls type Processed struct field Plaintext []byte
+lunecrypto/go/mls type Processed struct field Sender Member
+lunecrypto/go/mls type ProcessedKind uint8
+lunecrypto/go/mls type Suite uint16
+lunecrypto/go/mls type TrustedKeyPackage struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/password func Hash(password []byte) (string, error)
+lunecrypto/go/password func Verify(password []byte, phc string) error
+lunecrypto/go/password/argon2id func Hash(password []byte) (string, error)
+lunecrypto/go/password/argon2id func Verify(password []byte, phc string) error
+lunecrypto/go/sealed func GenerateKey() (*SecretKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed func Open(key *SecretKey, sealed, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed func PublicKeyFromBytes(b []byte) (*PublicKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed func Seal(key *PublicKey, plaintext, aad []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed func SecretKeyFromBytes(b []byte) (*SecretKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed method (*PublicKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed method (*SecretKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed method (*SecretKey) PublicKey() *PublicKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed method (*SecretKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed method (SecretKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed method (SecretKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed type PublicKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sealed type SecretKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session const BundleLen = ffi.SessionBundleLen
+lunecrypto/go/session const FingerprintLen = ffi.SessionFingerprintLen
+lunecrypto/go/session const IDLen = ffi.SessionIDLen
+lunecrypto/go/session const IdentityKeyLen = ffi.SessionIdentityKeyLen // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session const LastResortBundleLen = ffi.SessionLastResortBundleLen
+lunecrypto/go/session const MaxBundles = ffi.SessionMaxBundles
+lunecrypto/go/session func GenerateAccount() (*Account, error)
+lunecrypto/go/session func IdentityFingerprint(key IdentityKey) ([FingerprintLen]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session func IdentityKeyFromBytes(b []byte) (IdentityKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session func ImportAccount(key *aead.Key, envelope []byte) (*Account, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session func ImportSession(key *aead.Key, envelope []byte) (*Session, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session func Initiate(account *Account, bundle *Bundle, trusted TrustedIdentity, plaintext []byte) (*Session, []byte, error)
+lunecrypto/go/session func MessageSessionID(message []byte) ([IDLen]byte, error)
+lunecrypto/go/session func ParseBundle(bundle []byte) (*Bundle, error)
+lunecrypto/go/session func TrustedIdentityFromVerified(key IdentityKey) TrustedIdentity // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Account) Accept(message []byte) (*Accepted, error)
+lunecrypto/go/session method (*Account) Bundles(n int) ([][]byte, error)
+lunecrypto/go/session method (*Account) Close()
+lunecrypto/go/session method (*Account) Export(key *aead.Key) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Account) ForgetPreviousSignedPrekeys() error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Account) GoString() string
+lunecrypto/go/session method (*Account) IdentityKey() (IdentityKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Account) LastResortBundle() ([]byte, error)
+lunecrypto/go/session method (*Account) NeedsRotation() (bool, error)
+lunecrypto/go/session method (*Account) RotateSignedPrekeys() error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Account) String() string
+lunecrypto/go/session method (*Bundle) IdentityKey() IdentityKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Session) Close()
+lunecrypto/go/session method (*Session) Decrypt(message []byte) ([]byte, error)
+lunecrypto/go/session method (*Session) Encrypt(plaintext []byte) ([]byte, error)
+lunecrypto/go/session method (*Session) Export(key *aead.Key) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Session) GoString() string
+lunecrypto/go/session method (*Session) ID() ([IDLen]byte, error)
+lunecrypto/go/session method (*Session) PeerIdentity() (IdentityKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (*Session) String() string
+lunecrypto/go/session method (IdentityKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session method (TrustedIdentity) IdentityKey() IdentityKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session type Accepted struct
+lunecrypto/go/session type Accepted struct field Peer IdentityKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session type Accepted struct field Plaintext []byte
+lunecrypto/go/session type Accepted struct field Session *Session
+lunecrypto/go/session type Account struct
+lunecrypto/go/session type Bundle struct
+lunecrypto/go/session type IdentityKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/session type Session struct
+lunecrypto/go/session type TrustedIdentity struct
+lunecrypto/go/sign func GenerateKey() (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign func Sign(key *SigningKey, msg []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign func SigningKeyFromBytes(b []byte) (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign func Verify(key *VerifyingKey, msg, sig []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign func VerifyingKeyFromBytes(b []byte) (*VerifyingKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign type SigningKey = mldsa65.SigningKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign type VerifyingKey = mldsa65.VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 func GenerateKey() (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 func Sign(key *SigningKey, msg []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 func SigningKeyFromBytes(b []byte) (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 func Verify(key *VerifyingKey, msg, sig []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 func VerifyingKeyFromBytes(b []byte) (*VerifyingKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 method (*SigningKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 method (*SigningKey) VerifyingKey() *VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 method (*SigningKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 method (*VerifyingKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 method (SigningKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 method (SigningKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 type SigningKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/ed25519 type VerifyingKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 func GenerateKey() (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 func Sign(key *SigningKey, msg []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 func SigningKeyFromBytes(b []byte) (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 func Verify(key *VerifyingKey, msg, sig []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 func VerifyingKeyFromBytes(b []byte) (*VerifyingKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 method (*SigningKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 method (*SigningKey) VerifyingKey() *VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 method (*SigningKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 method (*VerifyingKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 method (SigningKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 method (SigningKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 type SigningKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa65 type VerifyingKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 func GenerateKey() (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 func Sign(key *SigningKey, msg []byte) ([]byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 func SigningKeyFromBytes(b []byte) (*SigningKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 func Verify(key *VerifyingKey, msg, sig []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 func VerifyingKeyFromBytes(b []byte) (*VerifyingKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 method (*SigningKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 method (*SigningKey) VerifyingKey() *VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 method (*SigningKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 method (*VerifyingKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 method (SigningKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 method (SigningKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 type SigningKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/sign/mldsa87 type VerifyingKey struct // gitleaks:allow (an API name or signature, not a secret)

@@ -1,6 +1,6 @@
 [package]
 name = "lunecrypto-session"
-version = "0.0.0"
+version.workspace = true
 description = "lunecrypto sessions: PQXDH key agreement composed from lunecrypto's primitives, feeding the Olm Double Ratchet (M5, D12 exception)."
 edition.workspace = true
 rust-version.workspace = true

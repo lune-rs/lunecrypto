@@ -8,11 +8,13 @@ mod vectors;
 use std::path::Path;
 use std::process::ExitCode;
 
+use xtask::api;
 use xtask::boundaries::{self, FsSources, Metadata, Table};
 use xtask::docs::{self, Mode};
 use xtask::{doc_contract, examples};
 
-const USAGE: &str = "usage: cargo xtask <subcommand>\n\n  vectors fetch    download the vendored test vectors (network only, not in the gate)\n  vectors verify   check the vendored vectors against vectors/manifest.toml (offline)\n  boundaries       check vendor and dependency boundaries against xtask/boundaries.toml\n  doc-contract     check the rustdoc contract of core, backend, the facade, session and mls\n  docs [--check]   generate llms.txt, llms-full.txt, choose.md and errors.md; --check writes nothing\n  examples         run the example of every task in docs/api-index.toml";
+const USAGE: &str = "usage: cargo xtask <subcommand>\n\n  vectors fetch    download the vendored test vectors (network only, not in the gate)\n  vectors verify   check the vendored vectors against vectors/manifest.toml (offline)\n  boundaries       check vendor and dependency boundaries against xtask/boundaries.toml\n  doc-contract     check the rustdoc contract of core, backend, the facade, session and mls\n  docs [--check]   generate llms.txt, llms-full.txt, choose.md and errors.md; --check writes nothing\n  api [--check]    write the frozen API snapshots in api/, or check them against the baseline
+  examples         run the example of every task in docs/api-index.toml";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,6 +26,8 @@ fn main() -> ExitCode {
         ["doc-contract"] => run_doc_contract(),
         ["docs"] => run_docs(Mode::Write),
         ["docs", "--check"] => run_docs(Mode::Check),
+        ["api"] => run_api(false),
+        ["api", "--check"] => run_api(true),
         ["examples"] => run_examples(),
         other => {
             if !other.is_empty() {
@@ -168,4 +172,22 @@ fn run_docs(mode: Mode) -> ExitCode {
 /// `cargo xtask examples`.
 fn run_examples() -> ExitCode {
     finish("examples", examples::run(&workspace_root()), "ok")
+}
+
+/// `cargo xtask api [--check]`.
+fn run_api(check: bool) -> ExitCode {
+    let root = workspace_root();
+    if check {
+        return finish("api", api::check(&root), "ok");
+    }
+    match api::write(&root) {
+        Ok(()) => {
+            println!("api: snapshots written to api/");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("api: ERROR: {message}");
+            ExitCode::FAILURE
+        }
+    }
 }

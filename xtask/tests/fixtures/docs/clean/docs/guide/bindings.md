@@ -1,3 +1,3 @@
-# Using lunecrypto from C, Go and JavaScript
+# Using lunecrypto from your project: Rust, C, Go and JavaScript
 
 Fixture page.

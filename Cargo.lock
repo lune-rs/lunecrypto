@@ -298,9 +298,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -599,7 +599,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunecrypto"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-backend-rustcrypto"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -637,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-core"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto",
  "subtle",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-ffi"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto",
  "zeroize",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-mls"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-session"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-wasm"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "js-sys",
  "lunecrypto",
@@ -1400,6 +1400,7 @@ version = "0.0.0"
 dependencies = [
  "lunecrypto",
  "proc-macro2",
+ "quote",
  "serde",
  "serde_json",
  "syn 3.0.10",

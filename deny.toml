@@ -27,7 +27,7 @@ allow-wildcard-paths = true
 # cryptographic crate. The exact version makes a lockfile bump fail the gate visibly instead
 # of widening the skip.
 skip = [
-    { crate = "syn@2.0.119", reason = "D48: curve25519-dalek 5.0.0 pulls the proc-macro curve25519-dalek-derive 0.1.1 (its latest release), which depends on syn 2 on x86_64; serde_derive, wasm-bindgen and xtask use syn 3. Build-time macro dependency, not a cryptographic crate." },
+    { crate = "syn@2.0.119", reason = "D48: curve25519-dalek 5.0.0 and 5.1.0 pull the proc-macro curve25519-dalek-derive 0.1.1 (its latest release), which depends on syn 2 on x86_64; serde_derive, wasm-bindgen and xtask use syn 3. Build-time macro dependency, not a cryptographic crate." },
     { crate = "hpke@0.14.1", reason = "vodozemac 0.11.2 transitive (D23): its pinned hpke generation differs from the sealed box's hpke 0.15.1; neither can move without a vodozemac release." },
 ]
 

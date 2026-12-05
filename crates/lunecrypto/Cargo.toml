@@ -1,6 +1,6 @@
 [package]
 name = "lunecrypto"
-version = "0.0.0"
+version.workspace = true
 description = "Standard cryptography library: encryption, end-to-end, post-quantum, hashing."
 edition.workspace = true
 rust-version.workspace = true

@@ -18,6 +18,7 @@ cargo deny check                                         # advisories, bans, lic
 scripts/check-boundaries.sh                              # vendor and dependency boundaries (D33); a missing script fails the gate
 cargo xtask doc-contract                                 # rustdoc contract of core, backend and facade (D34)
 cargo xtask docs --check                                 # generated llms.txt, choose, errors fresh; index and security page agree (D34)
+cargo xtask api --check                                  # the 1.0 freeze: API, ABI, Go, TS and golden snapshots, baseline only grows (D108)
 scripts/check-bindings.sh                                # C ABI, Go, JS and browser tests, header and .d.ts drift, mobile targets (D65)
 cargo xtask examples                                     # every task's Rust, C, Go and TypeScript example compiles and runs (D34, D64)
 # Secret scan on staged changes; CI has no staged diff and no gitleaks, so it is local only.

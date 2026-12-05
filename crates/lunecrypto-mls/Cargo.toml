@@ -1,6 +1,6 @@
 [package]
 name = "lunecrypto-mls"
-version = "0.0.0"
+version.workspace = true
 description = "lunecrypto MLS: RFC 9420 groups through openmls over a provider built on lunecrypto's own primitives (M6, D14, D85)."
 edition.workspace = true
 rust-version.workspace = true

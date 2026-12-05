@@ -2,7 +2,19 @@
 
 > The standard cryptography library for all our projects: encryption, hashing, message authentication and key derivation behind one small Rust API that is hard to misuse. Import only from the `lunecrypto` crate.
 
-Status: pre-release (0.x). It wraps third-party cryptography crates; several have no independent audit, and the security page says which, with sources. Read the rules first, then pick a task.
+Status: 1.0. The Rust, C, Go and JavaScript interfaces and every wire format are stable: later 1.x versions only add, and a break needs a new major version. It wraps third-party cryptography crates. Read the rules first, then pick a task.
+
+Read before you use it:
+
+- Sessions: the 1:1 session handshake (PQXDH composed onto vodozemac's Double Ratchet) is lunecrypto's own unaudited composition.
+- Groups: MLS groups here are not post-quantum.
+- Dependencies: several dependencies are unaudited; the [security page](docs/guide/security.md) says which, with sources.
+- Trust: a peer's identity key or a new group member is trusted only after its fingerprint is compared over a channel you already trust, never one taken from the received bundle or key package.
+
+## Set up your project
+
+- Rust: keep the checkout beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).
+- Go: keep the checkout outside the directory you run `go build` in (beside your module, never inside it, nor in the module cache or the temp directory) ([setup](docs/guide/bindings.md#go)).
 
 ## Guides
 
@@ -11,7 +23,7 @@ Status: pre-release (0.x). It wraps third-party cryptography crates; several hav
 - [Errors](docs/guide/errors.md): every error code and what it means
 - [Wire formats](docs/guide/formats.md): the AEAD box layout and the suite registry
 - [Dependencies and security status](docs/guide/security.md): audit status of every crate, with sources, and the scoped exception
-- [Using lunecrypto from C, Go and JavaScript](docs/guide/bindings.md): how to build and link each binding, the naming rules, the buffer protocol, errors, and what is wiped
+- [Using lunecrypto from your project: Rust, C, Go and JavaScript](docs/guide/bindings.md): how to set up a Rust project and build and link each binding, the naming rules, the buffer protocol, errors, and what is wiped
 
 ## Tasks
 

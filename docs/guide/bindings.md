@@ -1,8 +1,8 @@
-# Using lunecrypto from C, Go and JavaScript
+# Using lunecrypto from your project: Rust, C, Go and JavaScript
 
-The C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
-and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) expose the same
-surface as the Rust crate: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
+The Rust crate `lunecrypto` (`crates/lunecrypto`, used by a path dependency, see [Rust](#rust)), the C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
+and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) are the same
+surface: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
 `kex` and `sealed`, and the stateful `session` (end-to-end sessions, the first objects with a
 lifetime; see [Sessions](#sessions-handles-lifetime-and-threads)). They are thin: none of them
 makes a cryptographic decision, they all call the same Rust code, and they all draw randomness
@@ -10,8 +10,9 @@ from the operating system (a session's ratchet draws some itself, see below). Th
 in [which function do I use](choose.md); a runnable example of every task in each language is in
 [`examples/`](../../examples/) (`examples/<task>/c/main.c`, `go/main.go`, `ts/main.ts`).
 
-Everything here is 0.x: names, struct layouts and the buffer protocol may change until the
-freeze, and nothing is published (no crates.io, Go proxy or npm release yet).
+Everything here is stable at 1.0: names, struct layouts and the buffer protocol only gain items
+in 1.x, and a break needs a new major version. Nothing is published (no crates.io, Go proxy or
+npm release yet).
 
 Read the [rules](rules.md) first; every rule there holds in every language. What differs is the
 form: a key is a typed struct in C (the HMAC key is a byte buffer), a typed value in Go and a class in TypeScript, a failure is
@@ -46,6 +47,49 @@ the toolchain in `rust-toolchain.toml` (a distribution's `cargo` on `PATH` is re
 0.29.4, `wasm-bindgen` at the version in `Cargo.lock`, Go 1.26 or later with cgo, Node 22.18 or
 later and pnpm.
 
+### Rust
+
+Nothing is published, so a Rust project uses the crate by path. Put the checkout of this
+repository and your project side by side:
+
+```
+work/
+  lunecrypto/     the checkout of this repository
+  myapp/          your project
+    Cargo.toml
+    src/main.rs
+```
+
+Your `work/myapp/Cargo.toml`:
+
+<!-- consumer-check: rust Cargo.toml -->
+```toml
+[package]
+name = "myapp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Features: "session" for end-to-end sessions, "mls" for groups. The primitives (aead, hash,
+# mac, kdf, password, sign, kem, kex, sealed) need none; drop a feature you do not use.
+lunecrypto = { path = "../lunecrypto/crates/lunecrypto", features = ["session", "mls"] }
+```
+
+Then `cargo build` in `work/myapp`. Import only from `lunecrypto` (`use lunecrypto::aead;`). The
+checkout builds with Rust 1.91 or later (the minimum supported version; the repository itself is
+built with 1.92.0 through `rust-toolchain.toml`, which does not apply to your project).
+
+- **Keep the checkout beside your project, not inside it.** If it lies inside your project
+  directory (say `myapp/lunecrypto`, with `path = "lunecrypto/crates/lunecrypto"`), do not add a
+  `[workspace]` table to `Cargo.toml`: a path dependency under a workspace root becomes a member
+  of that workspace, it cannot inherit the `edition` and other settings from the library's own
+  workspace, and the build stops with
+  ``error inheriting `edition` from workspace root manifest's `workspace.package.edition` ``
+  (after ``failed to load manifest for dependency `lunecrypto` ``). If you need the table, add
+  `exclude = ["lunecrypto"]` to it.
+- If your project already is a workspace, keep the checkout outside the workspace directory, or
+  list it in the root manifest: `[workspace] exclude = ["lunecrypto"]`.
+
 ### C and C++
 
 Include `bindings/c/include/lunecrypto.h` (it has `extern "C"` guards, and compiles as C11 and
@@ -61,11 +105,47 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -Ibindings/c/include main.c \
 
 ### Go
 
-Module `lunecrypto/go`, `go 1.26`, standard library only (no `require`). The module uses cgo and
-links the static library by a path relative to its own source (`target/release/liblunecrypto_ffi.a`
-in this repository), so build the library first and keep the module where it is; another
-module uses it with a `replace` directive (see `examples/go.mod`). cgo and `unsafe` appear in
-one package only, `internal/ffi`.
+Module `lunecrypto/go`, `go 1.26`, standard library only. The module uses cgo and links the static
+library by a path relative to its own source (`target/release/liblunecrypto_ffi.a` in the
+checkout), so build the library in the checkout first (`scripts/check-bindings.sh build`), and use
+the module through a `replace` directive that points at the checkout. Nothing is published, so
+that is the only way. cgo and `unsafe` appear in one package only, `internal/ffi`.
+
+Put the checkout beside your Go module, as for [Rust](#rust):
+
+```
+work/
+  lunecrypto/     the checkout of this repository
+  myapp/          your Go module
+    go.mod
+    main.go
+```
+
+Your `work/myapp/go.mod`:
+
+<!-- consumer-check: go go.mod -->
+```
+module myapp
+
+go 1.26
+
+require lunecrypto/go v0.0.0
+
+replace lunecrypto/go => ../lunecrypto/bindings/go
+```
+
+Then run `go build` in `work/myapp` (`main.go` imports `lunecrypto/go` and the packages below it,
+for instance `lunecrypto/go/aead`; [`examples/encrypt/go/main.go`](../../examples/encrypt/go/main.go)
+is a complete program).
+
+**The checkout must not lie inside the directory you run `go build`, `go run` or `go test` in,
+nor in Go's module cache or the temp directory.** So `myapp/lunecrypto` with
+`replace lunecrypto/go => ./lunecrypto/bindings/go` (a git submodule inside your module, say) does
+not build; the layout above does. The reason: since Go 1.26.11 and 1.27.4 (2026-11-02) `go`
+refuses a `#cgo` library under those directories when it holds LLVM bitcode, and Rust's prebuilt
+standard library puts bitcode into `liblunecrypto_ffi.a`; building the library with other flags
+does not remove it. Go 1.26.0 to 1.26.10 and 1.27.0 to 1.27.3 do not check, so a layout that
+builds there stops building on a current Go. The error text is in [Errors](#errors).
 
 ### JavaScript and TypeScript
 
@@ -263,6 +343,19 @@ Every language has the same three failures, with the same numeric code:
 - **JavaScript:** a failed call throws an `Error` with `name === 'LunecryptoError'`, a numeric `code`
   and the library's message. Check the `code` (`lc.ErrorCode` is an exported enum) or the name;
   `lc.errorMessage(code)` maps a code to its message and answers `undefined` for an unknown one.
+
+- **Go build error, `disallowed LTO section __LLVM,__bitcode in #cgo LDFLAGS`** (macOS; on Linux
+  Go names the ELF section: `disallowed LTO section ".llvmbc" in #cgo LDFLAGS`): not a library
+  error. The checkout lies inside the directory you run `go build` in, or in Go's module cache or
+  the temp directory, and `go` refuses the bitcode in `liblunecrypto_ffi.a` there (see [Go](#go)).
+  Move the checkout beside your module (`work/lunecrypto`, `work/myapp`), point the `replace`
+  directive at it (`../lunecrypto/bindings/go`) and run `go build` in `work/myapp`. Rebuilding the
+  library does not help. Linux is named by the section Go checks; it was not built on Linux in
+  this release.
+- **Rust build error, ``error inheriting `edition` from workspace root manifest``** (with ``failed to load
+  manifest for dependency `lunecrypto` ``): not a library error. The checkout lies inside a
+  directory whose `Cargo.toml` has a `[workspace]` table. Move the checkout beside your project,
+  remove the table, or add `exclude = ["lunecrypto"]` to it (see [Rust](#rust)).
 
 As in Rust, treat `Rejected` as the only signal from an open or a verify. Do not branch on, log or
 retry to tell the causes apart: a wrong key, a wrong `aad`, a damaged box and a truncated box give
