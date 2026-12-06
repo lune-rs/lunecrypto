@@ -4,7 +4,7 @@ that is built into a shipped binary.
 
 Run from a checkout of the release tag (the tagged tree is only read):
 
-    python3 -I third_party_licenses.py --out FILE \
+    python3 -I third_party_licenses.py --out FILE --exceptions license-exceptions.json \
         --root lunecrypto-ffi:x86_64-unknown-linux-gnu,aarch64-apple-darwin \
         --root lunecrypto-wasm:wasm32-unknown-unknown
 
@@ -14,9 +14,16 @@ NORMAL dependencies from PACKAGE (build and dev dependencies are not shipped). T
 all roots and targets is written once, grouped by crate: name, version, SPDX expression,
 repository, then the full text of every licence file the crate ships.
 
+A few crates ship no licence file in their crates.io package. `--exceptions FILE` names the
+only ones that may be written from a text kept beside this script: a JSON map from the exact
+`name@version` to the licence text file (relative to FILE's directory) and a note saying where
+the text comes from. An exception applies only to a crate whose package really holds no licence
+file; the section says so.
+
 It fails closed: a package from any source other than the crates.io registry, a crate that
-ships no licence file, an unreadable file, or an empty closure each exit non-zero without
-writing the output file. The workspace's own crates (no source) are not listed: their licence
+ships no licence file and is not an exception (a different version of an excepted crate is not),
+an unreadable or empty exception text, or an empty closure each exit non-zero without writing
+the output file. The workspace's own crates (no source) are not listed: their licence
 is the repository's LICENSE-MIT and LICENSE-APACHE, which the archives carry separately.
 """
 
@@ -93,12 +100,33 @@ def licence_files(package):
     return found
 
 
+def load_exceptions(path):
+    """{"name@version": (note, file name, text)}; every text must exist and be non-empty."""
+    with open(path, encoding="utf-8") as handle:
+        document = json.load(handle)
+    base = os.path.dirname(os.path.abspath(path))
+    loaded = {}
+    for key, entry in document["exceptions"].items():
+        text_path = os.path.join(base, entry["file"])
+        try:
+            with open(text_path, encoding="utf-8") as handle:
+                text = handle.read()
+        except OSError as error:
+            fail(f"exception {key}: cannot read {entry['file']}: {error}")
+        if not text.strip():
+            fail(f"exception {key}: {entry['file']} is empty")
+        loaded[key] = (entry["note"], os.path.basename(entry["file"]), text.rstrip() + "\n")
+    return loaded
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--exceptions", metavar="FILE", help="JSON map of crates that ship no licence file")
     parser.add_argument("--root", action="append", required=True, metavar="PACKAGE:TARGET[,TARGET...]")
     args = parser.parse_args()
 
+    exceptions = load_exceptions(args.exceptions) if args.exceptions else {}
     third_party = {}
     for spec in args.root:
         root, _, targets = spec.partition(":")
@@ -117,8 +145,14 @@ def main():
 
     sections = []
     missing = []
+    used = set()
     for (name, version), package in sorted(third_party.items()):
         files = licence_files(package)
+        note = None
+        if not files and f"{name}@{version}" in exceptions:
+            note, file_name, text = exceptions[f"{name}@{version}"]
+            files = [(file_name, text)]
+            used.add(f"{name}@{version}")
         if not files:
             missing.append(f"{name} {version} ({package.get('license') or 'no licence declared'})")
             continue
@@ -129,11 +163,16 @@ def main():
         ]
         if package.get("repository"):
             lines.append(f"repository: {package['repository']}")
+        if note:
+            lines.append(f"note: {note}")
         for file_name, text in files:
             lines += ["-" * 78, f"{file_name}", "-" * 78, text]
         sections.append("\n".join(lines))
     if missing:
         fail("no licence file shipped by: " + "; ".join(missing))
+
+    for key in sorted(set(exceptions) - used):
+        print(f"third_party_licenses: note: exception {key} is not needed by this closure", file=sys.stderr)
 
     header = (
         "Third-party licences of lunecrypto\n\n"

@@ -1,0 +1,25 @@
+{
+  "_comment": "Crates whose crates.io package ships no licence file. Exact name@version only: a crate of another version, or any other crate without a licence file, still fails third_party_licenses.py. 'file' is relative to this directory and its text is reproduced in THIRD-PARTY-LICENSES.txt next to 'note'.",
+  "exceptions": {
+    "matrix-pickle@0.2.3": {
+      "file": "licenses/Apache-2.0.txt",
+      "note": "The crate declares Apache-2.0 and its package carries no licence file; this is the standard Apache License 2.0 text (a copy of LICENSE-APACHE of the lunecrypto repository). Source: https://github.com/matrix-org/matrix-pickle"
+    },
+    "matrix-pickle-derive@0.2.3": {
+      "file": "licenses/Apache-2.0.txt",
+      "note": "The crate declares Apache-2.0 and its package carries no licence file; this is the standard Apache License 2.0 text (a copy of LICENSE-APACHE of the lunecrypto repository). Source: https://github.com/matrix-org/matrix-pickle"
+    },
+    "openmls@0.9.2": {
+      "file": "licenses/openmls-MIT.txt",
+      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at v0.9.2 (commit 8a8f83b4), as vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
+    },
+    "openmls_serialization_helpers@0.1.0": {
+      "file": "licenses/openmls-MIT.txt",
+      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at v0.9.2 (commit 8a8f83b4), as vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
+    },
+    "openmls_traits@0.6.0": {
+      "file": "licenses/openmls-MIT.txt",
+      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at v0.9.2 (commit 8a8f83b4), as vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
+    }
+  }
+}

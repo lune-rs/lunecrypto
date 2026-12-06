@@ -13,8 +13,14 @@ name: release
 # - The release is public when the run ends (no draft). It is a pre-release for a `-rc.N`
 #   tag, "latest" otherwise. The run fails, creating nothing, if a release for the tag exists.
 # - Assets: lunecrypto-c-<tag>-<rust target triple>.tar.gz (.zip on Windows) with the static
-#   C library, include/lunecrypto.h, the licences and LINK.txt (the link flags);
-#   lunecrypto-<version>.tgz (the JS package, `pnpm pack`); SHA256SUMS.
+#   C library, include/lunecrypto.h, the licences, THIRD-PARTY-LICENSES.txt and LINK.txt (the
+#   link flags); lunecrypto-<version>.tgz (the JS package, `pnpm pack`, unmodified);
+#   THIRD-PARTY-LICENSES.txt (also its own asset: it covers the tgz and the wasm it holds);
+#   SHA256SUMS.
+# - THIRD-PARTY-LICENSES.txt is generated from the tag's Cargo.lock by
+#   .github/release/third_party_licenses.py (from the workflow's commit, python3 stdlib only).
+#   A crate without a licence file fails the job unless .github/release/license-exceptions.json
+#   names that exact version.
 # - Third-party actions are pinned by commit SHA (the version is in the comment).
 
 on:
@@ -73,10 +79,58 @@ jobs:
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
 
+  # THIRD-PARTY-LICENSES.txt: the licence texts of every crate built into the static
+  # libraries (lunecrypto-ffi) and the wasm package (lunecrypto-wasm), from the tag's lock file.
+  licenses:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          path: src
+          persist-credentials: false
+      # The script, its exception list and their texts come from the workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: wf
+          sparse-checkout: .github/release
+          persist-credentials: false
+      - name: Generate THIRD-PARTY-LICENSES.txt
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          ch="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          [ -n "$ch" ] || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$ch" --profile minimal
+          export RUSTUP_TOOLCHAIN="$ch"
+          mkdir -p "$GITHUB_WORKSPACE/out/assets"
+          python3 -I "$GITHUB_WORKSPACE/wf/.github/release/third_party_licenses.py" \
+            --out "$GITHUB_WORKSPACE/out/assets/THIRD-PARTY-LICENSES.txt" \
+            --exceptions "$GITHUB_WORKSPACE/wf/.github/release/license-exceptions.json" \
+            --root lunecrypto-ffi:x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,aarch64-apple-darwin,x86_64-pc-windows-msvc \
+            --root lunecrypto-wasm:wasm32-unknown-unknown
+          # The notices the release is about must be in it (a guard against an empty or truncated file).
+          for crate in curve25519-dalek ed25519-dalek x25519-dalek subtle; do
+            grep -q "^$crate [0-9]" "$GITHUB_WORKSPACE/out/assets/THIRD-PARTY-LICENSES.txt" || { echo "::error::$crate is missing from THIRD-PARTY-LICENSES.txt"; exit 1; }
+          done
+          grep -q 'Redistribution and use in source and binary forms' "$GITHUB_WORKSPACE/out/assets/THIRD-PARTY-LICENSES.txt" || { echo "::error::no BSD text in THIRD-PARTY-LICENSES.txt"; exit 1; }
+          test -z "$(git status --porcelain)" || { echo "::error::the generator changed the tagged tree"; git status --short; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licenses
+          path: out/assets/THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+          retention-days: 3
+
   # The static C library, one job per platform: build from the tag, pack, then compile and
   # run the C ABI test and the cross-language vectors against the PACKED library.
   c:
-    needs: resolve
+    needs: [resolve, licenses]
     name: c (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -106,6 +160,10 @@ jobs:
           path: wf
           sparse-checkout: .github/release
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+          path: out/licenses
       - name: Toolchain pinned by the tag
         run: |
           set -euo pipefail
@@ -141,6 +199,8 @@ jobs:
           fi
           cp bindings/c/include/lunecrypto.h "$pkg/include/"
           cp LICENSE-MIT LICENSE-APACHE "$pkg/"
+          [ -s "$GITHUB_WORKSPACE/out/licenses/THIRD-PARTY-LICENSES.txt" ] || { echo "::error::THIRD-PARTY-LICENSES.txt is missing"; exit 1; }
+          cp "$GITHUB_WORKSPACE/out/licenses/THIRD-PARTY-LICENSES.txt" "$pkg/"
           # The libraries the Rust standard library needs when a C program links the static
           # library, as rustc prints them for this host (the same reading as
           # `scripts/check-bindings.sh libs`): duplicates dropped, libc itself left out.
@@ -323,7 +383,7 @@ jobs:
   # The only job that can write to the repository. It runs the tagged code never: it only
   # handles the artifacts the jobs above built and tested.
   release:
-    needs: [resolve, c, js]
+    needs: [resolve, licenses, c, js]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -348,14 +408,15 @@ jobs:
         run: |
           set -euo pipefail
           cd assets
-          expected="lunecrypto-$VERSION.tgz
+          expected="THIRD-PARTY-LICENSES.txt
+          lunecrypto-$VERSION.tgz
           lunecrypto-c-$TAG-aarch64-apple-darwin.tar.gz
           lunecrypto-c-$TAG-aarch64-unknown-linux-gnu.tar.gz
           lunecrypto-c-$TAG-x86_64-pc-windows-msvc.zip
           lunecrypto-c-$TAG-x86_64-unknown-linux-gnu.tar.gz"
           have="$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
-          [ "$have" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ] || { echo "::error::the assets are not the expected five"; ls -l; exit 1; }
-          sha256sum -- lunecrypto-* > SHA256SUMS
+          [ "$have" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ] || { echo "::error::the assets are not the expected six"; ls -l; exit 1; }
+          sha256sum -- lunecrypto-* THIRD-PARTY-LICENSES.txt > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
           cat SHA256SUMS
       - name: Check the release notes and that no release exists for the tag
