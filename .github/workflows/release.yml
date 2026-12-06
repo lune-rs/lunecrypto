@@ -1,0 +1,440 @@
+name: release
+
+# Builds the release artifacts of one tag and publishes a GitHub release for it.
+#
+# - Trigger: a pushed tag `vX.Y.Z` or `vX.Y.Z-rc.N`, or a manual run with the tag to release
+#   (for a tag that was pushed before this file existed, such as v1.0.0). A manual run is only
+#   accepted from `main`.
+# - This file and the release notes (docs/releases/<tag>.md) come from the commit the run was
+#   started on; every artifact is built from a checkout of the TAG, so the bytes are those of
+#   the tagged source. The tagged tree is never modified (the build jobs check that).
+# - Nothing is published unless every build job, every test and the checksums succeeded: the
+#   `release` job needs them all, and it is the only job with `contents: write`.
+# - The release is public when the run ends (no draft). It is a pre-release for a `-rc.N`
+#   tag, "latest" otherwise. The run fails, creating nothing, if a release for the tag exists.
+# - Assets: lunecrypto-c-<tag>-<rust target triple>.tar.gz (.zip on Windows) with the static
+#   C library, include/lunecrypto.h, the licences, THIRD-PARTY-LICENSES.txt and LINK.txt (the
+#   link flags); lunecrypto-<version>.tgz (the JS package, `pnpm pack`, unmodified);
+#   THIRD-PARTY-LICENSES.txt (also its own asset: it covers the tgz and the wasm it holds);
+#   SHA256SUMS.
+# - THIRD-PARTY-LICENSES.txt is generated from the tag's Cargo.lock by
+#   .github/release/third_party_licenses.py (from the workflow's commit, python3 stdlib only).
+#   A crate without a licence file fails the job unless .github/release/license-exceptions.json
+#   names that exact version.
+# - Third-party actions are pinned by commit SHA (the version is in the comment).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release, for example v1.0.0 (must already be pushed)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+    steps:
+      - id: resolve
+        name: Validate the tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::a manual release run must start from main"; exit 1; }
+            tag="$INPUT_TAG"
+          else
+            tag="$REF_NAME"
+          fi
+          re='^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$'
+          [[ "$tag" =~ $re ]] || { echo "::error::the tag is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1; }
+          version="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+          prerelease=false
+          [ -n "${BASH_REMATCH[2]}" ] && prerelease=true
+          # The tag must exist on the remote (the build checks it out; the release verifies it again).
+          git ls-remote --exit-code --tags "https://github.com/$REPO" "refs/tags/$tag" >/dev/null \
+            || { echo "::error::the tag does not exist in the repository"; exit 1; }
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  # THIRD-PARTY-LICENSES.txt: the licence texts of every crate built into the static
+  # libraries (lunecrypto-ffi) and the wasm package (lunecrypto-wasm), from the tag's lock file.
+  licenses:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          path: src
+          persist-credentials: false
+      # The script, its exception list and their texts come from the workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: wf
+          sparse-checkout: .github/release
+          persist-credentials: false
+      - name: Generate THIRD-PARTY-LICENSES.txt
+        shell: bash
+        working-directory: src
+        run: |
+          set -euo pipefail
+          ch="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          [ -n "$ch" ] || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$ch" --profile minimal
+          export RUSTUP_TOOLCHAIN="$ch"
+          mkdir -p "$GITHUB_WORKSPACE/out/assets"
+          python3 -I "$GITHUB_WORKSPACE/wf/.github/release/third_party_licenses.py" \
+            --out "$GITHUB_WORKSPACE/out/assets/THIRD-PARTY-LICENSES.txt" \
+            --exceptions "$GITHUB_WORKSPACE/wf/.github/release/license-exceptions.json" \
+            --root lunecrypto-ffi:x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,aarch64-apple-darwin,x86_64-pc-windows-msvc \
+            --root lunecrypto-wasm:wasm32-unknown-unknown
+          # The notices the release is about must be in it (a guard against an empty or truncated file).
+          for crate in curve25519-dalek ed25519-dalek x25519-dalek subtle; do
+            grep -q "^$crate [0-9]" "$GITHUB_WORKSPACE/out/assets/THIRD-PARTY-LICENSES.txt" || { echo "::error::$crate is missing from THIRD-PARTY-LICENSES.txt"; exit 1; }
+          done
+          grep -q 'Redistribution and use in source and binary forms' "$GITHUB_WORKSPACE/out/assets/THIRD-PARTY-LICENSES.txt" || { echo "::error::no BSD text in THIRD-PARTY-LICENSES.txt"; exit 1; }
+          test -z "$(git status --porcelain)" || { echo "::error::the generator changed the tagged tree"; git status --short; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licenses
+          path: out/assets/THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  # The static C library, one job per platform: build from the tag, pack, then compile and
+  # run the C ABI test and the cross-language vectors against the PACKED library.
+  c:
+    needs: [resolve, licenses]
+    name: c (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - name: Keep line endings as committed
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          path: src
+          persist-credentials: false
+      # The MSVC compatibility header comes from the workflow's own commit, not from the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: wf
+          sparse-checkout: .github/release
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+          path: out/licenses
+      - name: Toolchain pinned by the tag
+        run: |
+          set -euo pipefail
+          ch="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          [ -n "$ch" ] || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$ch" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$ch" >> "$GITHUB_ENV"
+      - name: Tag matches the workspace version
+        run: |
+          set -euo pipefail
+          have="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+          [ "$have" = "$VERSION" ] || { echo "::error::Cargo.toml has version $have, the tag is $VERSION"; exit 1; }
+          [ "$(rustc --version | awk '{print $2}')" = "$RUSTUP_TOOLCHAIN" ] || { echo "::error::rustc is not the pinned toolchain"; exit 1; }
+      - name: Build the static library
+        run: |
+          set -euo pipefail
+          cargo build -p lunecrypto-ffi --release --locked
+          test -z "$(git status --porcelain)" || { echo "::error::the build changed the tagged tree"; git status --short; exit 1; }
+      - name: Pack
+        run: |
+          set -euo pipefail
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          [ -n "$triple" ] || { echo "::error::no host triple"; exit 1; }
+          name="lunecrypto-c-$TAG-$triple"
+          pkg="$GITHUB_WORKSPACE/out/pkg/$name"
+          mkdir -p "$pkg/lib" "$pkg/include" "$GITHUB_WORKSPACE/out/assets" "$GITHUB_WORKSPACE/out/t"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/lunecrypto_ffi.lib "$pkg/lib/"
+            asset="$name.zip"
+          else
+            cp target/release/liblunecrypto_ffi.a "$pkg/lib/"
+            asset="$name.tar.gz"
+          fi
+          cp bindings/c/include/lunecrypto.h "$pkg/include/"
+          cp LICENSE-MIT LICENSE-APACHE "$pkg/"
+          [ -s "$GITHUB_WORKSPACE/out/licenses/THIRD-PARTY-LICENSES.txt" ] || { echo "::error::THIRD-PARTY-LICENSES.txt is missing"; exit 1; }
+          cp "$GITHUB_WORKSPACE/out/licenses/THIRD-PARTY-LICENSES.txt" "$pkg/"
+          # The libraries the Rust standard library needs when a C program links the static
+          # library, as rustc prints them for this host (the same reading as
+          # `scripts/check-bindings.sh libs`): duplicates dropped, libc itself left out.
+          line="$(cargo rustc -p lunecrypto-ffi --release --lib --crate-type staticlib --locked -- --print native-static-libs 2>&1 \
+            | sed -n 's/^note: native-static-libs: //p' | tail -n 1)"
+          [ -n "$line" ] || { echo "::error::rustc printed no native-static-libs"; exit 1; }
+          libs="$(printf '%s\n' "$line" | sed 's/-framework /-framework_/g' | tr ' ' '\n' \
+            | awk 'NF && !seen[$0]++ && $0 != "-lc" && $0 != "-lSystem"' | sed 's/^-framework_/-framework /' | tr '\n' ' ' | sed 's/ *$//')"
+          [ -n "$libs" ] || { echo "::error::no link libraries after filtering"; exit 1; }
+          {
+            printf '%s\n' "$libs"
+            echo
+            echo "# Line 1 is what a C program must link besides lib/ and the C library itself"
+            echo "# (rustc's native-static-libs for $triple)."
+            if [ "$RUNNER_OS" = Windows ]; then
+              echo "# Compile with the dynamic C runtime (cl /MD): line 1 asks for msvcrt."
+              echo "# cl: cl /MD /Iinclude prog.c lib\\lunecrypto_ffi.lib <the .lib names of line 1> /link <the /options of line 1>"
+            else
+              echo "# cc: cc -Iinclude prog.c lib/liblunecrypto_ffi.a <line 1>"
+            fi
+          } > "$pkg/LINK.txt"
+          if [ "$RUNNER_OS" = Windows ]; then
+            set -f
+            # shellcheck disable=SC2086
+            {
+              echo "WINLIBS=$(printf '%s\n' $libs | grep -v '^/' | tr '\n' ' ')"
+              echo "WINLINK=$(printf '%s\n' $libs | grep '^/' | tr '\n' ' ')"
+            } >> "$GITHUB_ENV"
+          fi
+          {
+            echo "PKGNAME=$name"
+            echo "ASSET=$asset"
+          } >> "$GITHUB_ENV"
+      - name: Compile the C tests against the packed library (cc)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          pkg="$GITHUB_WORKSPACE/out/pkg/$PKGNAME"
+          t="$GITHUB_WORKSPACE/out/t"
+          read -r -a libs <<< "$(head -n 1 "$pkg/LINK.txt")"
+          cflags=(-std=c11 -Wall -Wextra -Werror -pedantic -I"$pkg/include")
+          cc "${cflags[@]}" bindings/c/tests/abi.c "$pkg/lib/liblunecrypto_ffi.a" "${libs[@]}" -o "$t/abi"
+          cc "${cflags[@]}" bindings/c/tests/vectors.c "$pkg/lib/liblunecrypto_ffi.a" "${libs[@]}" -o "$t/vectors"
+      # MSVC: vectors.c is POSIX C (getline, ssize_t); the force-included header supplies them.
+      # /MD matches the `/defaultlib:msvcrt` the Rust library asks for.
+      - name: Compile the C tests against the packed library (cl)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "FFILIB=%GITHUB_WORKSPACE%\out\pkg\%PKGNAME%\lib\lunecrypto_ffi.lib"
+          set "FFIINC=%GITHUB_WORKSPACE%\out\pkg\%PKGNAME%\include"
+          set "T=%GITHUB_WORKSPACE%\out\t"
+          set "CLFLAGS=/nologo /std:c11 /MD /W4 /WX /permissive- /wd4127 /D_CRT_SECURE_NO_WARNINGS"
+          cl %CLFLAGS% /I"%FFIINC%" bindings\c\tests\abi.c "%FFILIB%" %WINLIBS% /Fo:"%T%\abi.obj" /Fe:"%T%\abi.exe" /link %WINLINK% || exit /b 1
+          cl %CLFLAGS% /FI"%GITHUB_WORKSPACE%\wf\.github\release\msvc_compat.h" /I"%FFIINC%" bindings\c\tests\vectors.c "%FFILIB%" %WINLIBS% /Fo:"%T%\vectors.obj" /Fe:"%T%\vectors.exe" /link %WINLINK% || exit /b 1
+      - name: Run the C tests
+        run: |
+          set -euo pipefail
+          t="$GITHUB_WORKSPACE/out/t"
+          exe=""
+          [ "$RUNNER_OS" = Windows ] && exe=.exe
+          "$t/abi$exe"
+          # The primitives file, the session file and the MLS file, each with the op its
+          # instrument checks start from (as scripts/check-bindings.sh ffi runs them).
+          for entry in cross_language_v1.txt:hash_sha256_digest \
+            session_cross_language_v1.txt:session_message_session_id \
+            mls_cross_language_v1.txt:mls_member_fingerprint; do
+            op="${entry##*:}"
+            vectors="crates/lunecrypto-testkit/goldens/${entry%:*}"
+            lines="$(grep -vc '^#' "$vectors")"
+            ran="$("$t/vectors$exe" "$vectors" | tr -d '\r' | sed -n 's/^cases: //p')"
+            [ "$ran" = "$lines" ] || { echo "::error::the C runner ran $ran cases of $vectors, the file has $lines"; exit 1; }
+            echo "vectors (C): $ran cases ($(basename "$vectors"))"
+            grep -v '^#' "$vectors" | awk -v op="$op" '$1 == op && $NF != "ERR:1" && !done { print; done = 1 }' > "$t/good.txt"
+            [ -s "$t/good.txt" ] || { echo "::error::no positive $op line in $vectors"; exit 1; }
+            "$t/vectors$exe" "$t/good.txt" >/dev/null || { echo "::error::the C runner refused a good $op line"; exit 1; }
+            sed "s/^$op/${op}x/" "$t/good.txt" > "$t/unknown.txt"
+            awk '{ $NF = "00"; print }' "$t/good.txt" > "$t/wrong.txt"
+            printf '%s\n' "$op" > "$t/short.txt"
+            for bad in unknown wrong short; do
+              if "$t/vectors$exe" "$t/$bad.txt" >/dev/null 2>&1; then
+                echo "::error::the C runner accepted a $bad $op line"
+                exit 1
+              fi
+            done
+          done
+          test -z "$(git status --porcelain)" || { echo "::error::the tests changed the tagged tree"; git status --short; exit 1; }
+      - name: Archive (tar.gz)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          COPYFILE_DISABLE=1 tar -C "$GITHUB_WORKSPACE/out/pkg" -czf "$GITHUB_WORKSPACE/out/assets/$ASSET" "$PKGNAME"
+          tar -tzf "$GITHUB_WORKSPACE/out/assets/$ASSET"
+      - name: Archive (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path "$env:GITHUB_WORKSPACE\out\pkg\$env:PKGNAME" -DestinationPath "$env:GITHUB_WORKSPACE\out\assets\$env:ASSET"
+          Get-ChildItem "$env:GITHUB_WORKSPACE\out\assets"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: c-${{ matrix.os }}
+          path: out/assets/*
+          if-no-files-found: error
+          retention-days: 3
+
+  # The JS package: wasm build, the JS tests, then `pnpm pack`.
+  js:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          path: src
+          persist-credentials: false
+      - name: Toolchain pinned by the tag
+        run: |
+          set -euo pipefail
+          ch="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          [ -n "$ch" ] || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$ch" --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=$ch" >> "$GITHUB_ENV"
+      - name: Tag matches the workspace and package versions
+        run: |
+          set -euo pipefail
+          have="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+          [ "$have" = "$VERSION" ] || { echo "::error::Cargo.toml has version $have, the tag is $VERSION"; exit 1; }
+          pkg="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' bindings/js/package.json)"
+          [ "$pkg" = "$VERSION" ] || { echo "::error::bindings/js/package.json has version $pkg, the tag is $VERSION"; exit 1; }
+          # check-bindings.sh runs plain cargo (no --locked): make sure the lock file is complete first.
+          cargo fetch --locked
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: wasm-bindgen@0.2.130   # the version in Cargo.lock; check-bindings.sh fails if they differ
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.18'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.6.0
+      - name: Build the wasm package and run the JS tests
+        run: |
+          set -euo pipefail
+          scripts/check-bindings.sh build js
+          test -z "$(git status --porcelain)" || { echo "::error::the build changed the tagged tree"; git status --short; exit 1; }
+      - name: Pack
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/out/assets"
+          mkdir -p "$out"
+          (cd bindings/js && pnpm pack --pack-destination "$out")
+          [ -f "$out/lunecrypto-$VERSION.tgz" ] || { echo "::error::pnpm pack did not produce lunecrypto-$VERSION.tgz"; ls -l "$out"; exit 1; }
+          [ "$(find "$out" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ] || { echo "::error::unexpected files in the pack output"; ls -l "$out"; exit 1; }
+          listing="$(tar -tzf "$out/lunecrypto-$VERSION.tgz")"
+          printf '%s\n' "$listing"
+          for want in package/package.json package/node.mjs package/dist/node/ package/dist/web/ package/types/lunecrypto.d.ts; do
+            printf '%s\n' "$listing" | grep -q "^$want" || { echo "::error::the package lacks $want"; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js
+          path: out/assets/*
+          if-no-files-found: error
+          retention-days: 3
+
+  # The only job that can write to the repository. It runs the tagged code never: it only
+  # handles the artifacts the jobs above built and tested.
+  release:
+    needs: [resolve, licenses, c, js]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # The workflow's own commit: the release notes live here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: docs/releases
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Check the assets and write SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd assets
+          expected="THIRD-PARTY-LICENSES.txt
+          lunecrypto-$VERSION.tgz
+          lunecrypto-c-$TAG-aarch64-apple-darwin.tar.gz
+          lunecrypto-c-$TAG-aarch64-unknown-linux-gnu.tar.gz
+          lunecrypto-c-$TAG-x86_64-pc-windows-msvc.zip
+          lunecrypto-c-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+          have="$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
+          [ "$have" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ] || { echo "::error::the assets are not the expected six"; ls -l; exit 1; }
+          sha256sum -- lunecrypto-* THIRD-PARTY-LICENSES.txt > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+      - name: Check the release notes and that no release exists for the tag
+        run: |
+          set -euo pipefail
+          [ -s "docs/releases/$TAG.md" ] || { echo "::error::docs/releases/$TAG.md is missing or empty on the workflow's commit"; exit 1; }
+          existing="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if printf '%s\n' "$existing" | grep -Fxq -- "$TAG"; then
+            echo "::error::a release for the tag already exists; nothing was created"
+            exit 1
+          fi
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          args=(--verify-tag --title "lunecrypto $TAG" --notes-file "docs/releases/$TAG.md")
+          if [ "$PRERELEASE" = true ]; then
+            args+=(--prerelease)
+          else
+            args+=(--latest)
+          fi
+          gh release create "$TAG" "${args[@]}" assets/*
