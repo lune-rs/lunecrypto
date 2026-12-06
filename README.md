@@ -31,10 +31,11 @@ JavaScript/TypeScript**, and the docs are written so that **an AI agent** picks 
 and uses it correctly.
 
 > [!WARNING]
-> **1.0.0, frozen, not published.** The Rust, C, Go and JavaScript interfaces and every wire
+> **1.0.0, frozen, released on GitHub.** The Rust, C, Go and JavaScript interfaces and every wire
 > format are stable: later 1.x versions only add, and a break needs a new major version. Minimum
-> Rust version raises are minor releases. Nothing is published yet (no crates.io, Go proxy or npm
-> release). Several of the wrapped crates have **no independent audit**, and the session and MLS
+> Rust version raises are minor releases. [v1.0.0](https://github.com/lune-rs/lunecrypto/releases/tag/v1.0.0)
+> ships static C libraries and the JavaScript package; nothing is on crates.io, the Go proxy or npm.
+> Several of the wrapped crates have **no independent audit**, and the session and MLS
 > layers add unaudited glue. [The security page](docs/guide/security.md) lists every dependency
 > and its audit status, with sources. Read it before you rely on this library.
 
@@ -142,6 +143,26 @@ int32_t rc = lc_aead_generate_key(&key);     /* 0 = ok, else the Error code */
 
 [`examples/`](examples/) has a complete, runnable program for each of the 22 tasks in Rust, C, Go
 and TypeScript (injecting randomness for tests is Rust only), and the gate runs every one.
+
+## 📥 Get it
+
+The [v1.0.0 release](https://github.com/lune-rs/lunecrypto/releases/tag/v1.0.0) is built from the
+tag by [the release workflow](.github/workflows/release.yml); its notes say how to use each file.
+
+- **C:** a **static** library and `include/lunecrypto.h` for Linux x86_64 and aarch64 (glibc), macOS
+  on Apple silicon and Windows x86_64 (MSVC). `LINK.txt` in each archive lists the extra libraries
+  to link. There are no shared libraries.
+- **JavaScript/TypeScript:** `pnpm add ./lunecrypto-1.0.0.tgz` (Node 22.18 or later, or a browser).
+- **Rust:** depend on the tag from git:
+  `lunecrypto = { git = "https://github.com/lune-rs/lunecrypto", tag = "v1.0.0" }`
+  (add `features = ["session", "mls"]` for sessions and groups).
+- **Go:** build the library in a checkout of the tag and point a `replace` directive at it. **Keep
+  the checkout beside your module, never inside it** (see the
+  [bindings guide](docs/guide/bindings.md)).
+
+Check a download with `sha256sum --check --ignore-missing SHA256SUMS`. The release is not signed:
+the checksums catch a damaged download, not who built it. `THIRD-PARTY-LICENSES.txt` carries the
+licences of the crates built into the binaries.
 
 ## 🏗️ How it is built
 
