@@ -1,5 +1,6 @@
-//! Writes `goldens/cross_language_v1.txt` (D63), `goldens/session_cross_language_v1.txt` (D78)
-//! and `goldens/mls_cross_language_v1.txt` (D97) from the library.
+//! Writes `goldens/cross_language_v1.txt` (D63), `goldens/session_cross_language_v1.txt` (D78),
+//! `goldens/mls_cross_language_v1.txt` (D97) and `goldens/pairing_cross_language_v1.txt` from
+//! the library.
 //!
 //! `cargo run -p lunecrypto-testkit --bin write-cross-language`. The output is frozen: running
 //! this must leave `git diff` empty. If it does not, library behaviour changed: that is a
@@ -27,7 +28,13 @@ fn main() -> ExitCode {
                 cross_language::generate_session(),
             )
         })
-        .and_then(|()| write(&cross_language::mls_path(), cross_language::generate_mls()));
+        .and_then(|()| write(&cross_language::mls_path(), cross_language::generate_mls()))
+        .and_then(|()| {
+            write(
+                &cross_language::pairing_path(),
+                cross_language::generate_pairing(),
+            )
+        });
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
