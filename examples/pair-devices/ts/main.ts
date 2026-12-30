@@ -41,12 +41,21 @@ function own<T extends { free(): void }>(object: T): T {
   return object;
 }
 
-/** The application's transcript: the public key, the message, both sides' nonces and
- * `psk_id`, each with its length. Its SHA-512 is what both sides bind. */
-function transcriptHash(publicKey: Uint8Array, message: Uint8Array): Uint8Array {
+/** The application's transcript: the public key, the message, the names of the initiating
+ * and the responding device (in that order), both sides' nonces and `psk_id`, each with its
+ * length. Its SHA-512 is what both sides bind. Without the names, a device that can take both
+ * roles can be relayed into pairing with itself. */
+function transcriptHash(
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  initiatorDevice: string,
+  responderDevice: string,
+): Uint8Array {
   const parts = [
     publicKey,
     message,
+    encoder.encode(initiatorDevice),
+    encoder.encode(responderDevice),
     encoder.encode('initiator nonce'),
     encoder.encode('responder nonce'),
     pskId,
@@ -87,7 +96,9 @@ function pairUp(
   );
 
   // Both sides bind the transcript hash, send each other their tag and check it.
-  const hash = transcriptHash(publicKey.toBytes(), started.message);
+  // The names are the initiating and the responding device: each side fills in its own role
+  // from its own identity, and the other from the device it expects.
+  const hash = transcriptHash(publicKey.toBytes(), started.message, 'phone-7', 'desktop-1');
   const initiator = own(initiatorExchange.bindTranscript(hash));
   const answerer = own(responderExchange.bindTranscript(hash));
   const initiatorTag = initiator.confirmationTag();
@@ -109,11 +120,13 @@ function useKeys(initiator: lc.PairingConfirmed, responder: lc.PairingConfirmed)
 }
 
 /** The application's comparison code, made from the comparison secret. The format is the
- * application's; a short code can be ground by an attacker who knows the one-time secret. */
-function comparisonCode(confirmed: lc.PairingConfirmed): number {
+ * application's; this one shows 80 bits of the secret as five groups of four hex digits. A
+ * short code can be ground by an attacker who knows the one-time secret. */
+function comparisonCode(confirmed: lc.PairingConfirmed): string {
   const comparison = own(confirmed.comparisonSecret()).exposeSecret();
   secrets.push(comparison);
-  return new DataView(comparison.buffer).getUint32(0) % 1_000_000;
+  const view = new DataView(comparison.buffer, comparison.byteOffset);
+  return [0, 2, 4, 6, 8].map((at) => view.getUint16(at).toString(16).padStart(4, '0')).join(' ');
 }
 
 try {
@@ -121,7 +134,7 @@ try {
   const secret = own(lc.pairingGenerateOneTimeSecret());
   const first = pairUp({ secret, responderSecret: secret });
 
-  // In a first pairing, both sides show a short code made from the comparison secret, and
+  // In a first pairing, both sides show a long code made from the comparison secret, and
   // neither uses nor stores a key until the user accepted it.
   check(comparisonCode(first.initiator) === comparisonCode(first.responder), 'the codes differ');
 

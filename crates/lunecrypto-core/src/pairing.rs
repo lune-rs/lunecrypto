@@ -24,6 +24,11 @@
 //! The composition is unaudited (`docs/guide/security.md`). Everything `lunecrypto::pairing`
 //! says under `# Security` applies here too.
 //!
+//! The transcript or the `context` must also name which device is the initiator and which the
+//! responder, each side filling in its own role from its own identity, or one device always
+//! initiates for a given key. Otherwise a device that can take both roles can be relayed into
+//! pairing with itself, and [`Unconfirmed::confirm`] succeeds.
+//!
 //! # Examples
 //!
 //! ```
@@ -521,6 +526,11 @@ impl<S: PairingSuite> Exchange<S> {
     /// `psk_id`: what it leaves out, an attacker can change. A hash that differs between the
     /// sides gives no error here; [`Unconfirmed::confirm`] refuses it.
     ///
+    /// The transcript or the `context` must also name which device is the initiator and which
+    /// the responder, each side filling in its own role from its own identity, or one device
+    /// always initiates for a given key. Otherwise a device that can take both roles can be
+    /// relayed into pairing with itself, and [`Unconfirmed::confirm`] succeeds.
+    ///
     /// # Examples
     ///
     /// ```
@@ -770,7 +780,7 @@ impl Confirmed {
     ///
     /// # Security
     ///
-    /// A secret: show only the short code derived from it.
+    /// A secret: show only a code derived from it, a long one.
     ///
     /// # Examples
     ///

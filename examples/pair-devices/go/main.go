@@ -37,11 +37,21 @@ func main() {
 	fmt.Println("pair-devices: ok")
 }
 
-// transcript is the application's transcript: the public key, the message, both sides' nonces
-// and psk_id, each with its length. Its hash is what both sides bind.
-func transcript(public, message []byte) [64]byte {
+// The initiating and the responding device. Each side fills in its own role from its own
+// identity, and the other from the device it expects.
+const (
+	initiatorDevice = "phone-7"
+	responderDevice = "desktop-1"
+)
+
+// transcript is the application's transcript: the public key, the message, the names of the
+// initiating and the responding device (in that order), both sides' nonces and psk_id, each
+// with its length. Its hash is what both sides bind. Without the names, a device that can
+// take both roles can be relayed into pairing with itself.
+func transcript(public, message []byte, initiator, responder string) [64]byte {
 	out := []byte("example pairing v1")
-	for _, part := range [][]byte{public, message, []byte("initiator nonce"), []byte("responder nonce"), pskID} {
+	for _, part := range [][]byte{public, message, []byte(initiator), []byte(responder),
+		[]byte("initiator nonce"), []byte("responder nonce"), pskID} {
 		out = binary.BigEndian.AppendUint64(out, uint64(len(part)))
 		out = append(out, part...)
 	}
@@ -157,7 +167,8 @@ func run() error {
 		return err
 	}
 	defer answer.Close()
-	first, second, err := confirm(initiator, answer, transcript(public.Bytes(), message))
+	hash := transcript(public.Bytes(), message, initiatorDevice, responderDevice)
+	first, second, err := confirm(initiator, answer, hash)
 	if err != nil {
 		return err
 	}
@@ -218,7 +229,8 @@ func reconnect(initiatorSaved, responderSaved *pairing.SavedKey) error {
 		return err
 	}
 	defer answer.Close()
-	first, second, err := confirm(initiator, answer, transcript(public.Bytes(), message))
+	hash := transcript(public.Bytes(), message, initiatorDevice, responderDevice)
+	first, second, err := confirm(initiator, answer, hash)
 	if err != nil {
 		return err
 	}
@@ -252,7 +264,8 @@ func wrongSecret(secret *pairing.OneTimeSecret) error {
 		return err
 	}
 	defer answer.Close()
-	_, _, err = confirm(initiator, answer, transcript(public.Bytes(), message))
+	hash := transcript(public.Bytes(), message, initiatorDevice, responderDevice)
+	_, _, err = confirm(initiator, answer, hash)
 	if !errors.Is(err, lunecrypto.ErrRejected) {
 		return fmt.Errorf("a wrong secret gave %v, not a rejection", err)
 	}

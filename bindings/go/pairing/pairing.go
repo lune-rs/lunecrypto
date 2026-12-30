@@ -34,6 +34,11 @@
 // modified message is not an error. A short comparison code can be ground by an attacker who
 // knows the one-time secret, so the application needs a long code or a commitment to nonces.
 //
+// The transcript or the context must also name which device is the initiator and which the
+// responder, each side filling in its own role from its own identity, or one device always
+// initiates for a given key. Otherwise a device that can take both roles can be relayed into
+// pairing with itself, and Unconfirmed.Confirm succeeds.
+//
 // The responder accepts one message per one-time secret, and does so before it reveals its
 // nonce. The library enforces one message per Responder; not making a second one for the
 // same secret, and the order of the nonce, are the application's job.
@@ -229,8 +234,8 @@ func (s *OneTimeSecret) raw() []byte {
 }
 
 // ComparisonSecret is the 32-byte input for the application's comparison code: both sides
-// derive the same one. Show only the short code made from it. A short code can be ground by
-// an attacker who knows the one-time secret, so use a long code or a commitment to nonces.
+// derive the same one. Show only a code made from it. A short code can be ground by an
+// attacker who knows the one-time secret, so use a long code or a commitment to nonces.
 //
 // Wiping is best effort, as for OneTimeSecret, and its String and GoString methods return
 // "[redacted]". Values cannot be compared with ==.
@@ -508,6 +513,11 @@ func (e *Exchange) lock() (ffi.PairingExchangeHandle, error) {
 // both sides' nonces and psk_id; a hash that differs between the sides gives no error here,
 // Unconfirmed.Confirm refuses it.
 //
+// The transcript or the context must also name which device is the initiator and which the
+// responder, each side filling in its own role from its own identity, or one device always
+// initiates for a given key. Otherwise a device that can take both roles can be relayed into
+// pairing with itself, and Unconfirmed.Confirm succeeds.
+//
 // It consumes the exchange.
 func (e *Exchange) BindTranscript(transcriptHash [64]byte) (*Unconfirmed, error) {
 	h, err := e.lock()
@@ -660,7 +670,7 @@ func (c *Confirmed) ReceiveKey() (*aead.Key, error) {
 }
 
 // ComparisonSecret returns the input for the application's comparison code, the same on both
-// sides. Show only the short code made from it.
+// sides. Show only a code made from it, a long one.
 func (c *Confirmed) ComparisonSecret() (*ComparisonSecret, error) {
 	s := new(ComparisonSecret)
 	if err := c.read(s.b[:], ffi.PairingConfirmedComparisonSecret); err != nil {

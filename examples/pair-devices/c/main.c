@@ -21,6 +21,10 @@
 #define PSK_ID "desktop-1"
 #define CONTEXT "example protocol v1"
 #define GREETING "hello"
+/* The initiating and the responding device, and the longest name this example accepts. */
+#define INITIATOR_DEVICE "phone-7"
+#define RESPONDER_DEVICE "desktop-1"
+#define MAX_DEVICE_LEN 64
 
 /* A consuming call empties its handle even when it fails, and every free accepts NULL and an
  * emptied handle: free all four states of both sides on every path. */
@@ -58,18 +62,29 @@ static void append(uint8_t *transcript, size_t *at, const void *part, size_t len
     *at += len;
 }
 
-/* The application's transcript: the public key, the message, both sides' nonces and `psk_id`,
- * each with its length. Its hash is what both sides bind. */
+/* The application's transcript: the public key, the message, the names of the initiating and
+ * the responding device (in that order), both sides' nonces and `psk_id`, each with its
+ * length. Its hash is what both sides bind. Without the names, a device that can take both
+ * roles can be relayed into pairing with itself. */
 static int32_t transcript_hash(const lc_pairing_public_key_t *public_key, const uint8_t *message,
-                               size_t message_len, lc_hash_sha512_digest_t *hash) {
+                               size_t message_len, const char *initiator_device,
+                               const char *responder_device, lc_hash_sha512_digest_t *hash) {
     static const char label[] = "example pairing v1";
     static const char initiator_nonce[] = "initiator nonce";
     static const char responder_nonce[] = "responder nonce";
-    uint8_t transcript[LC_PAIRING_PUBLIC_KEY_LEN + LC_PAIRING_MESSAGE_LEN + 128];
+    uint8_t transcript[LC_PAIRING_PUBLIC_KEY_LEN + LC_PAIRING_MESSAGE_LEN + 128 +
+                       2 * (8 + MAX_DEVICE_LEN)];
+    size_t initiator_len = strlen(initiator_device);
+    size_t responder_len = strlen(responder_device);
     size_t at = sizeof label - 1;
+    if (initiator_len > MAX_DEVICE_LEN || responder_len > MAX_DEVICE_LEN) {
+        return LC_ERROR_INVALID_PARAMETER;
+    }
     memcpy(transcript, label, at);
     append(transcript, &at, public_key->bytes, sizeof public_key->bytes);
     append(transcript, &at, message, message_len);
+    append(transcript, &at, initiator_device, initiator_len);
+    append(transcript, &at, responder_device, responder_len);
     append(transcript, &at, initiator_nonce, sizeof initiator_nonce - 1);
     append(transcript, &at, responder_nonce, sizeof responder_nonce - 1);
     append(transcript, &at, PSK_ID, sizeof PSK_ID - 1);
@@ -183,7 +198,10 @@ static int32_t pair_up(Pair *pair, const lc_pairing_one_time_secret_t *secret,
         return status;
     }
 
-    status = transcript_hash(&public_key, message, message_len, &hash);
+    /* The names are the initiating and the responding device: each side fills in its own role
+     * from its own identity, and the other from the device it expects. */
+    status = transcript_hash(&public_key, message, message_len, INITIATOR_DEVICE,
+                             RESPONDER_DEVICE, &hash);
     if (status != LC_OK) {
         return status;
     }
@@ -220,7 +238,7 @@ int main(void) {
         goto cleanup;
     }
 
-    /* In a first pairing, both sides show a short code made from the comparison secret, and
+    /* In a first pairing, both sides show a long code made from the comparison secret, and
      * neither uses nor stores a key until the user accepted it. */
     status = lc_pairing_confirmed_comparison_secret(first.initiator, &initiator_code);
     if (status == LC_OK) {

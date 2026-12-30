@@ -172,6 +172,14 @@ the application's job; [security](security.md) says why.
 - **Hash the full transcript.** The 64-byte hash (for example SHA-512) must cover the public key, the
   message, both sides' nonces and `psk_id`, each with its length. What it leaves out, an attacker
   can change.
+- **Name the two roles.** The transcript or the `context` must also name which device is the
+  initiator and which the responder, each side filling in its own role from its own identity, or
+  one device always initiates for a given key. Otherwise a device that can take both roles can be
+  relayed into pairing with itself, and `confirm` succeeds.
+- **Tie the public key to the secret.** Show the public key, or its SHA-512 hash, together with
+  the one-time secret and have the initiator check it, so that someone who saw only the QR code
+  cannot answer in the responder's place with a key of their own. They can still initiate, so
+  keep the comparison code rule above, with a long code or a commitment to nonces.
 
 ## Never
 
@@ -434,7 +442,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Pair two devices with a shared secret
 
-- **Use when:** Two devices that already share a 48-byte random secret (for example, one shows it in a QR code and the other scans it) must agree on a key for each direction, check that the other side holds the same keys, and reconnect later. `pairing` runs HPKE (RFC 9180) PSK mode with ML-KEM-1024 and HKDF-SHA384: the initiator sends one message of 1572 bytes, each side binds the SHA-512 of the transcript, and each sends a 32-byte confirmation tag. The composition is unaudited and ML-KEM in HPKE is an Internet-Draft. Before you use it, read the pairing rules in the rules page and the security page: one message per one-time secret, no key before the comparison code is accepted, and what keeping or rotating the saved key costs.
+- **Use when:** Two devices that already share a 48-byte random secret (for example, one shows it in a QR code and the other scans it) must agree on a key for each direction, check that the other side holds the same keys, and reconnect later. `pairing` runs HPKE (RFC 9180) PSK mode with ML-KEM-1024 and HKDF-SHA384: the initiator sends one message of 1572 bytes, each side binds the SHA-512 of the transcript, and each sends a 32-byte confirmation tag. The transcript or the `context` must also name which device is the initiator and which the responder, each side filling in its own role from its own identity, or one device always initiates for a given key: otherwise a device that can take both roles can be relayed into pairing with itself, and `confirm` succeeds. The composition is unaudited and ML-KEM in HPKE is an Internet-Draft. Before you use it, read the pairing rules in the rules page and the security page: one message per one-time secret, no key before the comparison code is accepted, and what keeping or rotating the saved key costs.
 - **Do not use when:** You have no shared secret (task exchange-key, which confirms nothing and authenticates nobody), the secret is a password or a short code (it is 48 random bytes; nothing here slows a guesser), you need a conversation with forward secrecy or a group (tasks start-session and create-group), or you want to encrypt one message to a public key (task seal-to-public-key). It is not a pairing protocol: the QR code, what the transcript holds, expiry, approval and replay counters are the application's.
 - **Items:**
   - `lunecrypto::pairing::OneTimeSecret`
@@ -1869,10 +1877,17 @@ are in [rules](rules.md), "Pairing".
   holds, no expiry, no approval step, no replay counter. A peer is trusted only as far as the
   one-time secret and the transcript the application hashes. It authenticates nobody who does not
   hold the secret, and everybody who does.
+- **It does not tell the two devices apart.** The transcript or the `context` must also name which
+  device is the initiator and which the responder, each side filling in its own role from its own
+  identity, or one device always initiates for a given key. Otherwise a device that can take both
+  roles can be relayed into pairing with itself, and `confirm` succeeds.
 - **A short comparison code can be ground.** Someone who saw the one-time secret (photographed the
   QR code) can sit between the devices and try keys until a short code matches. The library cannot
   fix that: the application needs a long code, or a commitment to nonces made before the code is
-  shown. The code's format belongs to the application.
+  shown. The code's format belongs to the application. Showing the public key or its SHA-512 hash
+  with the one-time secret, and having the initiator check it, stops someone who saw only the QR
+  code from answering in the responder's place; they can still initiate, so keep the long code or
+  the commitment.
 - **No key before the code is accepted.** In a first pairing, a responder that reaches the
   confirmed state may be talking to someone who saw the QR code. Until the user accepts the
   comparison code, use only the comparison secret, and neither use nor store the send, receive or
@@ -5023,11 +5038,22 @@ Source: `examples/pair-devices/rust/main.rs`
 use lunecrypto::pairing::{self, Confirmed, Exchange, Responder};
 use lunecrypto::{Error, aead, hash};
 
-/// The application's transcript: the public key, the message, both sides' nonces and
-/// `psk_id`, each with its length. Its hash is what both sides bind.
-fn transcript(public: &[u8], message: &[u8], nonces: [&[u8]; 2], psk_id: &[u8]) -> [u8; 64] {
+/// The application's transcript: the public key, the message, the names of the initiating
+/// and the responding device (in that order), both sides' nonces and `psk_id`, each with its
+/// length. Its hash is what both sides bind. Without the names, a device that can take both
+/// roles can be relayed into pairing with itself.
+fn transcript(
+    public: &[u8],
+    message: &[u8],
+    devices: [&[u8]; 2],
+    nonces: [&[u8]; 2],
+    psk_id: &[u8],
+) -> [u8; 64] {
+    let [initiator, responder] = devices;
     let mut bytes = b"example pairing v1".to_vec();
-    for part in [public, message, nonces[0], nonces[1], psk_id] {
+    for part in [
+        public, message, initiator, responder, nonces[0], nonces[1], psk_id,
+    ] {
         bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
         bytes.extend_from_slice(part);
     }
@@ -5060,13 +5086,16 @@ fn main() -> Result<(), Error> {
     let responder = Responder::generate()?;
     let public = responder.public_key();
     let nonces: [&[u8]; 2] = [b"initiator nonce", b"responder nonce"];
+    // The initiating and the responding device. Each side fills in its own role from its own
+    // identity, and the other from the device it expects.
+    let devices: [&[u8]; 2] = [b"phone-7", b"desktop-1"];
 
     // The initiator sends one message of 1572 bytes; the responder reads it once.
     let (message, initiator) = pairing::initiate(&public, &secret, psk_id, context)?;
     assert_eq!(message.len(), 1572);
     let responder = responder.respond(&message, &secret, psk_id, context)?;
 
-    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let hash = transcript(public.as_bytes(), &message, devices, nonces, psk_id);
     let (initiator, responder) = confirm(initiator, responder, &hash)?;
 
     // In a first pairing, both sides show a code made from the comparison secret, and use
@@ -5085,7 +5114,7 @@ fn main() -> Result<(), Error> {
         pairing::initiate_reconnect(&public, initiator.saved_key(), psk_id, context)?;
     let responder_again =
         again.respond_reconnect(&message, responder.saved_key(), psk_id, context)?;
-    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let hash = transcript(public.as_bytes(), &message, devices, nonces, psk_id);
     let (initiator_again, responder_again) = confirm(initiator_again, responder_again, &hash)?;
     assert_eq!(initiator_again.send_key(), responder_again.receive_key());
 
@@ -5095,7 +5124,7 @@ fn main() -> Result<(), Error> {
     let (message, initiator) = pairing::initiate(&public, &secret, psk_id, context)?;
     let wrong = pairing::generate_one_time_secret()?;
     let responder = responder.respond(&message, &wrong, psk_id, context)?;
-    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let hash = transcript(public.as_bytes(), &message, devices, nonces, psk_id);
     assert_eq!(
         confirm(initiator, responder, &hash).map(|_| ()),
         Err(Error::Rejected)
@@ -5133,6 +5162,10 @@ Source: `examples/pair-devices/c/main.c`
 #define PSK_ID "desktop-1"
 #define CONTEXT "example protocol v1"
 #define GREETING "hello"
+/* The initiating and the responding device, and the longest name this example accepts. */
+#define INITIATOR_DEVICE "phone-7"
+#define RESPONDER_DEVICE "desktop-1"
+#define MAX_DEVICE_LEN 64
 
 /* A consuming call empties its handle even when it fails, and every free accepts NULL and an
  * emptied handle: free all four states of both sides on every path. */
@@ -5170,18 +5203,29 @@ static void append(uint8_t *transcript, size_t *at, const void *part, size_t len
     *at += len;
 }
 
-/* The application's transcript: the public key, the message, both sides' nonces and `psk_id`,
- * each with its length. Its hash is what both sides bind. */
+/* The application's transcript: the public key, the message, the names of the initiating and
+ * the responding device (in that order), both sides' nonces and `psk_id`, each with its
+ * length. Its hash is what both sides bind. Without the names, a device that can take both
+ * roles can be relayed into pairing with itself. */
 static int32_t transcript_hash(const lc_pairing_public_key_t *public_key, const uint8_t *message,
-                               size_t message_len, lc_hash_sha512_digest_t *hash) {
+                               size_t message_len, const char *initiator_device,
+                               const char *responder_device, lc_hash_sha512_digest_t *hash) {
     static const char label[] = "example pairing v1";
     static const char initiator_nonce[] = "initiator nonce";
     static const char responder_nonce[] = "responder nonce";
-    uint8_t transcript[LC_PAIRING_PUBLIC_KEY_LEN + LC_PAIRING_MESSAGE_LEN + 128];
+    uint8_t transcript[LC_PAIRING_PUBLIC_KEY_LEN + LC_PAIRING_MESSAGE_LEN + 128 +
+                       2 * (8 + MAX_DEVICE_LEN)];
+    size_t initiator_len = strlen(initiator_device);
+    size_t responder_len = strlen(responder_device);
     size_t at = sizeof label - 1;
+    if (initiator_len > MAX_DEVICE_LEN || responder_len > MAX_DEVICE_LEN) {
+        return LC_ERROR_INVALID_PARAMETER;
+    }
     memcpy(transcript, label, at);
     append(transcript, &at, public_key->bytes, sizeof public_key->bytes);
     append(transcript, &at, message, message_len);
+    append(transcript, &at, initiator_device, initiator_len);
+    append(transcript, &at, responder_device, responder_len);
     append(transcript, &at, initiator_nonce, sizeof initiator_nonce - 1);
     append(transcript, &at, responder_nonce, sizeof responder_nonce - 1);
     append(transcript, &at, PSK_ID, sizeof PSK_ID - 1);
@@ -5295,7 +5339,10 @@ static int32_t pair_up(Pair *pair, const lc_pairing_one_time_secret_t *secret,
         return status;
     }
 
-    status = transcript_hash(&public_key, message, message_len, &hash);
+    /* The names are the initiating and the responding device: each side fills in its own role
+     * from its own identity, and the other from the device it expects. */
+    status = transcript_hash(&public_key, message, message_len, INITIATOR_DEVICE,
+                             RESPONDER_DEVICE, &hash);
     if (status != LC_OK) {
         return status;
     }
@@ -5332,7 +5379,7 @@ int main(void) {
         goto cleanup;
     }
 
-    /* In a first pairing, both sides show a short code made from the comparison secret, and
+    /* In a first pairing, both sides show a long code made from the comparison secret, and
      * neither uses nor stores a key until the user accepted it. */
     status = lc_pairing_confirmed_comparison_secret(first.initiator, &initiator_code);
     if (status == LC_OK) {
@@ -5441,11 +5488,21 @@ func main() {
 	fmt.Println("pair-devices: ok")
 }
 
-// transcript is the application's transcript: the public key, the message, both sides' nonces
-// and psk_id, each with its length. Its hash is what both sides bind.
-func transcript(public, message []byte) [64]byte {
+// The initiating and the responding device. Each side fills in its own role from its own
+// identity, and the other from the device it expects.
+const (
+	initiatorDevice = "phone-7"
+	responderDevice = "desktop-1"
+)
+
+// transcript is the application's transcript: the public key, the message, the names of the
+// initiating and the responding device (in that order), both sides' nonces and psk_id, each
+// with its length. Its hash is what both sides bind. Without the names, a device that can
+// take both roles can be relayed into pairing with itself.
+func transcript(public, message []byte, initiator, responder string) [64]byte {
 	out := []byte("example pairing v1")
-	for _, part := range [][]byte{public, message, []byte("initiator nonce"), []byte("responder nonce"), pskID} {
+	for _, part := range [][]byte{public, message, []byte(initiator), []byte(responder),
+		[]byte("initiator nonce"), []byte("responder nonce"), pskID} {
 		out = binary.BigEndian.AppendUint64(out, uint64(len(part)))
 		out = append(out, part...)
 	}
@@ -5561,7 +5618,8 @@ func run() error {
 		return err
 	}
 	defer answer.Close()
-	first, second, err := confirm(initiator, answer, transcript(public.Bytes(), message))
+	hash := transcript(public.Bytes(), message, initiatorDevice, responderDevice)
+	first, second, err := confirm(initiator, answer, hash)
 	if err != nil {
 		return err
 	}
@@ -5622,7 +5680,8 @@ func reconnect(initiatorSaved, responderSaved *pairing.SavedKey) error {
 		return err
 	}
 	defer answer.Close()
-	first, second, err := confirm(initiator, answer, transcript(public.Bytes(), message))
+	hash := transcript(public.Bytes(), message, initiatorDevice, responderDevice)
+	first, second, err := confirm(initiator, answer, hash)
 	if err != nil {
 		return err
 	}
@@ -5656,7 +5715,8 @@ func wrongSecret(secret *pairing.OneTimeSecret) error {
 		return err
 	}
 	defer answer.Close()
-	_, _, err = confirm(initiator, answer, transcript(public.Bytes(), message))
+	hash := transcript(public.Bytes(), message, initiatorDevice, responderDevice)
+	_, _, err = confirm(initiator, answer, hash)
 	if !errors.Is(err, lunecrypto.ErrRejected) {
 		return fmt.Errorf("a wrong secret gave %v, not a rejection", err)
 	}
@@ -5712,12 +5772,21 @@ function own<T extends { free(): void }>(object: T): T {
   return object;
 }
 
-/** The application's transcript: the public key, the message, both sides' nonces and
- * `psk_id`, each with its length. Its SHA-512 is what both sides bind. */
-function transcriptHash(publicKey: Uint8Array, message: Uint8Array): Uint8Array {
+/** The application's transcript: the public key, the message, the names of the initiating
+ * and the responding device (in that order), both sides' nonces and `psk_id`, each with its
+ * length. Its SHA-512 is what both sides bind. Without the names, a device that can take both
+ * roles can be relayed into pairing with itself. */
+function transcriptHash(
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  initiatorDevice: string,
+  responderDevice: string,
+): Uint8Array {
   const parts = [
     publicKey,
     message,
+    encoder.encode(initiatorDevice),
+    encoder.encode(responderDevice),
     encoder.encode('initiator nonce'),
     encoder.encode('responder nonce'),
     pskId,
@@ -5758,7 +5827,9 @@ function pairUp(
   );
 
   // Both sides bind the transcript hash, send each other their tag and check it.
-  const hash = transcriptHash(publicKey.toBytes(), started.message);
+  // The names are the initiating and the responding device: each side fills in its own role
+  // from its own identity, and the other from the device it expects.
+  const hash = transcriptHash(publicKey.toBytes(), started.message, 'phone-7', 'desktop-1');
   const initiator = own(initiatorExchange.bindTranscript(hash));
   const answerer = own(responderExchange.bindTranscript(hash));
   const initiatorTag = initiator.confirmationTag();
@@ -5780,11 +5851,13 @@ function useKeys(initiator: lc.PairingConfirmed, responder: lc.PairingConfirmed)
 }
 
 /** The application's comparison code, made from the comparison secret. The format is the
- * application's; a short code can be ground by an attacker who knows the one-time secret. */
-function comparisonCode(confirmed: lc.PairingConfirmed): number {
+ * application's; this one shows 80 bits of the secret as five groups of four hex digits. A
+ * short code can be ground by an attacker who knows the one-time secret. */
+function comparisonCode(confirmed: lc.PairingConfirmed): string {
   const comparison = own(confirmed.comparisonSecret()).exposeSecret();
   secrets.push(comparison);
-  return new DataView(comparison.buffer).getUint32(0) % 1_000_000;
+  const view = new DataView(comparison.buffer, comparison.byteOffset);
+  return [0, 2, 4, 6, 8].map((at) => view.getUint16(at).toString(16).padStart(4, '0')).join(' ');
 }
 
 try {
@@ -5792,7 +5865,7 @@ try {
   const secret = own(lc.pairingGenerateOneTimeSecret());
   const first = pairUp({ secret, responderSecret: secret });
 
-  // In a first pairing, both sides show a short code made from the comparison secret, and
+  // In a first pairing, both sides show a long code made from the comparison secret, and
   // neither uses nor stores a key until the user accepted it.
   check(comparisonCode(first.initiator) === comparisonCode(first.responder), 'the codes differ');
 

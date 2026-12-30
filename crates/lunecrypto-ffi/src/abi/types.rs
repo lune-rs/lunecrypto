@@ -765,9 +765,8 @@ pub struct lc_pairing_saved_key_t {
 secret_impls!(lc_pairing_saved_key_t);
 
 /// The input for the application's comparison code: both sides derive the same one. Show only
-/// the short code made from it; a short code can be ground by an attacker who knows the
-/// one-time secret, so use a long code or a commitment to nonces. Secret: wipe C copies with
-/// `lc_wipe`.
+/// a code made from it; a short code can be ground by an attacker who knows the one-time
+/// secret, so use a long code or a commitment to nonces. Secret: wipe C copies with `lc_wipe`.
 #[repr(C)]
 pub struct lc_pairing_comparison_secret_t {
     /// The raw secret bytes.

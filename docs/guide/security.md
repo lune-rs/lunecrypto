@@ -261,10 +261,17 @@ are in [rules](rules.md), "Pairing".
   holds, no expiry, no approval step, no replay counter. A peer is trusted only as far as the
   one-time secret and the transcript the application hashes. It authenticates nobody who does not
   hold the secret, and everybody who does.
+- **It does not tell the two devices apart.** The transcript or the `context` must also name which
+  device is the initiator and which the responder, each side filling in its own role from its own
+  identity, or one device always initiates for a given key. Otherwise a device that can take both
+  roles can be relayed into pairing with itself, and `confirm` succeeds.
 - **A short comparison code can be ground.** Someone who saw the one-time secret (photographed the
   QR code) can sit between the devices and try keys until a short code matches. The library cannot
   fix that: the application needs a long code, or a commitment to nonces made before the code is
-  shown. The code's format belongs to the application.
+  shown. The code's format belongs to the application. Showing the public key or its SHA-512 hash
+  with the one-time secret, and having the initiator check it, stops someone who saw only the QR
+  code from answering in the responder's place; they can still initiate, so keep the long code or
+  the commitment.
 - **No key before the code is accepted.** In a first pairing, a responder that reaches the
   confirmed state may be talking to someone who saw the QR code. Until the user accepts the
   comparison code, use only the comparison secret, and neither use nor store the send, receive or

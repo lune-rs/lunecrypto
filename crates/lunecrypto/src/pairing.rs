@@ -28,6 +28,10 @@
 //! - **The one-time secret must be random and used for one pairing.**
 //! - **The transcript must cover** the public key, the message, both sides' nonces and
 //!   `psk_id`. What it leaves out, an attacker can change.
+//! - **Name the two roles.** The transcript or the `context` must also name which device is the
+//!   initiator and which the responder, each side filling in its own role from its own
+//!   identity, or one device always initiates for a given key. Otherwise a device that can take
+//!   both roles can be relayed into pairing with itself, and [`Unconfirmed::confirm`] succeeds.
 //! - **Trust the peer only after [`Unconfirmed::confirm`].** Before it, a wrong secret or a
 //!   modified message is not an error.
 //! - **A short comparison code can be ground** by an attacker who knows the one-time secret,
@@ -76,7 +80,8 @@
 //! let (message, initiator) = pairing::initiate(&public, &secret, b"desktop-1", b"app v1")?;
 //! let responder = responder.respond(&message, &secret, b"desktop-1", b"app v1")?;
 //!
-//! // A real application hashes the public key, the message, both nonces and `psk_id`.
+//! // A real application hashes the public key, the message, both nonces and `psk_id`, and
+//! // names the initiator and the responder (here, or in the context).
 //! let transcript = hash::sha512::digest(&message);
 //! let initiator = initiator.bind_transcript(&transcript)?;
 //! let responder = responder.bind_transcript(&transcript)?;
@@ -173,20 +178,23 @@ pub type SavedKey = core_pairing::PairingSavedKey;
 ///
 /// # Security
 ///
-/// Secret, zeroized on drop, `Debug` redacted. Show only the short code made from it. A short
-/// code can be ground by an attacker who knows the one-time secret, so use a long code or a
-/// commitment to nonces.
+/// Secret, zeroized on drop, `Debug` redacted. Show only a code made from it. A short code can
+/// be ground by an attacker who knows the one-time secret, so use a long code or a commitment
+/// to nonces.
 ///
 /// # Examples
 ///
 /// ```
 /// use lunecrypto::pairing::ComparisonSecret;
 ///
-/// fn code(secret: &ComparisonSecret) -> u32 {
-///     // The format is the application's; this one takes 4 bytes of the secret.
-///     let mut first = [0u8; 4];
-///     first.copy_from_slice(&secret.expose_secret()[..4]);
-///     u32::from_be_bytes(first) % 1_000_000
+/// fn code(secret: &ComparisonSecret) -> String {
+///     // The format is the application's; this one shows 80 bits of the secret as five
+///     // groups of four hex digits.
+///     let groups: Vec<String> = secret.expose_secret()[..10]
+///         .chunks_exact(2)
+///         .map(|pair| format!("{:02x}{:02x}", pair[0], pair[1]))
+///         .collect();
+///     groups.join(" ")
 /// }
 /// ```
 pub type ComparisonSecret = core_pairing::PairingComparisonSecret;
@@ -667,6 +675,11 @@ impl Exchange {
     /// A hash that differs between the sides gives no error here;
     /// [`Unconfirmed::confirm`] refuses it.
     ///
+    /// The transcript or the `context` must also name which device is the initiator and which
+    /// the responder, each side filling in its own role from its own identity, or one device
+    /// always initiates for a given key. Otherwise a device that can take both roles can be
+    /// relayed into pairing with itself, and [`Unconfirmed::confirm`] succeeds.
+    ///
     /// # Examples
     ///
     /// ```
@@ -870,7 +883,7 @@ impl Confirmed {
     ///
     /// # Security
     ///
-    /// A secret: show only the short code made from it.
+    /// A secret: show only a code made from it, a long one.
     ///
     /// # Examples
     ///
@@ -1207,6 +1220,48 @@ mod tests {
             assert_eq!(unconfirmed.confirm(&own).map(|_| ()), Err(Error::Rejected));
         }
         Ok(())
+    }
+
+    /// One device takes both roles: an attacker relays its own dial back to its own listener,
+    /// so both sides see the same public key and message and hold the same saved key.
+    ///
+    /// The first half documents a known property, not a wish: a transcript that names no roles
+    /// confirms. The second half is the application's duty: each side writes the initiator and
+    /// the responder from its own point of view, and the two transcripts differ.
+    #[test]
+    fn pairing_a_device_relayed_to_itself_needs_the_roles_in_the_transcript() {
+        const OWN: &[u8] = b"device A";
+        const PEER: &[u8] = b"device B";
+        let saved = SavedKey::from_bytes([5; 48]);
+
+        // `roles` is (initiator, responder), as the dialing and the listening side see them.
+        let relayed = |dialer_roles: &[&[u8]], listener_roles: &[&[u8]]| {
+            let responder = Responder::generate()?;
+            let public = responder.public_key();
+            let (message, initiator) = initiate_reconnect(&public, &saved, b"id", b"c")?;
+            let responder = responder.respond_reconnect(&message, &saved, b"id", b"c")?;
+            let hash = |roles: &[&[u8]]| {
+                let mut bytes = public.as_bytes().to_vec();
+                bytes.extend_from_slice(&message);
+                for name in roles {
+                    bytes.extend_from_slice(&(name.len() as u64).to_be_bytes());
+                    bytes.extend_from_slice(name);
+                }
+                crate::hash::sha512::digest(&bytes)
+            };
+            finish(
+                initiator,
+                &hash(dialer_roles),
+                responder,
+                &hash(listener_roles),
+            )
+            .map(|_| ())
+        };
+
+        assert_eq!(relayed(&[], &[]), Ok(()));
+        // Dialing, A is the initiator and expects B; listening, A is the responder and takes
+        // the caller for B.
+        assert_eq!(relayed(&[OWN, PEER], &[PEER, OWN]), Err(Error::Rejected));
     }
 
     #[test]

@@ -834,8 +834,8 @@ export class MlsPendingJoin {
 
 /**
  * The 32-byte input for the application's comparison code: both sides derive the same one.
- * Secret: show only the short code made from it. A short code can be ground by an attacker who
- * knows the one-time secret, so use a long code or a commitment to nonces.
+ * Secret: show only a code made from it. A short code can be ground by an attacker who knows
+ * the one-time secret, so use a long code or a commitment to nonces.
  *
  * Call `free()` when the code has been compared: it wipes the object's copy of the secret. The
  * bytes returned by `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
@@ -918,6 +918,11 @@ export class PairingExchange {
      * Binds the hash of the transcript (64 bytes, SHA-512 of the public key, the message,
      * both sides' nonces and `psk_id`) and consumes the exchange, on failure too. Both sides
      * must use the same bytes, or `confirm` fails.
+     *
+     * The transcript or the `context` must also name which device is the initiator and which
+     * the responder, each side filling in its own role from its own identity, or one device
+     * always initiates for a given key. Otherwise a device that can take both roles can be
+     * relayed into pairing with itself, and `confirm` succeeds.
      *
      * # Errors
      *

@@ -448,7 +448,8 @@ func pairUp(s start) (pair, error) {
 	}
 	defer answer.Close()
 
-	// A real application hashes the public key, the message, both nonces and psk_id.
+	// A real application hashes the public key, the message, both nonces and psk_id, and names
+	// the initiator and the responder (here, or in the context).
 	hash := sha512.Digest(message)
 	u1, err := initiator.BindTranscript(hash)
 	if err != nil {

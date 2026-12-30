@@ -535,9 +535,8 @@ typedef struct {
 } lc_pairing_confirmation_tag_t;
 
 // The input for the application's comparison code: both sides derive the same one. Show only
-// the short code made from it; a short code can be ground by an attacker who knows the
-// one-time secret, so use a long code or a commitment to nonces. Secret: wipe C copies with
-// `lc_wipe`.
+// a code made from it; a short code can be ground by an attacker who knows the one-time
+// secret, so use a long code or a commitment to nonces. Secret: wipe C copies with `lc_wipe`.
 typedef struct {
   // The raw secret bytes.
   uint8_t bytes[LC_PAIRING_COMPARISON_SECRET_LEN];
@@ -2950,6 +2949,11 @@ int32_t lc_pairing_initiate_reconnect(const lc_pairing_public_key_t *peer,
 // cover the public key, the message, both sides' nonces and `psk_id`; a hash that differs
 // between the sides gives no error here, `lc_pairing_unconfirmed_confirm` refuses it.
 //
+// The transcript or the `context` must also name which device is the initiator and which the
+// responder, each side filling in its own role from its own identity, or one device always
+// initiates for a given key. Otherwise a device that can take both roles can be relayed into
+// pairing with itself, and `lc_pairing_unconfirmed_confirm` succeeds.
+//
 // The call consumes the exchange: a caller mistake with a pointer leaves the handle
 // unchanged, and every other outcome empties it. A later use of an emptied handle is
 // `LC_ERROR_INVALID_PARAMETER`; free it with `lc_pairing_exchange_free` all the same.
@@ -3078,7 +3082,7 @@ int32_t lc_pairing_confirmed_receive_key(const lc_pairing_confirmed_t *confirmed
                                          lc_aead_key_t *key);
 
 // Writes the input for the application's comparison code, the same on both sides, to
-// `*secret`. Show only the short code made from it.
+// `*secret`. Show only a code made from it, a long one.
 //
 // # Safety
 //

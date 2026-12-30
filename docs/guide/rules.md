@@ -164,6 +164,14 @@ the application's job; [security](security.md) says why.
 - **Hash the full transcript.** The 64-byte hash (for example SHA-512) must cover the public key, the
   message, both sides' nonces and `psk_id`, each with its length. What it leaves out, an attacker
   can change.
+- **Name the two roles.** The transcript or the `context` must also name which device is the
+  initiator and which the responder, each side filling in its own role from its own identity, or
+  one device always initiates for a given key. Otherwise a device that can take both roles can be
+  relayed into pairing with itself, and `confirm` succeeds.
+- **Tie the public key to the secret.** Show the public key, or its SHA-512 hash, together with
+  the one-time secret and have the initiator check it, so that someone who saw only the QR code
+  cannot answer in the responder's place with a key of their own. They can still initiate, so
+  keep the comparison code rule above, with a long code or a commitment to nonces.
 
 ## Never
 

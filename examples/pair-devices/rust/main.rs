@@ -4,11 +4,22 @@
 use lunecrypto::pairing::{self, Confirmed, Exchange, Responder};
 use lunecrypto::{Error, aead, hash};
 
-/// The application's transcript: the public key, the message, both sides' nonces and
-/// `psk_id`, each with its length. Its hash is what both sides bind.
-fn transcript(public: &[u8], message: &[u8], nonces: [&[u8]; 2], psk_id: &[u8]) -> [u8; 64] {
+/// The application's transcript: the public key, the message, the names of the initiating
+/// and the responding device (in that order), both sides' nonces and `psk_id`, each with its
+/// length. Its hash is what both sides bind. Without the names, a device that can take both
+/// roles can be relayed into pairing with itself.
+fn transcript(
+    public: &[u8],
+    message: &[u8],
+    devices: [&[u8]; 2],
+    nonces: [&[u8]; 2],
+    psk_id: &[u8],
+) -> [u8; 64] {
+    let [initiator, responder] = devices;
     let mut bytes = b"example pairing v1".to_vec();
-    for part in [public, message, nonces[0], nonces[1], psk_id] {
+    for part in [
+        public, message, initiator, responder, nonces[0], nonces[1], psk_id,
+    ] {
         bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
         bytes.extend_from_slice(part);
     }
@@ -41,13 +52,16 @@ fn main() -> Result<(), Error> {
     let responder = Responder::generate()?;
     let public = responder.public_key();
     let nonces: [&[u8]; 2] = [b"initiator nonce", b"responder nonce"];
+    // The initiating and the responding device. Each side fills in its own role from its own
+    // identity, and the other from the device it expects.
+    let devices: [&[u8]; 2] = [b"phone-7", b"desktop-1"];
 
     // The initiator sends one message of 1572 bytes; the responder reads it once.
     let (message, initiator) = pairing::initiate(&public, &secret, psk_id, context)?;
     assert_eq!(message.len(), 1572);
     let responder = responder.respond(&message, &secret, psk_id, context)?;
 
-    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let hash = transcript(public.as_bytes(), &message, devices, nonces, psk_id);
     let (initiator, responder) = confirm(initiator, responder, &hash)?;
 
     // In a first pairing, both sides show a code made from the comparison secret, and use
@@ -66,7 +80,7 @@ fn main() -> Result<(), Error> {
         pairing::initiate_reconnect(&public, initiator.saved_key(), psk_id, context)?;
     let responder_again =
         again.respond_reconnect(&message, responder.saved_key(), psk_id, context)?;
-    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let hash = transcript(public.as_bytes(), &message, devices, nonces, psk_id);
     let (initiator_again, responder_again) = confirm(initiator_again, responder_again, &hash)?;
     assert_eq!(initiator_again.send_key(), responder_again.receive_key());
 
@@ -76,7 +90,7 @@ fn main() -> Result<(), Error> {
     let (message, initiator) = pairing::initiate(&public, &secret, psk_id, context)?;
     let wrong = pairing::generate_one_time_secret()?;
     let responder = responder.respond(&message, &wrong, psk_id, context)?;
-    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let hash = transcript(public.as_bytes(), &message, devices, nonces, psk_id);
     assert_eq!(
         confirm(initiator, responder, &hash).map(|_| ()),
         Err(Error::Rejected)
