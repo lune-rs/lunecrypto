@@ -295,8 +295,8 @@ The initiator starts at the second state (`lc_pairing_initiate`, `pairing.Initia
 - **What `exposeSecret()` leaves in JavaScript memory.** The secret bytes of a `PairingOneTimeSecret`,
   `PairingSavedKey`, `PairingComparisonSecret` or of the `XChaCha20Poly1305Key` returned by
   `sendKey()` and `receiveKey()` reach the JavaScript heap only through `exposeSecret()`. That
-  `Uint8Array` is a copy the engine may have copied again: `free()` wipes the wasm memory, not the
-  copy, so overwrite it with `fill(0)`. The same holds for the bytes you pass to `fromBytes`.
+  `Uint8Array` is a copy the engine may have copied again: `free()` wipes the object's copy in wasm
+  memory, not this one, so overwrite it with `fill(0)`. The same holds for the bytes you pass to `fromBytes`.
 - **Keys work inside wasm.** `aeadSeal` and `aeadOpen` take the direction key objects, so no key
   bytes have to enter JavaScript.
 
@@ -439,6 +439,11 @@ rules, and what you can promise differs.
 | **C** | Copies of secrets it makes internally are zeroized after use. Everything you pass in and out lives in your memory. | `lc_wipe` every key struct, shared secret, derived key and plaintext buffer when you are done, on every path (a `goto cleanup` block does this). The compiler may not remove `lc_wipe`; it can remove a plain `memset`. |
 | **Go** | Copies made on the C side are zeroized after use. Key types print `[redacted]` and cannot be compared with `==`. | `Wipe()` on a key, shared secret or private value, and `lunecrypto.Wipe(b)` on a `[]byte` that holds a plaintext, a derived key or the copy returned by `Bytes()`. This is best effort: the Go runtime may have copied the memory (stack growth, escape to the heap) and the garbage collector does not erase what it frees, so a wipe reaches only the copy you hold. Compare secrets with `crypto/subtle.ConstantTimeCompare`. |
 | **JavaScript** | A key class keeps its bytes in wasm memory and zeroizes them when you call `free()`. Every byte input is copied into a zeroizing buffer inside wasm, and the wasm-side copy is zeroized after the call. | Call `free()` on every key object (in a `finally`); do not rely on the garbage collector to do it. Every secret you receive as a `Uint8Array` (a plaintext, a shared secret, a derived key, the result of `exposeSecret()`) is a copy in the JavaScript heap: overwrite it with `fill(0)` when done. This is best effort: the engine may have moved the copy before you overwrite it, and the inputs you passed in (a plaintext or password `Uint8Array`) are yours to overwrite too. |
+
+A pairing state (the four `lc_pairing_*_t` handles, their Go types and `Pairing*` classes) keeps
+its secrets on the heap, so consuming or freeing it wipes them there, also in a release build. A
+copy the compiler made on the stack while a call ran (a value passed by value, or one not yet moved
+to the heap) is not wiped.
 
 None of the three can wipe what a language runtime has copied. If an attacker who can read process
 memory is in your threat model, keep secrets out of the Go and JavaScript heaps as far as you can

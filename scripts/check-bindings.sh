@@ -114,6 +114,8 @@ section_ffi() {
     cbindgen --config crates/lunecrypto-ffi/cbindgen.toml --crate lunecrypto-ffi --output "$header" --verify
     echo "== ffi: cargo test -p lunecrypto-ffi"
     cargo test -p lunecrypto-ffi
+    echo "== ffi: consumed pairing handles keep no secret (release: a debug build does not show it)"
+    cargo test -p lunecrypto-ffi --release --test pairing_wipe
     echo "== ffi: C and C++ suites"
     local lib libs tmp
     lib="$(target_dir)/release/liblunecrypto_ffi.a"

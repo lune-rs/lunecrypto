@@ -837,7 +837,7 @@ export class MlsPendingJoin {
  * Secret: show only the short code made from it. A short code can be ground by an attacker who
  * knows the one-time secret, so use a long code or a commitment to nonces.
  *
- * Call `free()` when the code has been compared: it wipes the secret in wasm memory. The
+ * Call `free()` when the code has been compared: it wipes the object's copy of the secret. The
  * bytes returned by `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
  */
 export class PairingComparisonSecret {
@@ -845,7 +845,7 @@ export class PairingComparisonSecret {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * A copy of the secret in JS memory. `free()` wipes the secret inside wasm memory but
+     * A copy of the secret in JS memory. `free()` wipes the object's secret but
      * not this copy: overwrite it (`fill(0)`) when done, and never log it.
      */
     exposeSecret(): Uint8Array;
@@ -860,7 +860,7 @@ export class PairingComparisonSecret {
  * code, use only the comparison secret, and neither use nor store the send, receive or saved
  * key.
  *
- * Call `free()` when you have taken what you need: it wipes the keys in wasm memory. Secret
+ * Call `free()` when you have taken what you need: it wipes the keys the object holds. Secret
  * bytes reach JS memory only through `exposeSecret()` of the returned objects; overwrite those
  * copies (`fill(0)`).
  */
@@ -907,8 +907,8 @@ export class PairingConfirmed {
  * One side of an exchange before the transcript step: it has no keys. `bindTranscript`
  * consumes it.
  *
- * Call `free()` once, also after it was consumed or a call failed: it wipes the state in wasm
- * memory. Nothing secret of this object enters JS memory.
+ * Call `free()` once, also after it was consumed or a call failed. The secrets the object
+ * holds are wiped when it is consumed or freed. None of them enters JS memory.
  */
 export class PairingExchange {
     private constructor();
@@ -930,7 +930,7 @@ export class PairingExchange {
 /**
  * The secret of a first pairing: 48 random bytes both devices learn over a channel an attacker cannot read, such as a QR code one shows and the other scans. Use it for one pairing only; the responder accepts one message per one-time secret, and does so before it reveals its nonce.
  *
- * Call `free()` when the pairing is done or has failed: it wipes the secret in wasm memory. The bytes you pass to `fromBytes` and get from `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
+ * Call `free()` when the pairing is done or has failed: it wipes the object's copy of the secret. The bytes you pass to `fromBytes` and get from `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
  */
 export class PairingOneTimeSecret {
     private constructor();
@@ -958,9 +958,9 @@ export class PairingOneTimeSecret {
  * encapsulates to. `respond` and `respondReconnect` consume it, so one object reads one
  * message. Make a new one for every pairing and every reconnect.
  *
- * Call `free()` once, also after it was consumed or a call failed: it wipes the secret key in
- * wasm memory. The secret key never enters JS memory, unless you made the object with
- * `fromKey` from a key whose bytes you hold.
+ * Call `free()` once, also after it was consumed or a call failed. The secret key the object
+ * holds is wiped when the object is consumed or freed. It never enters JS memory, unless you
+ * made the object with `fromKey` from a key whose bytes you hold.
  */
 export class PairingResponder {
     private constructor();
@@ -1022,7 +1022,7 @@ export class PairingResponder {
  *
  * It may be used for many reconnects: the application either keeps one and ignores the new ones, or rotates to the new one after each reconnect. Both ways use fresh ML-KEM keys each time (a new `PairingResponder` per reconnect), so a saved key stolen later does not open recorded earlier connections. Keeping one is simple and the two sides cannot get out of step, but a stolen key lets the thief pose as either device until the devices pair again. Rotating makes an old copy useless once both sides have moved on, but if a connection drops at the end one side may hold the new key and the other the old one, so the application must keep the old key until a reconnect with the new one is confirmed. A one-time secret stays limited to one pairing.
  *
- * Call `free()` when you no longer need the object: it wipes the key in wasm memory. The bytes you pass to `fromBytes` and get from `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
+ * Call `free()` when you no longer need the object: it wipes the object's copy of the key. The bytes you pass to `fromBytes` and get from `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
  */
 export class PairingSavedKey {
     private constructor();
@@ -1049,8 +1049,10 @@ export class PairingSavedKey {
  * One side of an exchange that has bound the transcript and waits for the peer's
  * confirmation tag. It has no keys. `confirm` consumes it.
  *
- * Call `free()` once, also after it was consumed or a call failed: it wipes the state in wasm
- * memory. Only the tag, which is sent to the peer, enters JS memory.
+ * Call `free()` once, also after it was consumed or a call failed. The secrets the object
+ * holds are wiped when it is freed or `confirm` refuses; a successful `confirm` hands the keys
+ * to the `PairingConfirmed`, which wipes them on its `free()`. Only the tag, which is sent to
+ * the peer, enters JS memory.
  */
 export class PairingUnconfirmed {
     private constructor();

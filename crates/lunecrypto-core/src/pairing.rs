@@ -39,6 +39,7 @@
 //! }
 //! ```
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
@@ -193,7 +194,10 @@ fixed_key! {
 /// }
 /// ```
 pub struct Responder<S> {
-    key: MlKem1024DecapsulationKey,
+    // Every state keeps its secrets on the heap (boxed, or a `SecretVec`): a move of a
+    // state, as the consuming calls make, then copies a pointer and leaves no secret
+    // behind, and the drop wipes the one copy.
+    key: Box<MlKem1024DecapsulationKey>,
     suite: PhantomData<fn() -> S>,
 }
 
@@ -242,7 +246,7 @@ impl<S: PairingSuite> Responder<S> {
     #[must_use]
     pub fn from_key(key: MlKem1024DecapsulationKey) -> Self {
         Self {
-            key,
+            key: Box::new(key),
             suite: PhantomData,
         }
     }
@@ -368,7 +372,7 @@ impl<S: PairingSuite> Responder<S> {
         )?;
         Ok(Exchange {
             role: Role::Responder,
-            exporter,
+            exporter: Box::new(exporter),
         })
     }
 }
@@ -473,7 +477,7 @@ fn start<S: PairingSuite>(
     let message = [header(kind).as_slice(), &enc].concat();
     let exchange = Exchange {
         role: Role::Initiator,
-        exporter,
+        exporter: Box::new(exporter),
     };
     Ok((message, exchange))
 }
@@ -499,7 +503,7 @@ fn start<S: PairingSuite>(
 /// ```
 pub struct Exchange<S: PairingSuite> {
     role: Role,
-    exporter: <S::Hpke as PskHpkeSuite>::Exporter,
+    exporter: Box<<S::Hpke as PskHpkeSuite>::Exporter>,
 }
 
 impl<S: PairingSuite> Exchange<S> {
@@ -546,10 +550,14 @@ impl<S: PairingSuite> Exchange<S> {
             ),
         };
         let keys = Confirmed {
-            send: self.aead_key(send, transcript_hash)?,
-            receive: self.aead_key(receive, transcript_hash)?,
-            comparison: PairingComparisonSecret(self.export(COMPARISON_SECRET, transcript_hash)?),
-            saved: PairingSavedKey(self.export(SAVED_KEY, transcript_hash)?),
+            secrets: Box::new(ConfirmedSecrets {
+                send: self.aead_key(send, transcript_hash)?,
+                receive: self.aead_key(receive, transcript_hash)?,
+                comparison: PairingComparisonSecret(
+                    self.export(COMPARISON_SECRET, transcript_hash)?,
+                ),
+                saved: PairingSavedKey(self.export(SAVED_KEY, transcript_hash)?),
+            }),
         };
         let own_key = self.mac_key(mine, transcript_hash)?;
         let own_tag = <S::HmacSha256 as Mac>::compute(&own_key, transcript_hash)?;
@@ -704,6 +712,11 @@ impl<S> fmt::Debug for Unconfirmed<S> {
 /// }
 /// ```
 pub struct Confirmed {
+    // Boxed so that `confirm` hands the keys over without moving a secret.
+    secrets: Box<ConfirmedSecrets>,
+}
+
+struct ConfirmedSecrets {
     send: XChaCha20Poly1305Key,
     receive: XChaCha20Poly1305Key,
     comparison: PairingComparisonSecret,
@@ -729,7 +742,7 @@ impl Confirmed {
     /// ```
     #[must_use]
     pub const fn send_key(&self) -> &XChaCha20Poly1305Key {
-        &self.send
+        &self.secrets.send
     }
 
     /// The key for what this side receives: the peer's [`send_key`](Self::send_key).
@@ -750,7 +763,7 @@ impl Confirmed {
     /// ```
     #[must_use]
     pub const fn receive_key(&self) -> &XChaCha20Poly1305Key {
-        &self.receive
+        &self.secrets.receive
     }
 
     /// The input for the application's comparison code, the same on both sides.
@@ -770,7 +783,7 @@ impl Confirmed {
     /// ```
     #[must_use]
     pub const fn comparison_secret(&self) -> &PairingComparisonSecret {
-        &self.comparison
+        &self.secrets.comparison
     }
 
     /// The pre-shared key of a later reconnect, the same on both sides.
@@ -791,7 +804,7 @@ impl Confirmed {
     /// ```
     #[must_use]
     pub const fn saved_key(&self) -> &PairingSavedKey {
-        &self.saved
+        &self.secrets.saved
     }
 }
 

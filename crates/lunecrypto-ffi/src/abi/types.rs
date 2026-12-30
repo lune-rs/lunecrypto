@@ -814,7 +814,8 @@ pub struct lc_pairing_exchange_t {
 /// tag and no keys. Made by `lc_pairing_exchange_bind_transcript`, freed by
 /// `lc_pairing_unconfirmed_free`. `lc_pairing_unconfirmed_confirm` empties it: a later use is
 /// `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds secrets, zeroized when
-/// emptied or freed. Not for two threads at once.
+/// the handle is freed or `confirm` refuses; a `confirm` that succeeds moves the keys to the
+/// confirmed handle and zeroizes the rest. Not for two threads at once.
 #[derive(Debug)]
 pub struct lc_pairing_unconfirmed_t {
     pub(crate) unconfirmed: Option<lunecrypto::pairing::Unconfirmed>,

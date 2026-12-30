@@ -295,7 +295,8 @@ typedef struct lc_pairing_responder_t lc_pairing_responder_t;
 // tag and no keys. Made by `lc_pairing_exchange_bind_transcript`, freed by
 // `lc_pairing_unconfirmed_free`. `lc_pairing_unconfirmed_confirm` empties it: a later use is
 // `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds secrets, zeroized when
-// emptied or freed. Not for two threads at once.
+// the handle is freed or `confirm` refuses; a `confirm` that succeeds moves the keys to the
+// confirmed handle and zeroizes the rest. Not for two threads at once.
 typedef struct lc_pairing_unconfirmed_t lc_pairing_unconfirmed_t;
 
 // An opaque account handle (D76): a party's identity, prekeys and replay sets. Made by
