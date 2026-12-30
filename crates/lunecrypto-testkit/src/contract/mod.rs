@@ -12,6 +12,7 @@
 mod aead;
 mod hash;
 mod hkdf;
+mod hpke_psk;
 mod kem;
 mod kex;
 mod mac;
@@ -22,6 +23,7 @@ mod sign;
 pub use aead::{aead, aead_spi};
 pub use hash::hash;
 pub use hkdf::hkdf;
+pub use hpke_psk::hpke_psk;
 pub use kem::kem;
 pub use kex::kex;
 pub use mac::mac;

@@ -16,6 +16,10 @@
 //! header and ops ([`generate_session`], [`execute_session`]). The first file stays frozen as
 //! it is. Lines over a reply copy their inputs from the committed ratchet fixture (D80), so
 //! the session file is a pure function of the committed files and the facade.
+//!
+//! The same command writes the pairing file, `goldens/pairing_cross_language_v1.txt`
+//! ([`generate_pairing`], [`execute_pairing`]): the pairing goldens' cases from the responder's
+//! side, their mutations, and a round-trip op for the runner's own initiator.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -26,7 +30,7 @@ use lunecrypto::session::{
     Account, Bundle, IdentityKey, Session, identity_fingerprint, message_session_id,
 };
 use lunecrypto::sign::{self, ed25519, mldsa65, mldsa87};
-use lunecrypto::{Error, aead, hash, kdf, kex, mac, password, sealed};
+use lunecrypto::{Error, aead, hash, kdf, kex, mac, pairing, password, sealed};
 
 use crate::goldens;
 use crate::rng::FixedRng;
@@ -2182,4 +2186,328 @@ pub fn generate_mls() -> Result<String, String> {
     mls_family(&mut b, &fixture)?;
     mls_round_trips(&mut b);
     Ok(b.text_with(MLS_HEADER))
+}
+
+// ---- The pairing file -------------------------------------------------------------------------
+
+/// Where the committed pairing file lives.
+#[must_use]
+pub fn pairing_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/pairing_cross_language_v1.txt")
+}
+
+/// The comment header of the pairing file. The line rules are those of
+/// `cross_language_v1.txt`; every runner reads this header as the specification of its dispatcher.
+const PAIRING_HEADER: &str = "\
+# lunecrypto pairing cross-language vectors, format v1. Frozen: a change of library behaviour
+# is a format change (hard rule 9); never regenerate this file to make a runner pass.
+# Written by `cargo run -p lunecrypto-testkit --bin write-cross-language` from the facade
+# (`lunecrypto::pairing`) and the pairing goldens (goldens/pairing_v1.json).
+#
+# LINE RULES: the same as goldens/cross_language_v1.txt.
+#       <op> <case-id> <arg>... <expect>
+#   A byte argument is lowercase hex or '-' for no bytes; <kind> is decimal; <expect> is
+#   lowercase hex, OK or ERR:<decimal code>. A runner fails on an unknown op, a wrong token
+#   count, a mismatch, and when the number of cases it ran differs from the number of
+#   non-comment lines. ERR:1 is Rejected, ERR:3 is InvalidParameter (a psk_id outside 1 to 255
+#   bytes, or a context over 65000 bytes). The runner compares the code only.
+#
+# DETERMINISTIC OP (the runner calls the functions and compares)
+#   pairing_respond  <key-seed> <kind> <message> <psk> <psk-id> <context> <transcript-hash>
+#                    <peer-tag>  -> own tag (32) | send key (32) | receive key (32)
+#                                   | comparison secret (32) | saved key (48)
+#       <key-seed> is the responder's 64-byte ML-KEM-1024 seed (Responder::from_key), <psk>
+#       48 bytes, <transcript-hash> 64 bytes. <kind> 1 takes the psk as the one-time secret
+#       (respond), 2 as the saved key (respond_reconnect); <kind> is the function to call, not
+#       the message's kind byte. Then bind_transcript and confirm(<peer-tag>). The keys, the
+#       tag and the secrets are the responder's. The first failing call gives the ERR.
+#
+# ROUND TRIP (the runner draws every key and every random byte from its own OS generator;
+# the line names only inputs; expect is always OK, meaning: with a fresh one-time secret and
+# responder, initiate and respond with the line's psk_id and context, both sides bind the
+# SHA-512 of the message and exchange tags, both confirm; each side's send key equals the
+# other's receive key, and the comparison secrets and saved keys are equal; a reconnect with
+# the saved keys and a new responder confirms the same way; an exchange with a one-bit change
+# in the last byte of the message gives ERR:1 at confirm, and so does a tag with one changed
+# bit)
+#   rt_pairing  <psk-id> <context>
+";
+
+/// Every op of the pairing file, in the order the header lists them.
+pub const PAIRING_OPS: &[&str] = &["pairing_respond", "rt_pairing"];
+
+/// The arguments of one `pairing_respond` line.
+#[derive(Clone)]
+struct PairingLine {
+    seed: Vec<u8>,
+    kind: u8,
+    message: Vec<u8>,
+    psk: Vec<u8>,
+    psk_id: Vec<u8>,
+    context: Vec<u8>,
+    hash: Vec<u8>,
+    peer_tag: Vec<u8>,
+}
+
+impl PairingLine {
+    fn tokens(&self) -> Vec<String> {
+        vec![
+            hx(&self.seed),
+            self.kind.to_string(),
+            hx(&self.message),
+            hx(&self.psk),
+            hx(&self.psk_id),
+            hx(&self.context),
+            hx(&self.hash),
+            hx(&self.peer_tag),
+        ]
+    }
+
+    /// A copy with one field changed.
+    fn with(&self, change: impl FnOnce(&mut Self)) -> Self {
+        let mut out = self.clone();
+        change(&mut out);
+        out
+    }
+}
+
+/// What the responder derives for `line`: own tag, send key, receive key, comparison secret,
+/// saved key, concatenated.
+fn pairing_respond(line: &PairingLine, hash: &[u8; 64]) -> Result<Vec<u8>, Error> {
+    let key = mlkem1024::DecapsulationKey::try_from_slice(&line.seed)?;
+    let responder = pairing::Responder::from_key(key);
+    let (message, psk_id, context) = (&line.message, &line.psk_id, &line.context);
+    let exchange = if line.kind == 1 {
+        let secret = pairing::OneTimeSecret::try_from_slice(&line.psk)?;
+        responder.respond(message, &secret, psk_id, context)?
+    } else {
+        let saved = pairing::SavedKey::try_from_slice(&line.psk)?;
+        responder.respond_reconnect(message, &saved, psk_id, context)?
+    };
+    let unconfirmed = exchange.bind_transcript(hash)?;
+    let tag = unconfirmed.confirmation_tag();
+    let confirmed = unconfirmed.confirm(&line.peer_tag)?;
+    Ok([
+        tag.as_slice(),
+        confirmed.send_key().expose_secret(),
+        confirmed.receive_key().expose_secret(),
+        confirmed.comparison_secret().expose_secret(),
+        confirmed.saved_key().expose_secret(),
+    ]
+    .concat())
+}
+
+/// The facade's answer for one line of the pairing file; see [`execute`].
+///
+/// # Errors
+///
+/// A message if the line is malformed or names an op that has no deterministic form
+/// (`rt_pairing`).
+pub fn execute_pairing(op: &str, args: &[String]) -> Result<String, String> {
+    let a = Args(args);
+    match op {
+        "pairing_respond" => {
+            a.arity(op, 8)?;
+            let kind = match a.number(1)? {
+                1 => 1,
+                2 => 2,
+                other => return Err(format!("{op}: kind {other}")),
+            };
+            let line = PairingLine {
+                seed: a.bytes(0)?,
+                kind,
+                message: a.bytes(2)?,
+                psk: a.bytes(3)?,
+                psk_id: a.bytes(4)?,
+                context: a.bytes(5)?,
+                hash: a.bytes(6)?,
+                peer_tag: a.bytes(7)?,
+            };
+            let hash: [u8; 64] = line
+                .hash
+                .as_slice()
+                .try_into()
+                .map_err(|_| format!("{op}: the transcript hash is not 64 bytes"))?;
+            Ok(bytes_outcome(pairing_respond(&line, &hash)))
+        }
+        other => Err(format!("`{other}` has no deterministic form")),
+    }
+}
+
+impl Builder {
+    /// Adds a `pairing_respond` case and requires the facade's answer to equal `want`.
+    fn pairing(&mut self, id: &str, line: &PairingLine, want: &str) -> Result<(), String> {
+        let op = "pairing_respond";
+        let args = line.tokens();
+        let expect = execute_pairing(op, &args).map_err(|e| format!("{op} {id}: {e}"))?;
+        if expect != want {
+            return Err(format!(
+                "{op} {id}: the facade's answer is not the expected one"
+            ));
+        }
+        self.cases.push(Case {
+            op: op.to_string(),
+            id: id.to_string(),
+            args,
+            expect,
+        });
+        Ok(())
+    }
+}
+
+/// A golden as a `pairing_respond` line and the answer the golden records.
+fn pairing_golden_line(case: &goldens::PairingCase) -> Result<(PairingLine, String), String> {
+    let line = PairingLine {
+        seed: unhex(&case.responder_key_seed)?,
+        kind: case.kind,
+        message: unhex(&case.message)?,
+        psk: unhex(&case.psk)?,
+        psk_id: unhex(&case.psk_id)?,
+        context: unhex(&case.context)?,
+        hash: unhex(&case.transcript_hash)?,
+        peer_tag: unhex(&case.initiator_tag)?,
+    };
+    // The responder sends with the responder key and receives with the initiator key.
+    let want = [
+        &case.responder_tag,
+        &case.responder_key,
+        &case.initiator_key,
+        &case.comparison_secret,
+        &case.saved_key,
+    ]
+    .map(String::as_str)
+    .concat();
+    Ok((line, want))
+}
+
+#[allow(clippy::too_many_lines)] // one flat list of cases, by design
+fn pairing_family(b: &mut Builder) -> Result<(), String> {
+    let file = lib(goldens::generate_pairing())?;
+    for case in &file.cases {
+        let (line, want) = pairing_golden_line(case)?;
+        b.pairing(&case.id, &line, &want)?;
+    }
+    let golden = |id: &str| -> Result<(PairingLine, goldens::PairingCase), String> {
+        let case = file
+            .cases
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| format!("no pairing golden `{id}`"))?;
+        Ok((pairing_golden_line(case)?.0, case.clone()))
+    };
+    let (first, first_case) = golden("first-basic")?;
+    let (again, _) = golden("reconnect-a")?;
+
+    // Header bytes: version, the two suite bytes, kind.
+    for (name, at) in [
+        ("version", 0),
+        ("suite-high", 1),
+        ("suite-low", 2),
+        ("kind", 3),
+    ] {
+        let line = first.with(|l| l.message = flip(&l.message, at));
+        b.pairing(&format!("header-{name}"), &line, "ERR:1")?;
+    }
+    // Length, and the encapsulated key.
+    for (name, message) in mutations(&first.message) {
+        let line = first.with(|l| l.message = message);
+        b.pairing(&format!("message-{name}"), &line, "ERR:1")?;
+    }
+    let line = first.with(|l| l.message = flip(&l.message, 4));
+    b.pairing("message-flip-enc-first", &line, "ERR:1")?;
+
+    // Every other input the two sides must share, and the responder's own key.
+    let changes: [(&str, PairingLine); 9] = [
+        ("wrong-key-seed", first.with(|l| l.seed = flip(&l.seed, 0))),
+        ("wrong-psk-first", first.with(|l| l.psk = flip(&l.psk, 0))),
+        ("wrong-psk-last", first.with(|l| l.psk = flip(&l.psk, 47))),
+        (
+            "wrong-psk-id",
+            first.with(|l| l.psk_id = flip(&l.psk_id, 0)),
+        ),
+        (
+            "wrong-psk-id-longer",
+            first.with(|l| l.psk_id = append(&l.psk_id, 0)),
+        ),
+        (
+            "wrong-context",
+            first.with(|l| l.context = flip(&l.context, 0)),
+        ),
+        (
+            "wrong-context-longer",
+            first.with(|l| l.context = append(&l.context, 0)),
+        ),
+        (
+            "wrong-hash-first",
+            first.with(|l| l.hash = flip(&l.hash, 0)),
+        ),
+        (
+            "wrong-hash-last",
+            first.with(|l| l.hash = flip(&l.hash, 63)),
+        ),
+    ];
+    for (id, line) in &changes {
+        b.pairing(id, line, "ERR:1")?;
+    }
+
+    // The peer tag: any change, any length, and the responder's own tag reflected.
+    for (name, tag) in mutations(&first.peer_tag) {
+        let line = first.with(|l| l.peer_tag = tag);
+        b.pairing(&format!("tag-{name}"), &line, "ERR:1")?;
+    }
+    let own = unhex(&first_case.responder_tag)?;
+    b.pairing("tag-reflected", &first.with(|l| l.peer_tag = own), "ERR:1")?;
+
+    // A peer in the other flow: refused by the header, and with the kind byte patched, at
+    // confirm.
+    let patched = |line: &PairingLine, kind: u8| {
+        line.with(|l| {
+            l.kind = kind;
+            if let Some(byte) = l.message.get_mut(3) {
+                *byte = kind;
+            }
+        })
+    };
+    b.pairing("first-as-reconnect", &first.with(|l| l.kind = 2), "ERR:1")?;
+    b.pairing("first-patched-as-reconnect", &patched(&first, 2), "ERR:1")?;
+    b.pairing("reconnect-as-first", &again.with(|l| l.kind = 1), "ERR:1")?;
+    b.pairing("reconnect-patched-as-first", &patched(&again, 1), "ERR:1")?;
+    let line = again.with(|l| l.psk = flip(&l.psk, 0));
+    b.pairing("reconnect-wrong-saved-key", &line, "ERR:1")?;
+
+    // The caller's bounds, checked before the message is looked at.
+    for (id, psk_id) in [("psk-id-0", 0), ("psk-id-256", 256)] {
+        let line = first.with(|l| l.psk_id = fill(psk_id, 3));
+        b.pairing(id, &line, "ERR:3")?;
+    }
+    let line = first.with(|l| l.context = fill(65_001, 5));
+    b.pairing("context-65001", &line, "ERR:3")?;
+    let line = first.with(|l| {
+        l.psk_id = Vec::new();
+        l.message = Vec::new();
+    });
+    b.pairing("psk-id-0-empty-message", &line, "ERR:3")?;
+    Ok(())
+}
+
+fn pairing_round_trips(b: &mut Builder) {
+    b.add_rt("rt_pairing", "psk-id-1-context0", &[b"d", &[]]);
+    b.add_rt(
+        "rt_pairing",
+        "psk-id-255-context1000",
+        &[&fill(255, 19), &fill(1000, 23)],
+    );
+}
+
+/// The whole pairing file text, produced by the library.
+///
+/// # Errors
+///
+/// A message if the library fails on an input it must accept, or gives an answer that is not
+/// the golden's or the expected error.
+pub fn generate_pairing() -> Result<String, String> {
+    let mut b = Builder::default();
+    pairing_family(&mut b)?;
+    pairing_round_trips(&mut b);
+    Ok(b.text_with(PAIRING_HEADER))
 }

@@ -78,6 +78,10 @@ name = "hash-password"
 path = "../../examples/hash-password/rust/main.rs"
 
 [[example]]
+name = "pair-devices"
+path = "../../examples/pair-devices/rust/main.rs"
+
+[[example]]
 name = "authenticate-message"
 path = "../../examples/authenticate-message/rust/main.rs"
 

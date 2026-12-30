@@ -155,7 +155,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Agree a key between two parties
 
 - **Use when:** An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design. `kex::initiate` returns a message (the 1120-byte X-Wing ciphertext) and the key; `kex::respond` derives the same key. The `context` (protocol name, version, both identities) is bound into the key. HPKE (RFC 9180) secret export; the `hpke` crate has not been independently audited.
-- **Do not use when:** You need authentication (it authenticates neither side: pair it with signatures or a trusted way to get the public key), you need to know the other side got the same key (it gives no key confirmation: a modified message or a different context gives a different key, not an error), you want to send a message (task seal-to-public-key), you need a conversation with forward secrecy (sessions and MLS, in later milestones), or a protocol names raw X25519 (task agree-x25519).
+- **Do not use when:** You need authentication (it authenticates neither side: pair it with signatures or a trusted way to get the public key), you need to know the other side got the same key (it gives no key confirmation: a modified message or a different context gives a different key, not an error), both sides already share a random secret and want confirmation (task pair-devices), you want to send a message (task seal-to-public-key), you need a conversation with forward secrecy (sessions and MLS, in later milestones), or a protocol names raw X25519 (task agree-x25519).
 - **Items:**
   - `lunecrypto::kex::SecretKey`
   - `lunecrypto::kex::PublicKey`
@@ -173,6 +173,32 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/exchange-key/c/main.c`](../../examples/exchange-key/c/main.c)
 - **Example (Go):** [`examples/exchange-key/go/main.go`](../../examples/exchange-key/go/main.go)
 - **Example (TypeScript):** [`examples/exchange-key/ts/main.ts`](../../examples/exchange-key/ts/main.ts)
+
+<a id="pair-devices"></a>
+
+## Pair two devices with a shared secret
+
+- **Use when:** Two devices that already share a 48-byte random secret (for example, one shows it in a QR code and the other scans it) must agree on a key for each direction, check that the other side holds the same keys, and reconnect later. `pairing` runs HPKE (RFC 9180) PSK mode with ML-KEM-1024 and HKDF-SHA384: the initiator sends one message of 1572 bytes, each side binds the SHA-512 of the transcript, and each sends a 32-byte confirmation tag. The transcript or the `context` must also name which device is the initiator and which the responder, each side filling in its own role from its own identity, or one device always initiates for a given key: otherwise a device that can take both roles can be relayed into pairing with itself, and `confirm` succeeds. The composition is unaudited and ML-KEM in HPKE is an Internet-Draft. Before you use it, read the pairing rules in the rules page and the security page: one message per one-time secret, no key before the comparison code is accepted, and what keeping or rotating the saved key costs.
+- **Do not use when:** You have no shared secret (task exchange-key, which confirms nothing and authenticates nobody), the secret is a password or a short code (it is 48 random bytes; nothing here slows a guesser), you need a conversation with forward secrecy or a group (tasks start-session and create-group), or you want to encrypt one message to a public key (task seal-to-public-key). It is not a pairing protocol: the QR code, what the transcript holds, expiry, approval and replay counters are the application's.
+- **Items:**
+  - `lunecrypto::pairing::OneTimeSecret`
+  - `lunecrypto::pairing::SavedKey`
+  - `lunecrypto::pairing::ComparisonSecret`
+  - `lunecrypto::pairing::PublicKey`
+  - `lunecrypto::pairing::Responder`
+  - `lunecrypto::pairing::Exchange`
+  - `lunecrypto::pairing::Unconfirmed`
+  - `lunecrypto::pairing::Confirmed`
+  - `lunecrypto::pairing::generate_one_time_secret`
+  - `lunecrypto::pairing::initiate`
+  - `lunecrypto::pairing::initiate_reconnect`
+- **C:** `LC_PAIRING_COMPARISON_SECRET_LEN`, `LC_PAIRING_CONFIRMATION_TAG_LEN`, `LC_PAIRING_MESSAGE_LEN`, `LC_PAIRING_ONE_TIME_SECRET_LEN`, `LC_PAIRING_PUBLIC_KEY_LEN`, `LC_PAIRING_SAVED_KEY_LEN`, `lc_pairing_comparison_secret_t`, `lc_pairing_confirmation_tag_t`, `lc_pairing_confirmed_comparison_secret`, `lc_pairing_confirmed_free`, `lc_pairing_confirmed_receive_key`, `lc_pairing_confirmed_saved_key`, `lc_pairing_confirmed_send_key`, `lc_pairing_confirmed_t`, `lc_pairing_exchange_bind_transcript`, `lc_pairing_exchange_free`, `lc_pairing_exchange_t`, `lc_pairing_generate_one_time_secret`, `lc_pairing_initiate`, `lc_pairing_initiate_reconnect`, `lc_pairing_one_time_secret_t`, `lc_pairing_public_key_t`, `lc_pairing_responder_free`, `lc_pairing_responder_from_key`, `lc_pairing_responder_generate`, `lc_pairing_responder_public_key`, `lc_pairing_responder_respond`, `lc_pairing_responder_respond_reconnect`, `lc_pairing_responder_t`, `lc_pairing_saved_key_t`, `lc_pairing_unconfirmed_confirm`, `lc_pairing_unconfirmed_confirmation_tag`, `lc_pairing_unconfirmed_free`, `lc_pairing_unconfirmed_t`
+- **Go:** `pairing.ComparisonSecret`, `pairing.ComparisonSecretLen`, `pairing.ConfirmationTagLen`, `pairing.Confirmed`, `pairing.Exchange`, `pairing.GenerateOneTimeSecret`, `pairing.GenerateResponder`, `pairing.Initiate`, `pairing.InitiateReconnect`, `pairing.MessageLen`, `pairing.OneTimeSecret`, `pairing.OneTimeSecretFromBytes`, `pairing.OneTimeSecretLen`, `pairing.PublicKey`, `pairing.PublicKeyLen`, `pairing.Responder`, `pairing.ResponderFromKey`, `pairing.SavedKey`, `pairing.SavedKeyFromBytes`, `pairing.SavedKeyLen`, `pairing.Unconfirmed`
+- **TypeScript:** `MlKem1024DecapsulationKey`, `MlKem1024EncapsulationKey`, `PairingComparisonSecret`, `PairingConfirmed`, `PairingExchange`, `PairingInitiation`, `PairingOneTimeSecret`, `PairingResponder`, `PairingSavedKey`, `PairingUnconfirmed`, `pairingGenerateOneTimeSecret`, `pairingInitiate`, `pairingInitiateReconnect`
+- **Example:** [`examples/pair-devices/rust/main.rs`](../../examples/pair-devices/rust/main.rs)
+- **Example (C):** [`examples/pair-devices/c/main.c`](../../examples/pair-devices/c/main.c)
+- **Example (Go):** [`examples/pair-devices/go/main.go`](../../examples/pair-devices/go/main.go)
+- **Example (TypeScript):** [`examples/pair-devices/ts/main.ts`](../../examples/pair-devices/ts/main.ts)
 
 <a id="encapsulate"></a>
 
@@ -477,6 +503,10 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
   - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
+  - `lunecrypto::pairing::generate_one_time_secret_with_rng`
+  - `lunecrypto::pairing::initiate_with_rng`
+  - `lunecrypto::pairing::initiate_reconnect_with_rng`
+  - `lunecrypto::pairing::Responder`
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
   - `lunecrypto::mls::Client`

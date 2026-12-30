@@ -24,6 +24,9 @@ cover the rest.
 - **Put the protocol name, its version and both parties' identities in the `context` of
   `kex::initiate` and `kex::respond`.** The context is bound into the key. Both sides must pass the
   same bytes, or they derive different keys without an error.
+- **Use `pairing`, not `kex`, when both devices already share a random secret and each must know
+  the other got the same keys.** `kex` has no shared secret and confirms nothing; `pairing` takes a
+  48-byte secret and gives no key until a confirmation tag is accepted.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -131,6 +134,45 @@ cover the rest.
   copy.** Do it in a `finally`, so a thrown `LunecryptoError` does not skip it. A key class keeps its
   key in wasm memory until `free()`; a `Uint8Array` you receive is a copy in the JavaScript heap.
 
+## Pairing
+
+Rules for `pairing` (task `pair-devices`). The library gives no pairing protocol, so these are
+the application's job; [security](security.md) says why.
+
+- **Confirm first.** Use no key and trust no peer before `confirm` succeeds. A wrong secret, `psk_id`,
+  context, transcript or message is no error before that step.
+- **One pairing per one-time secret.** Generate a fresh one for every pairing
+  (`generate_one_time_secret`), 48 random bytes, never a password or a short code.
+- **One message per one-time secret.** The responder accepts one message per one-time secret, and
+  does so before it reveals its nonce. The library enforces one message per `Responder`; not making
+  a second `Responder` for the same secret, and the order of the nonce, are the application's job.
+- **No key before the code is accepted.** In a first pairing, a responder that reaches the confirmed
+  state may be talking to someone who saw the QR code. Until the user accepts the comparison code,
+  use only the comparison secret, and neither use nor store the send, receive or saved key. The
+  types cannot enforce this. The format of the comparison code belongs to the application.
+- **Choose what to do with the saved key.** A saved key may be used for many reconnects. The
+  application either keeps one and ignores the new ones, or rotates to the new one after each
+  reconnect. Both ways use fresh ML-KEM keys each time (a new `Responder` per reconnect), so a
+  saved key stolen later does not open recorded earlier connections. Keeping one is simple and the
+  two sides cannot get out of step, but a stolen key lets the thief pose as either device until the
+  devices pair again. Rotating makes an old copy useless once both sides have moved on, but if a
+  connection drops at the end one side may hold the new key and the other the old one, so the
+  application must keep the old key until a reconnect with the new one is confirmed. A one-time
+  secret stays limited to one pairing.
+- **Never reuse a responder key for raw `kem`.** `Responder::from_key` takes a caller's ML-KEM-1024
+  key; use it for one pairing only and never also with `kem::mlkem1024::decapsulate`.
+- **Hash the full transcript.** The 64-byte hash (for example SHA-512) must cover the public key, the
+  message, both sides' nonces and `psk_id`, each with its length. What it leaves out, an attacker
+  can change.
+- **Name the two roles.** The transcript or the `context` must also name which device is the
+  initiator and which the responder, each side filling in its own role from its own identity, or
+  one device always initiates for a given key. Otherwise a device that can take both roles can be
+  relayed into pairing with itself, and `confirm` succeeds.
+- **Tie the public key to the secret.** Show the public key, or its SHA-512 hash, together with
+  the one-time secret and have the initiator check it, so that someone who saw only the QR code
+  cannot answer in the responder's place with a key of their own. They can still initiate, so
+  keep the comparison code rule above, with a long code or a commitment to nonces.
+
 ## Never
 
 - **Never choose, store or reuse a nonce.** No function in the facade takes one. Random nonces are
@@ -145,8 +187,9 @@ cover the rest.
   `respond` a different key and **no error**, because the message carries no version or check.
   The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
   the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
-  proof of anything. For one message to a public key use `sealed`; `session` (PQXDH and the Double
-  Ratchet) gives an authenticated conversation, and `mls` (RFC 9420) runs groups.
+  proof of anything. For one message to a public key use `sealed`; `pairing` confirms keys between
+  two devices that share a secret; `session` (PQXDH and the Double Ratchet) gives an authenticated
+  conversation, and `mls` (RFC 9420) runs groups.
 - **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
   protocol name and version in it; the same context for two uses gives the same key derivation
   inputs.

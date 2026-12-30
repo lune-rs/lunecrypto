@@ -1667,3 +1667,296 @@ mod mls_file {
         Ok(())
     }
 }
+
+// ---- The pairing file --------------------------------------------------------------------------
+
+mod pairing_file {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use lunecrypto::kem::mlkem1024;
+    use lunecrypto::pairing::{self, OneTimeSecret, Responder, SavedKey};
+    use lunecrypto::{Error, hash};
+    use lunecrypto_testkit::cross_language;
+
+    use super::{TestResult, abbreviate, bytes, check_line, expect_bytes, non_comment_lines};
+
+    fn committed() -> Result<String, String> {
+        let path = cross_language::pairing_path();
+        std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    #[test]
+    fn the_pairing_file_is_what_the_library_writes() -> TestResult {
+        let text = committed()?;
+        let regenerated = cross_language::generate_pairing()?;
+        assert!(
+            regenerated == text,
+            "the library no longer produces the committed pairing file (a format change, hard rule 9: bump the version)"
+        );
+        assert!(
+            cross_language::generate_pairing()? == regenerated,
+            "two runs of the producer differ"
+        );
+        assert!(
+            text.len() <= 2 * 1024 * 1024,
+            "the file is {} bytes",
+            text.len()
+        );
+        assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn every_line_obeys_the_line_rule() -> TestResult {
+        let text = committed()?;
+        for (number, line) in text.lines().enumerate() {
+            check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
+        }
+        assert!(!non_comment_lines(&text).is_empty());
+        Ok(())
+    }
+
+    /// The `pairing_respond` op through the facade: `args` in the order of the file's header,
+    /// without the kind.
+    fn respond(kind: &str, args: &[Vec<u8>; 7]) -> Result<Vec<u8>, Error> {
+        let [seed, message, psk, psk_id, context, transcript, peer_tag] = args;
+        let responder = Responder::from_key(mlkem1024::DecapsulationKey::try_from_slice(seed)?);
+        let exchange = if kind == "1" {
+            let secret = OneTimeSecret::try_from_slice(psk)?;
+            responder.respond(message, &secret, psk_id, context)?
+        } else {
+            let saved = SavedKey::try_from_slice(psk)?;
+            responder.respond_reconnect(message, &saved, psk_id, context)?
+        };
+        let transcript: &[u8; 64] = transcript
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::InvalidParameter)?;
+        let unconfirmed = exchange.bind_transcript(transcript)?;
+        let mut out = unconfirmed.confirmation_tag().to_vec();
+        let confirmed = unconfirmed.confirm(peer_tag)?;
+        out.extend_from_slice(confirmed.send_key().expose_secret());
+        out.extend_from_slice(confirmed.receive_key().expose_secret());
+        out.extend_from_slice(confirmed.comparison_secret().expose_secret());
+        out.extend_from_slice(confirmed.saved_key().expose_secret());
+        Ok(out)
+    }
+
+    /// The Rust runner's own dispatcher for the pairing ops (the producer's is
+    /// `cross_language::execute_pairing`).
+    fn run_line(line: &str) -> TestResult {
+        let tokens: Vec<&str> = line.split(' ').collect();
+        let [op, _id, args @ .., expect] = tokens.as_slice() else {
+            return Err("fewer than three tokens".to_string());
+        };
+        match (*op, args) {
+            ("pairing_respond", [seed, kind, rest @ ..]) if rest.len() == 6 => {
+                if !matches!(*kind, "1" | "2") {
+                    return Err(format!("kind `{kind}`"));
+                }
+                let mut fields = vec![bytes(seed)?];
+                for token in rest {
+                    fields.push(bytes(token)?);
+                }
+                let fields: [Vec<u8>; 7] = fields
+                    .try_into()
+                    .map_err(|_| "not seven byte arguments".to_string())?;
+                expect_bytes(expect, respond(kind, &fields))
+            }
+            ("rt_pairing", [psk_id, context]) => {
+                if *expect != "OK" {
+                    return Err(format!("a round trip expects OK, not {expect}"));
+                }
+                round_trip(&bytes(psk_id)?, &bytes(context)?)
+                    .map_err(|e| format!("round trip failed: {e:?}"))
+            }
+            (op, args) => Err(format!("unknown op `{op}` with {} arguments", args.len())),
+        }
+    }
+
+    /// Binds the hash of the message on both sides and exchanges the tags.
+    fn finish(
+        message: &[u8],
+        initiator: pairing::Exchange,
+        responder: pairing::Exchange,
+    ) -> Result<(pairing::Confirmed, pairing::Confirmed), Error> {
+        let transcript = hash::sha512::digest(message);
+        let initiator = initiator.bind_transcript(&transcript)?;
+        let responder = responder.bind_transcript(&transcript)?;
+        let (initiator_tag, responder_tag) =
+            (initiator.confirmation_tag(), responder.confirmation_tag());
+        let initiator = initiator.confirm(&responder_tag)?;
+        let responder = responder.confirm(&initiator_tag)?;
+        assert!(initiator.send_key() == responder.receive_key());
+        assert!(initiator.receive_key() == responder.send_key());
+        assert!(initiator.comparison_secret() == responder.comparison_secret());
+        assert!(initiator.saved_key() == responder.saved_key());
+        Ok((initiator, responder))
+    }
+
+    /// The round trip of the file's header; every key and random byte from the OS generator.
+    fn round_trip(psk_id: &[u8], context: &[u8]) -> Result<(), Error> {
+        let secret = pairing::generate_one_time_secret()?;
+        let first_pairing = || -> Result<_, Error> {
+            let responder = Responder::generate()?;
+            let (message, initiator) =
+                pairing::initiate(&responder.public_key(), &secret, psk_id, context)?;
+            Ok((responder, message, initiator))
+        };
+        let (responder, message, initiator) = first_pairing()?;
+        let responder = responder.respond(&message, &secret, psk_id, context)?;
+        let (first, peer) = finish(&message, initiator, responder)?;
+
+        let responder = Responder::generate()?;
+        let public = responder.public_key();
+        let (message, initiator) =
+            pairing::initiate_reconnect(&public, first.saved_key(), psk_id, context)?;
+        let responder = responder.respond_reconnect(&message, peer.saved_key(), psk_id, context)?;
+        finish(&message, initiator, responder)?;
+
+        // A changed last byte of the message, then a changed tag: both refused at confirm.
+        let (responder, mut message, initiator) = first_pairing()?;
+        if let Some(byte) = message.last_mut() {
+            *byte ^= 1;
+        }
+        let responder = responder.respond(&message, &secret, psk_id, context)?;
+        let changed_message = finish(&message, initiator, responder).map(|_| ());
+
+        let (responder, message, initiator) = first_pairing()?;
+        let responder = responder.respond(&message, &secret, psk_id, context)?;
+        let transcript = hash::sha512::digest(&message);
+        let initiator = initiator.bind_transcript(&transcript)?;
+        let mut tag = responder.bind_transcript(&transcript)?.confirmation_tag();
+        if let Some(byte) = tag.first_mut() {
+            *byte ^= 1;
+        }
+        let changed_tag = initiator.confirm(&tag).map(|_| ());
+
+        assert_eq!(changed_message, Err(Error::Rejected));
+        assert_eq!(changed_tag, Err(Error::Rejected));
+        Ok(())
+    }
+
+    #[test]
+    fn the_rust_runner_runs_every_case() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut ran = 0usize;
+        let mut failures = Vec::new();
+        for line in &lines {
+            match run_line(line) {
+                Ok(()) => ran += 1,
+                Err(e) => {
+                    let name: Vec<&str> = line.split(' ').take(2).collect();
+                    failures.push(format!("{}: {e}", name.join(" ")));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} case(s) failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+        assert_eq!(ran, lines.len(), "ran {ran} of {} cases", lines.len());
+        println!("pairing cases: {}", lines.len());
+        Ok(())
+    }
+
+    fn op_of(line: &str) -> &str {
+        line.split(' ').next().unwrap_or_default()
+    }
+
+    fn expect_of(line: &str) -> &str {
+        line.rsplit(' ').next().unwrap_or_default()
+    }
+
+    /// The instrument checks: the runner must fail on an unknown op, a wrong token count, a
+    /// wrong expectation and a wrong code.
+    #[test]
+    fn the_runner_fails_on_what_it_must() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let first_of = |ok: bool| -> Result<&str, String> {
+            lines
+                .iter()
+                .copied()
+                .find(|l| op_of(l) == "pairing_respond" && expect_of(l).starts_with("ERR:") != ok)
+                .ok_or_else(|| "no `pairing_respond` line".to_string())
+        };
+        let replaced = |line: &str, expect: &str| {
+            let mut tokens: Vec<&str> = line.split(' ').collect();
+            tokens.pop();
+            tokens.push(expect);
+            tokens.join(" ")
+        };
+        let good = first_of(true)?;
+        run_line(good)?;
+        assert!(run_line(&good.replacen("pairing_respond", "pairing_respone", 1)).is_err());
+        assert!(run_line(&format!("{good} aa")).is_err());
+        assert!(run_line("pairing_respond only-two").is_err());
+        assert!(run_line(&replaced(good, "00")).is_err());
+        assert!(run_line(&replaced(good, "ERR:1")).is_err());
+        let failing = first_of(false)?;
+        run_line(failing)?;
+        assert!(run_line(&replaced(failing, "ERR:3")).is_err());
+        assert!(run_line(&replaced(failing, "00")).is_err());
+        assert!(run_line("hash_sha256_digest id 00 00").is_err());
+        assert!(run_line("rt_pairing id 64 - ERR:1").is_err());
+        assert!(run_line("rt_pairing id 64 OK").is_err());
+        // A round trip that cannot succeed (an empty psk_id) fails the line.
+        assert!(run_line("rt_pairing id - - OK").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn every_op_appears_and_both_kinds_and_codes_are_covered() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut present: BTreeSet<&str> = BTreeSet::new();
+        let mut codes: BTreeSet<&str> = BTreeSet::new();
+        let mut positive: BTreeMap<&str, usize> = BTreeMap::new();
+        for line in &lines {
+            present.insert(op_of(line));
+            if let Some(code) = expect_of(line).strip_prefix("ERR:") {
+                assert_eq!(op_of(line), "pairing_respond", "{}", abbreviate(line));
+                codes.insert(code);
+            } else if op_of(line) == "pairing_respond" {
+                *positive
+                    .entry(line.split(' ').nth(3).unwrap_or_default())
+                    .or_default() += 1;
+            }
+        }
+        let known: BTreeSet<&str> = cross_language::PAIRING_OPS.iter().copied().collect();
+        assert_eq!(known.len(), cross_language::PAIRING_OPS.len());
+        assert_eq!(present, known, "the file's ops differ from PAIRING_OPS");
+        let header: String = text
+            .lines()
+            .filter(|l| l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for op in &known {
+            assert!(header.contains(op), "the header does not document `{op}`");
+        }
+        assert_eq!(codes, BTreeSet::from(["1", "3"]));
+        assert_eq!(positive, BTreeMap::from([("1", 3), ("2", 3)]));
+        Ok(())
+    }
+
+    #[test]
+    fn ids_are_unique_per_op_and_the_count_matches() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut seen = BTreeSet::new();
+        for line in &lines {
+            let mut tokens = line.split(' ');
+            let key = (
+                tokens.next().unwrap_or_default(),
+                tokens.next().unwrap_or_default(),
+            );
+            assert!(seen.insert(key), "{} {} appears twice", key.0, key.1);
+        }
+        assert_eq!(seen.len(), lines.len());
+        Ok(())
+    }
+}

@@ -3299,6 +3299,44 @@ fn the_header_covers_exactly_the_c4_surface() {
         want_functions.insert(format!("lc_mls_group_{method}"));
     }
     want_functions.insert("lc_mls_key_package_identity".to_owned());
+    // Pairing: the index lists the types and free functions; the methods of its states are
+    // `lc_pairing_<state>_<method>`, and every state handle has a free.
+    for function in [
+        "generate_one_time_secret",
+        "initiate",
+        "initiate_reconnect",
+        "responder_generate",
+        "responder_from_key",
+        "responder_public_key",
+        "responder_respond",
+        "responder_respond_reconnect",
+        "responder_free",
+        "exchange_bind_transcript",
+        "exchange_free",
+        "unconfirmed_confirmation_tag",
+        "unconfirmed_confirm",
+        "unconfirmed_free",
+        "confirmed_send_key",
+        "confirmed_receive_key",
+        "confirmed_comparison_secret",
+        "confirmed_saved_key",
+        "confirmed_free",
+    ] {
+        want_functions.insert(format!("lc_pairing_{function}"));
+    }
+    for name in [
+        "one_time_secret",
+        "saved_key",
+        "comparison_secret",
+        "confirmation_tag",
+        "public_key",
+        "responder",
+        "exchange",
+        "unconfirmed",
+        "confirmed",
+    ] {
+        want_types.insert(format!("lc_pairing_{name}_t"));
+    }
 
     let declared = header_functions(&header);
     let have: std::collections::BTreeSet<String> =
@@ -5954,5 +5992,768 @@ mod mls_abi {
         );
         assert_eq!(n, 0);
         free_all(&[c], &[]);
+    }
+}
+
+// ---- pairing: the four states as handles, every export ----------------------------------
+
+mod pairing_abi {
+    use core::ptr::{null, null_mut};
+
+    use lunecrypto::kem::mlkem1024;
+    use lunecrypto::{Error, hash, pairing};
+
+    use super::super::pairing::*;
+    use super::super::types::*;
+    use super::{CANARY, code};
+
+    const R: usize = LC_PAIRING_MESSAGE_LEN;
+    const ID: &[u8] = b"device-1";
+    const CONTEXT: &[u8] = b"pairing test";
+
+    /// A pointer value that is never dereferenced: what a constructor must leave untouched.
+    fn sentinel<T>() -> *mut T {
+        core::ptr::NonNull::<T>::dangling().as_ptr()
+    }
+
+    fn secret() -> lc_pairing_one_time_secret_t {
+        let mut s = lc_pairing_one_time_secret_t { bytes: [0; 48] };
+        // SAFETY: `s` is a local struct.
+        let status = unsafe { lc_pairing_generate_one_time_secret(&raw mut s) };
+        assert_eq!(code(status), 0);
+        assert_ne!(s.bytes, [0; 48]);
+        s
+    }
+
+    fn responder() -> *mut lc_pairing_responder_t {
+        let mut r = null_mut();
+        // SAFETY: `r` is a local pointer slot.
+        let status = unsafe { lc_pairing_responder_generate(&raw mut r) };
+        assert_eq!(code(status), 0);
+        assert!(!r.is_null());
+        r
+    }
+
+    fn public_key(r: *const lc_pairing_responder_t) -> lc_pairing_public_key_t {
+        let mut p = lc_pairing_public_key_t { bytes: [0; 1568] };
+        // SAFETY: `r` is a live handle and `p` a local struct.
+        let status = unsafe { lc_pairing_responder_public_key(r, &raw mut p) };
+        assert_eq!(code(status), 0);
+        p
+    }
+
+    fn initiate(
+        peer: &lc_pairing_public_key_t,
+        s: &lc_pairing_one_time_secret_t,
+    ) -> (Vec<u8>, *mut lc_pairing_exchange_t) {
+        let mut x = null_mut();
+        let mut message = vec![0; R];
+        let mut len = R;
+        // SAFETY: every pointer is a live local of the stated size.
+        let status = unsafe {
+            lc_pairing_initiate(
+                peer,
+                s,
+                ID.as_ptr(),
+                ID.len(),
+                CONTEXT.as_ptr(),
+                CONTEXT.len(),
+                &raw mut x,
+                message.as_mut_ptr(),
+                &raw mut len,
+            )
+        };
+        assert_eq!((code(status), len), (0, R));
+        assert!(!x.is_null());
+        (message, x)
+    }
+
+    fn initiate_reconnect(
+        peer: &lc_pairing_public_key_t,
+        saved: &lc_pairing_saved_key_t,
+    ) -> (Vec<u8>, *mut lc_pairing_exchange_t) {
+        let mut x = null_mut();
+        let mut message = vec![0; R];
+        let mut len = R;
+        // SAFETY: every pointer is a live local of the stated size.
+        let status = unsafe {
+            lc_pairing_initiate_reconnect(
+                peer,
+                saved,
+                ID.as_ptr(),
+                ID.len(),
+                CONTEXT.as_ptr(),
+                CONTEXT.len(),
+                &raw mut x,
+                message.as_mut_ptr(),
+                &raw mut len,
+            )
+        };
+        assert_eq!((code(status), len), (0, R));
+        assert!(!x.is_null());
+        (message, x)
+    }
+
+    fn respond(
+        r: *mut lc_pairing_responder_t,
+        message: &[u8],
+        s: &lc_pairing_one_time_secret_t,
+    ) -> (i32, *mut lc_pairing_exchange_t) {
+        let mut x = sentinel();
+        // SAFETY: `r` is a live handle or NULL; the other pointers are live locals.
+        let status = unsafe {
+            lc_pairing_responder_respond(
+                r,
+                message.as_ptr(),
+                message.len(),
+                s,
+                ID.as_ptr(),
+                ID.len(),
+                CONTEXT.as_ptr(),
+                CONTEXT.len(),
+                &raw mut x,
+            )
+        };
+        (code(status), x)
+    }
+
+    fn respond_reconnect(
+        r: *mut lc_pairing_responder_t,
+        message: &[u8],
+        saved: &lc_pairing_saved_key_t,
+    ) -> (i32, *mut lc_pairing_exchange_t) {
+        let mut x = sentinel();
+        // SAFETY: `r` is a live handle or NULL; the other pointers are live locals.
+        let status = unsafe {
+            lc_pairing_responder_respond_reconnect(
+                r,
+                message.as_ptr(),
+                message.len(),
+                saved,
+                ID.as_ptr(),
+                ID.len(),
+                CONTEXT.as_ptr(),
+                CONTEXT.len(),
+                &raw mut x,
+            )
+        };
+        (code(status), x)
+    }
+
+    fn transcript(message: &[u8]) -> lc_hash_sha512_digest_t {
+        lc_hash_sha512_digest_t {
+            bytes: hash::sha512::digest(message),
+        }
+    }
+
+    fn bind(
+        x: *mut lc_pairing_exchange_t,
+        hash: &lc_hash_sha512_digest_t,
+    ) -> (i32, *mut lc_pairing_unconfirmed_t) {
+        let mut u = sentinel();
+        // SAFETY: `x` is a live handle or NULL; `u` is a local slot.
+        let status = unsafe { lc_pairing_exchange_bind_transcript(x, hash, &raw mut u) };
+        (code(status), u)
+    }
+
+    fn tag(u: *const lc_pairing_unconfirmed_t) -> lc_pairing_confirmation_tag_t {
+        let mut t = lc_pairing_confirmation_tag_t { bytes: [0; 32] };
+        // SAFETY: `u` is a live handle and `t` a local struct.
+        let status = unsafe { lc_pairing_unconfirmed_confirmation_tag(u, &raw mut t) };
+        assert_eq!(code(status), 0);
+        t
+    }
+
+    fn confirm(
+        u: *mut lc_pairing_unconfirmed_t,
+        peer_tag: &[u8],
+    ) -> (i32, *mut lc_pairing_confirmed_t) {
+        let mut c = sentinel();
+        // SAFETY: `u` is a live handle or NULL; `c` is a local slot.
+        let status = unsafe {
+            lc_pairing_unconfirmed_confirm(u, peer_tag.as_ptr(), peer_tag.len(), &raw mut c)
+        };
+        (code(status), c)
+    }
+
+    /// What a confirmed side reads: send, receive, comparison secret, saved key.
+    fn outputs(c: *const lc_pairing_confirmed_t) -> ([u8; 32], [u8; 32], [u8; 32], [u8; 48]) {
+        let mut send = lc_aead_key_t { bytes: [0; 32] };
+        let mut receive = lc_aead_key_t { bytes: [0; 32] };
+        let mut comparison = lc_pairing_comparison_secret_t { bytes: [0; 32] };
+        let mut saved = lc_pairing_saved_key_t { bytes: [0; 48] };
+        // SAFETY: `c` is a live handle and every output a local struct.
+        unsafe {
+            assert_eq!(code(lc_pairing_confirmed_send_key(c, &raw mut send)), 0);
+            assert_eq!(
+                code(lc_pairing_confirmed_receive_key(c, &raw mut receive)),
+                0
+            );
+            assert_eq!(
+                code(lc_pairing_confirmed_comparison_secret(
+                    c,
+                    &raw mut comparison
+                )),
+                0
+            );
+            assert_eq!(code(lc_pairing_confirmed_saved_key(c, &raw mut saved)), 0);
+        }
+        (send.bytes, receive.bytes, comparison.bytes, saved.bytes)
+    }
+
+    /// Both sides through the ABI, from two exchange handles to two confirmed handles. Every
+    /// consumed handle is checked empty and freed.
+    fn finish(
+        message: &[u8],
+        a: *mut lc_pairing_exchange_t,
+        b: *mut lc_pairing_exchange_t,
+    ) -> (*mut lc_pairing_confirmed_t, *mut lc_pairing_confirmed_t) {
+        let hash = transcript(message);
+        let (status_a, ua) = bind(a, &hash);
+        let (status_b, ub) = bind(b, &hash);
+        assert_eq!((status_a, status_b), (0, 0));
+        assert_eq!(bind(a, &hash), (3, sentinel()));
+        let (tag_a, tag_b) = (tag(ua), tag(ub));
+        assert_ne!(tag_a.bytes, tag_b.bytes);
+        let (status_a, ca) = confirm(ua, &tag_b.bytes);
+        let (status_b, cb) = confirm(ub, &tag_a.bytes);
+        assert_eq!((status_a, status_b), (0, 0));
+        assert_eq!(confirm(ua, &tag_b.bytes), (3, sentinel()));
+        let mut t = lc_pairing_confirmation_tag_t {
+            bytes: [CANARY; 32],
+        };
+        // SAFETY: `ua` is an emptied, live handle and `t` a local struct.
+        let status = unsafe { lc_pairing_unconfirmed_confirmation_tag(ua, &raw mut t) };
+        assert_eq!(code(status), 3);
+        assert_eq!(t.bytes, [CANARY; 32]);
+        // SAFETY: each handle is live and freed once.
+        unsafe {
+            lc_pairing_exchange_free(a);
+            lc_pairing_exchange_free(b);
+            lc_pairing_unconfirmed_free(ua);
+            lc_pairing_unconfirmed_free(ub);
+        }
+        let (x, y) = (outputs(ca), outputs(cb));
+        assert_eq!((x.0, x.1), (y.1, y.0));
+        assert_ne!(x.0, x.1);
+        assert_eq!((x.2, x.3), (y.2, y.3));
+        (ca, cb)
+    }
+
+    /// Frees a responder and two confirmed handles.
+    fn free(r: *mut lc_pairing_responder_t, c: &[*mut lc_pairing_confirmed_t]) {
+        // SAFETY: each handle is live or NULL and freed once.
+        unsafe {
+            lc_pairing_responder_free(r);
+            for c in c {
+                lc_pairing_confirmed_free(*c);
+            }
+        }
+    }
+
+    #[test]
+    fn layouts_lengths_and_redaction() -> Result<(), Error> {
+        use core::mem::{align_of, size_of};
+        assert_eq!(size_of::<lc_pairing_one_time_secret_t>(), 48);
+        assert_eq!(size_of::<lc_pairing_saved_key_t>(), 48);
+        assert_eq!(size_of::<lc_pairing_comparison_secret_t>(), 32);
+        assert_eq!(size_of::<lc_pairing_confirmation_tag_t>(), 32);
+        assert_eq!(
+            size_of::<lc_pairing_public_key_t>(),
+            LC_PAIRING_PUBLIC_KEY_LEN
+        );
+        assert_eq!(align_of::<lc_pairing_saved_key_t>(), 1);
+        let s = pairing::generate_one_time_secret()?;
+        assert_eq!(s.expose_secret().len(), LC_PAIRING_ONE_TIME_SECRET_LEN);
+        let r = pairing::Responder::generate()?;
+        let public = r.public_key();
+        assert_eq!(public.as_bytes().len(), LC_PAIRING_PUBLIC_KEY_LEN);
+        let (message, _) = pairing::initiate(&public, &s, ID, b"")?;
+        assert_eq!(message.len(), R);
+        assert_eq!(
+            format!("{:?}", lc_pairing_one_time_secret_t { bytes: [7; 48] }),
+            "lc_pairing_one_time_secret_t([redacted])"
+        );
+        assert_eq!(
+            format!("{:?}", lc_pairing_saved_key_t { bytes: [7; 48] }),
+            "lc_pairing_saved_key_t([redacted])"
+        );
+        assert_eq!(
+            format!("{:?}", lc_pairing_comparison_secret_t { bytes: [7; 32] }),
+            "lc_pairing_comparison_secret_t([redacted])"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn first_pairing_then_two_reconnects_with_one_unchanged_saved_key() {
+        let s = secret();
+        let r = responder();
+        let (message, a) = initiate(&public_key(r), &s);
+        let (status, b) = respond(r, &message, &s);
+        assert_eq!(status, 0);
+        let (ca, cb) = finish(&message, a, b);
+        let (mine, theirs) = (outputs(ca), outputs(cb));
+        let saved = lc_pairing_saved_key_t { bytes: mine.3 };
+        let peer_saved = lc_pairing_saved_key_t { bytes: theirs.3 };
+        let mut previous = vec![mine];
+        free(r, &[ca, cb]);
+        for _ in 0..2 {
+            let r = responder();
+            let (message, a) = initiate_reconnect(&public_key(r), &saved);
+            let (status, b) = respond_reconnect(r, &message, &peer_saved);
+            assert_eq!(status, 0);
+            let (ca, cb) = finish(&message, a, b);
+            let next = outputs(ca);
+            for old in &previous {
+                assert_ne!(old.0, next.0);
+                assert_ne!(old.3, next.3);
+            }
+            previous.push(next);
+            free(r, &[ca, cb]);
+        }
+        assert_eq!(saved.bytes, mine.3);
+        assert_eq!(peer_saved.bytes, mine.3);
+    }
+
+    #[test]
+    fn a_c_initiator_against_the_rust_responder() -> Result<(), Error> {
+        let s = secret();
+        let rust = pairing::Responder::generate()?;
+        let public = lc_pairing_public_key_t {
+            bytes: *rust.public_key().as_bytes(),
+        };
+        let (message, a) = initiate(&public, &s);
+        let rust = rust.respond(
+            &message,
+            &pairing::OneTimeSecret::from_bytes(s.bytes),
+            ID,
+            CONTEXT,
+        )?;
+        let hash = transcript(&message);
+        let (status, u) = bind(a, &hash);
+        assert_eq!(status, 0);
+        let rust = rust.bind_transcript(&hash.bytes)?;
+        let rust_tag = rust.confirmation_tag();
+        let rust = rust.confirm(&tag(u).bytes)?;
+        let (status, c) = confirm(u, &rust_tag);
+        assert_eq!(status, 0);
+        let got = outputs(c);
+        assert_eq!(&got.0, rust.receive_key().expose_secret());
+        assert_eq!(&got.1, rust.send_key().expose_secret());
+        assert_eq!(&got.2, rust.comparison_secret().expose_secret());
+        assert_eq!(&got.3, rust.saved_key().expose_secret());
+        // SAFETY: each handle is live and freed once.
+        unsafe {
+            lc_pairing_exchange_free(a);
+            lc_pairing_unconfirmed_free(u);
+            lc_pairing_confirmed_free(c);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rust_initiator_against_the_c_responder() -> Result<(), Error> {
+        let s = secret();
+        // `from_key`: the C responder over a key the caller holds.
+        let dk = mlkem1024::generate_key()?;
+        let bytes = *dk.expose_secret();
+        let key = lc_kem_mlkem1024_decapsulation_key_t { bytes }; // gitleaks:allow (run time)
+        let mut r = null_mut();
+        // SAFETY: `key` and `r` are live locals.
+        let status = unsafe { lc_pairing_responder_from_key(&raw const key, &raw mut r) };
+        assert_eq!(code(status), 0);
+        let public = public_key(r);
+        assert_eq!(&public.bytes, mlkem1024::encapsulation_key(&dk).as_bytes());
+        let (message, rust) = pairing::initiate(
+            &pairing::PublicKey::from_bytes(public.bytes),
+            &pairing::OneTimeSecret::from_bytes(s.bytes),
+            ID,
+            CONTEXT,
+        )?;
+        let (status, b) = respond(r, &message, &s);
+        assert_eq!(status, 0);
+        let hash = transcript(&message);
+        let (status, u) = bind(b, &hash);
+        assert_eq!(status, 0);
+        let rust = rust.bind_transcript(&hash.bytes)?;
+        let rust_tag = rust.confirmation_tag();
+        let rust = rust.confirm(&tag(u).bytes)?;
+        let (status, c) = confirm(u, &rust_tag);
+        assert_eq!(status, 0);
+        let got = outputs(c);
+        assert_eq!(&got.0, rust.receive_key().expose_secret());
+        assert_eq!(&got.1, rust.send_key().expose_secret());
+        assert_eq!(&got.2, rust.comparison_secret().expose_secret());
+        assert_eq!(&got.3, rust.saved_key().expose_secret());
+        // SAFETY: each handle is live and freed once.
+        unsafe {
+            lc_pairing_exchange_free(b);
+            lc_pairing_unconfirmed_free(u);
+        }
+        free(r, &[c]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_call_empties_the_handle_and_a_caller_mistake_does_not() {
+        let s = secret();
+        let r = responder();
+        let public = public_key(r);
+        let (message, a) = initiate(&public, &s);
+
+        // A NULL or a NULL input with a length is a caller mistake: the handle survives.
+        let mut x = sentinel();
+        // SAFETY: `r` is live; NULL inputs are refused before anything is read.
+        unsafe {
+            assert_eq!(
+                code(lc_pairing_responder_respond(
+                    r,
+                    null(),
+                    R,
+                    &raw const s,
+                    ID.as_ptr(),
+                    ID.len(),
+                    null(),
+                    0,
+                    &raw mut x,
+                )),
+                3
+            );
+        }
+        assert_eq!(x, sentinel());
+        assert_eq!(public_key(r).bytes, public.bytes);
+
+        // A message that is not a first-pairing message is `Rejected` and consumes.
+        let (status, x) = respond(r, &message[..R - 1], &s);
+        assert_eq!((status, x), (1, sentinel()));
+        assert_eq!(respond(r, &message, &s), (3, sentinel()));
+        let saved = lc_pairing_saved_key_t { bytes: s.bytes };
+        assert_eq!(respond_reconnect(r, &message, &saved), (3, sentinel()));
+        let mut k = lc_pairing_public_key_t {
+            bytes: [CANARY; 1568],
+        };
+        // SAFETY: `r` is an emptied, live handle and `k` a local struct.
+        let status = unsafe { lc_pairing_responder_public_key(r, &raw mut k) };
+        assert_eq!(code(status), 3);
+        assert_eq!(k.bytes, [CANARY; 1568]);
+        free(r, &[]);
+
+        // A first-pairing message in the reconnect call is `Rejected`, and the reverse.
+        let r = responder();
+        let (first, b) = initiate(&public_key(r), &s);
+        assert_eq!(respond_reconnect(r, &first, &saved), (1, sentinel()));
+        free(r, &[]);
+        let r = responder();
+        let (again, d) = initiate_reconnect(&public_key(r), &saved);
+        assert_eq!(respond(r, &again, &s), (1, sentinel()));
+        free(r, &[]);
+
+        // A wrong tag, of any length, is `Rejected` and consumes; so is a side's own tag.
+        let hash = transcript(&message);
+        let (status, u) = bind(a, &hash);
+        assert_eq!(status, 0);
+        let own = tag(u);
+        assert_eq!(confirm(u, &own.bytes), (1, sentinel()));
+        assert_eq!(confirm(u, &own.bytes), (3, sentinel()));
+        for (handle, bytes) in [(b, &[0u8; 31][..]), (d, &[][..])] {
+            let (status, u) = bind(handle, &hash);
+            assert_eq!(status, 0);
+            assert_eq!(confirm(u, bytes), (1, sentinel()));
+            assert_eq!(confirm(u, bytes), (3, sentinel()));
+            // SAFETY: `u` is live and freed once.
+            unsafe { lc_pairing_unconfirmed_free(u) };
+        }
+        // SAFETY: each handle is live and freed once.
+        unsafe {
+            lc_pairing_unconfirmed_free(u);
+            lc_pairing_exchange_free(a);
+            lc_pairing_exchange_free(b);
+            lc_pairing_exchange_free(d);
+        }
+    }
+
+    /// Every state can be freed without being used, and NULL is a no-op.
+    #[test]
+    fn every_state_frees() {
+        let s = secret();
+        let (r, spare) = (responder(), responder());
+        let (message, a) = initiate(&public_key(r), &s);
+        let (status, b) = respond(r, &message, &s);
+        assert_eq!(status, 0);
+        let (ca, cb) = finish(&message, a, b);
+        let (second, a2) = initiate(&public_key(spare), &s);
+        let (status, u) = bind(a2, &transcript(&second));
+        assert_eq!(status, 0);
+        let third = responder();
+        let (_, a3) = initiate(&public_key(third), &s);
+        // SAFETY: each handle is live or NULL and freed once.
+        unsafe {
+            lc_pairing_responder_free(null_mut());
+            lc_pairing_exchange_free(null_mut());
+            lc_pairing_unconfirmed_free(null_mut());
+            lc_pairing_confirmed_free(null_mut());
+            lc_pairing_responder_free(spare);
+            lc_pairing_responder_free(third);
+            lc_pairing_exchange_free(a2);
+            lc_pairing_exchange_free(a3);
+            lc_pairing_unconfirmed_free(u);
+        }
+        free(r, &[ca, cb]);
+    }
+
+    #[test]
+    fn initiate_bounds_the_message_and_writes_nothing_on_failure() {
+        let s = secret();
+        let saved = lc_pairing_saved_key_t { bytes: s.bytes };
+        let r = responder();
+        let public = public_key(r);
+        let bad = lc_pairing_public_key_t {
+            bytes: [0xFF; 1568],
+        };
+        let long = vec![0u8; 65_001];
+        // Both initiate calls, over (peer, psk_id, context, capacity).
+        let call = |reconnect: bool,
+                    peer: &lc_pairing_public_key_t,
+                    id: &[u8],
+                    context: &[u8],
+                    cap: usize| {
+            let mut x: *mut lc_pairing_exchange_t = sentinel();
+            let mut message = vec![CANARY; R];
+            let mut len = cap;
+            // SAFETY: every pointer is a live local and `cap` is at most the buffer.
+            let status = unsafe {
+                if reconnect {
+                    lc_pairing_initiate_reconnect(
+                        peer,
+                        &raw const saved,
+                        id.as_ptr(),
+                        id.len(),
+                        context.as_ptr(),
+                        context.len(),
+                        &raw mut x,
+                        message.as_mut_ptr(),
+                        &raw mut len,
+                    )
+                } else {
+                    lc_pairing_initiate(
+                        peer,
+                        &raw const s,
+                        id.as_ptr(),
+                        id.len(),
+                        context.as_ptr(),
+                        context.len(),
+                        &raw mut x,
+                        message.as_mut_ptr(),
+                        &raw mut len,
+                    )
+                }
+            };
+            assert_eq!(x, sentinel(), "a handle written on failure");
+            assert_eq!(message, vec![CANARY; R], "a message written on failure");
+            (code(status), len)
+        };
+        for reconnect in [false, true] {
+            assert_eq!(call(reconnect, &public, ID, CONTEXT, R - 1), (3, R));
+            assert_eq!(call(reconnect, &public, ID, CONTEXT, 0), (3, R));
+            assert_eq!(call(reconnect, &public, b"", CONTEXT, R), (3, 0));
+            assert_eq!(call(reconnect, &public, &[1; 256], CONTEXT, R), (3, 0));
+            assert_eq!(call(reconnect, &public, ID, &long, R), (3, 0));
+            assert_eq!(call(reconnect, &bad, ID, CONTEXT, R), (1, 0));
+        }
+        free(r, &[]);
+    }
+
+    #[test]
+    fn every_pointer_rejects_null() {
+        let s = secret();
+        let saved = lc_pairing_saved_key_t { bytes: s.bytes };
+        let r = responder();
+        let public = public_key(r);
+        let (message, x) = initiate(&public, &s);
+        let hash = transcript(&message);
+        let key = lc_kem_mlkem1024_decapsulation_key_t { bytes: [1; 64] }; // gitleaks:allow (filler)
+
+        let mut out_r: *mut lc_pairing_responder_t = sentinel();
+        let mut out_x: *mut lc_pairing_exchange_t = sentinel();
+        let mut out_u: *mut lc_pairing_unconfirmed_t = sentinel();
+        let mut out_c: *mut lc_pairing_confirmed_t = sentinel();
+        let mut out_public = lc_pairing_public_key_t {
+            bytes: [CANARY; 1568],
+        };
+        let mut out_tag = lc_pairing_confirmation_tag_t {
+            bytes: [CANARY; 32],
+        };
+        let mut out_key = lc_aead_key_t {
+            bytes: [CANARY; 32],
+        };
+        let mut out_comparison = lc_pairing_comparison_secret_t {
+            bytes: [CANARY; 32],
+        };
+        let mut out_saved = lc_pairing_saved_key_t {
+            bytes: [CANARY; 48],
+        };
+        let mut buffer = vec![CANARY; R];
+        let mut len = R;
+
+        // SAFETY: each call has exactly the NULL it tests; every other pointer is live.
+        unsafe {
+            assert_eq!(code(lc_pairing_generate_one_time_secret(null_mut())), 3);
+            assert_eq!(code(lc_pairing_responder_generate(null_mut())), 3);
+            assert_eq!(
+                code(lc_pairing_responder_from_key(null(), &raw mut out_r)),
+                3
+            );
+            assert_eq!(
+                code(lc_pairing_responder_from_key(&raw const key, null_mut())),
+                3
+            );
+            assert_eq!(
+                code(lc_pairing_responder_public_key(null(), &raw mut out_public)),
+                3
+            );
+            assert_eq!(code(lc_pairing_responder_public_key(r, null_mut())), 3);
+
+            // (handle, message, secret, psk_id, context, output), one NULL at a time.
+            let m = message.as_ptr();
+            let sp = &raw const s;
+            let sv = &raw const saved;
+            let id = ID.as_ptr();
+            let cx = CONTEXT.as_ptr();
+            let cxn = CONTEXT.len();
+            let idn = ID.len();
+            let ox = &raw mut out_x;
+            for status in [
+                lc_pairing_responder_respond(null_mut(), m, R, sp, id, idn, cx, cxn, ox),
+                lc_pairing_responder_respond(r, null(), R, sp, id, idn, cx, cxn, ox),
+                lc_pairing_responder_respond(r, m, R, null(), id, idn, cx, cxn, ox),
+                lc_pairing_responder_respond(r, m, R, sp, null(), idn, cx, cxn, ox),
+                lc_pairing_responder_respond(r, m, R, sp, id, idn, null(), cxn, ox),
+                lc_pairing_responder_respond(r, m, R, sp, id, idn, cx, cxn, null_mut()),
+                lc_pairing_responder_respond_reconnect(null_mut(), m, R, sv, id, idn, cx, cxn, ox),
+                lc_pairing_responder_respond_reconnect(r, null(), R, sv, id, idn, cx, cxn, ox),
+                lc_pairing_responder_respond_reconnect(r, m, R, null(), id, idn, cx, cxn, ox),
+                lc_pairing_responder_respond_reconnect(r, m, R, sv, null(), idn, cx, cxn, ox),
+                lc_pairing_responder_respond_reconnect(r, m, R, sv, id, idn, null(), cxn, ox),
+                lc_pairing_responder_respond_reconnect(r, m, R, sv, id, idn, cx, cxn, null_mut()),
+            ] {
+                assert_eq!(code(status), 3);
+            }
+
+            let pk = &raw const public;
+            let b = buffer.as_mut_ptr();
+            let l = &raw mut len;
+            // A failing call resets `*message_len`, so each one gets a full capacity again:
+            // otherwise the next would be refused for the capacity and prove nothing.
+            macro_rules! refused {
+                ($($call:expr),+ $(,)?) => {
+                    $(
+                        l.write(R);
+                        assert_eq!(code($call), 3, stringify!($call));
+                    )+
+                };
+            }
+            refused!(
+                lc_pairing_initiate(null(), sp, id, idn, cx, cxn, ox, b, l),
+                lc_pairing_initiate(pk, null(), id, idn, cx, cxn, ox, b, l),
+                lc_pairing_initiate(pk, sp, null(), idn, cx, cxn, ox, b, l),
+                lc_pairing_initiate(pk, sp, id, idn, null(), cxn, ox, b, l),
+                lc_pairing_initiate(pk, sp, id, idn, cx, cxn, null_mut(), b, l),
+                lc_pairing_initiate(pk, sp, id, idn, cx, cxn, ox, null_mut(), l),
+                lc_pairing_initiate(pk, sp, id, idn, cx, cxn, ox, b, null_mut()),
+                lc_pairing_initiate_reconnect(null(), sv, id, idn, cx, cxn, ox, b, l),
+                lc_pairing_initiate_reconnect(pk, null(), id, idn, cx, cxn, ox, b, l),
+                lc_pairing_initiate_reconnect(pk, sv, null(), idn, cx, cxn, ox, b, l),
+                lc_pairing_initiate_reconnect(pk, sv, id, idn, null(), cxn, ox, b, l),
+                lc_pairing_initiate_reconnect(pk, sv, id, idn, cx, cxn, null_mut(), b, l),
+                lc_pairing_initiate_reconnect(pk, sv, id, idn, cx, cxn, ox, null_mut(), l),
+                lc_pairing_initiate_reconnect(pk, sv, id, idn, cx, cxn, ox, b, null_mut()),
+            );
+
+            let ou = &raw mut out_u;
+            assert_eq!(
+                code(lc_pairing_exchange_bind_transcript(
+                    null_mut(),
+                    &raw const hash,
+                    ou
+                )),
+                3
+            );
+            assert_eq!(code(lc_pairing_exchange_bind_transcript(x, null(), ou)), 3);
+            assert_eq!(
+                code(lc_pairing_exchange_bind_transcript(
+                    x,
+                    &raw const hash,
+                    null_mut()
+                )),
+                3
+            );
+        }
+        // The caller mistakes above left both handles usable.
+        let (status, u) = bind(x, &hash);
+        assert_eq!(status, 0);
+        let (status, peer) = respond(r, &message, &s);
+        assert_eq!(status, 0);
+        let (status, peer_u) = bind(peer, &hash);
+        assert_eq!(status, 0);
+        let peer_tag = tag(peer_u);
+
+        // SAFETY: as above.
+        unsafe {
+            let ot = &raw mut out_tag;
+            assert_eq!(code(lc_pairing_unconfirmed_confirmation_tag(null(), ot)), 3);
+            assert_eq!(
+                code(lc_pairing_unconfirmed_confirmation_tag(u, null_mut())),
+                3
+            );
+            let oc = &raw mut out_c;
+            let t = peer_tag.bytes.as_ptr();
+            assert_eq!(
+                code(lc_pairing_unconfirmed_confirm(null_mut(), t, 32, oc)),
+                3
+            );
+            assert_eq!(code(lc_pairing_unconfirmed_confirm(u, null(), 32, oc)), 3);
+            assert_eq!(
+                code(lc_pairing_unconfirmed_confirm(u, t, 32, null_mut())),
+                3
+            );
+        }
+        let (status, c) = confirm(u, &peer_tag.bytes);
+        assert_eq!(status, 0);
+
+        // SAFETY: as above.
+        unsafe {
+            let ok = &raw mut out_key;
+            let os = &raw mut out_comparison;
+            let ov = &raw mut out_saved;
+            for status in [
+                lc_pairing_confirmed_send_key(null(), ok),
+                lc_pairing_confirmed_send_key(c, null_mut()),
+                lc_pairing_confirmed_receive_key(null(), ok),
+                lc_pairing_confirmed_receive_key(c, null_mut()),
+                lc_pairing_confirmed_comparison_secret(null(), os),
+                lc_pairing_confirmed_comparison_secret(c, null_mut()),
+                lc_pairing_confirmed_saved_key(null(), ov),
+                lc_pairing_confirmed_saved_key(c, null_mut()),
+            ] {
+                assert_eq!(code(status), 3);
+            }
+            lc_pairing_exchange_free(x);
+            lc_pairing_exchange_free(peer);
+            lc_pairing_unconfirmed_free(u);
+            lc_pairing_unconfirmed_free(peer_u);
+        }
+        // Nothing was written by any refused call.
+        assert_eq!(out_r, sentinel());
+        assert_eq!(out_x, sentinel());
+        assert_eq!(out_u, sentinel());
+        assert_eq!(out_c, sentinel());
+        assert_eq!(out_public.bytes, [CANARY; 1568]);
+        assert_eq!(out_tag.bytes, [CANARY; 32]);
+        assert_eq!(out_key.bytes, [CANARY; 32]);
+        assert_eq!(out_comparison.bytes, [CANARY; 32]);
+        assert_eq!(out_saved.bytes, [CANARY; 48]);
+        assert_eq!(buffer, vec![CANARY; R]);
+        free(r, &[c]);
     }
 }

@@ -13,7 +13,12 @@
 //!
 //! Sessions (M5) are classes (`SessionAccount`, `Session`, `SessionIdentityKey`, `SessionBundle`)
 //! that keep their state in wasm memory and zeroize it on `free()`. Groups (M6, MLS) are classes
-//! too (`MlsClient`, `MlsGroup`, `MlsPendingJoin`); their views are plain objects.
+//! too (`MlsClient`, `MlsGroup`, `MlsPendingJoin`); their views are plain objects. Pairing is
+//! four state classes (`PairingResponder`, `PairingExchange`, `PairingUnconfirmed`,
+//! `PairingConfirmed`) and three secret classes; `free()` wipes each of them.
+//!
+//! The crate features `session` and `mls`, both on by default, hold the session and group
+//! classes and functions. A build without them has none of their exports.
 //!
 //! The `_with_rng` twins (the 32 of M4 and those of `session`) and `rng::*` of the Rust API are
 //! not exported (D59).
@@ -37,9 +42,12 @@ mod kdf;
 mod kem;
 mod kex;
 mod mac;
+#[cfg(feature = "mls")]
 mod mls;
+mod pairing;
 mod password;
 mod sealed;
+#[cfg(feature = "session")]
 mod session;
 mod sign;
 
@@ -50,8 +58,11 @@ pub use kdf::*;
 pub use kem::*;
 pub use kex::*;
 pub use mac::*;
+#[cfg(feature = "mls")]
 pub use mls::*;
+pub use pairing::*;
 pub use password::*;
 pub use sealed::*;
+#[cfg(feature = "session")]
 pub use session::*;
 pub use sign::*;

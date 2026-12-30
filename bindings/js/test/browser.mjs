@@ -25,6 +25,14 @@ const expectedCases = (await readFile(vectorFile, 'utf8'))
   .split('\n')
   .filter((line) => line !== '' && !line.startsWith('#') && selected(line.split(' ', 1)[0])).length;
 
+// The pairing vector file, on its own fixed route: the page runs every line of it, with no
+// prefix filter, and its case lines are counted here, independently of the page.
+const pairingFile = resolve(root, '../../crates/lunecrypto-testkit/goldens/pairing_cross_language_v1.txt');
+const pairingRoute = '/vectors/pairing_cross_language_v1.txt';
+const expectedPairingCases = (await readFile(pairingFile, 'utf8'))
+  .split('\n')
+  .filter((line) => line !== '' && !line.startsWith('#')).length;
+
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -47,6 +55,10 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === vectorRoute) {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await readFile(vectorFile));
+      return;
+    }
+    if (url.pathname === pairingRoute) {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await readFile(pairingFile));
       return;
     }
     const file = resolve(root, normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, ''));
@@ -80,12 +92,15 @@ try {
   const result = await page.evaluate(() => globalThis.__result);
   const failed = result.checks.filter((c) => !c.ok).map((c) => c.name);
   if (result.error) failure = `page error: ${result.error}`;
-  else if (result.checks.length !== 8) failure = `expected 8 checks, ran ${result.checks.length}`;
+  else if (result.checks.length !== 10) failure = `expected 10 checks, ran ${result.checks.length}`;
   else if (failed.length) failure = `failed: ${failed.join(', ')}`;
   else if (!result.vectors || result.vectors.total !== expectedCases || result.vectors.ran !== expectedCases || expectedCases === 0) {
     failure = `vector cases: the page ran ${result.vectors?.ran} of ${result.vectors?.total}, the file has ${expectedCases} for ${browserOps.join(', ')}`;
   } else if (result.vectors.failures.length) failure = `vector failures: ${result.vectors.failures.slice(0, 3).join(' | ')}`;
-  else console.log(`browser: ok (${result.checks.length} checks, ${result.vectors.ran} vector cases: ${result.checks.map((c) => c.name).join('; ')})`);
+  else if (!result.pairing || result.pairing.total !== expectedPairingCases || result.pairing.ran !== expectedPairingCases || expectedPairingCases === 0) {
+    failure = `pairing cases: the page ran ${result.pairing?.ran} of ${result.pairing?.total}, the file has ${expectedPairingCases}`;
+  } else if (result.pairing.failures.length) failure = `pairing failures: ${result.pairing.failures.slice(0, 3).join(' | ')}`;
+  else console.log(`browser: ok (${result.checks.length} checks, ${result.vectors.ran} vector cases, ${result.pairing.ran} pairing cases: ${result.checks.map((c) => c.name).join('; ')})`);
 } catch (error) {
   failure = String(error?.stack ?? error);
 } finally {

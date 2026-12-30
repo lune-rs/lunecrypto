@@ -2,8 +2,8 @@
 
 use lunecrypto_backend_rustcrypto::{
     Aes128Gcm, Aes256Gcm, Argon2id, Blake3, ChaCha20Poly1305, Ed25519, HkdfSha256, HmacSha256,
-    MlDsa65, MlDsa87, MlKem768, MlKem1024, Sha3_256, Sha256, Sha512, X25519, XChaCha20Poly1305,
-    XWing, XWingHkdfSha256ChaCha20Poly1305,
+    MlDsa65, MlDsa87, MlKem768, MlKem1024, MlKem1024HkdfSha384Aes256GcmPsk, Sha3_256, Sha256,
+    Sha512, X25519, XChaCha20Poly1305, XWing, XWingHkdfSha256ChaCha20Poly1305,
 };
 use lunecrypto_core::aead::{
     Aes128GcmKey, Aes256GcmKey, ChaCha20Poly1305Key, XChaCha20Poly1305Key,
@@ -120,5 +120,12 @@ fn argon2id() -> Result<(), String> {
 fn sealed_xwing_hkdf_sha256_chacha20poly1305() -> Result<(), String> {
     contract::sealed::<XWingHkdfSha256ChaCha20Poly1305>(|b| {
         XWingDecapsulationKey::from_bytes([b; 32])
+    })
+}
+
+#[test]
+fn psk_mlkem1024_hkdf_sha384_aes256gcm() -> Result<(), String> {
+    contract::hpke_psk::<MlKem1024HkdfSha384Aes256GcmPsk>(|b| {
+        MlKem1024DecapsulationKey::from_bytes([b; 64])
     })
 }

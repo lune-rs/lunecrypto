@@ -56,6 +56,10 @@ pub struct HpkeVector {
     pub sk_em: Option<Vec<u8>>,
     /// The sender's ephemeral public key encoding, where the file has one.
     pub pk_em: Option<Vec<u8>>,
+    /// The pre-shared key, in the PSK modes (1 and 3).
+    pub psk: Option<Vec<u8>>,
+    /// The pre-shared key's id, in the PSK modes (1 and 3).
+    pub psk_id: Option<Vec<u8>>,
     /// The receiver's secret key encoding.
     pub sk_rm: Vec<u8>,
     /// The receiver's public key encoding.
@@ -98,6 +102,8 @@ struct Raw {
     sk_em: Option<String>,
     #[serde(rename = "pkEm")]
     pk_em: Option<String>,
+    psk: Option<String>,
+    psk_id: Option<String>,
     #[serde(rename = "skRm")]
     sk_rm: String,
     #[serde(rename = "pkRm")]
@@ -162,6 +168,16 @@ pub fn hpke_vectors(json: &str) -> Result<Vec<HpkeVector>, String> {
                     .pk_em
                     .as_deref()
                     .map(|t| decode(&at("pkEm"), t))
+                    .transpose()?,
+                psk: case
+                    .psk
+                    .as_deref()
+                    .map(|t| decode(&at("psk"), t))
+                    .transpose()?,
+                psk_id: case
+                    .psk_id
+                    .as_deref()
+                    .map(|t| decode(&at("psk_id"), t))
                     .transpose()?,
                 sk_rm: decode(&at("skRm"), &case.sk_rm)?,
                 pk_rm: decode(&at("pkRm"), &case.pk_rm)?,

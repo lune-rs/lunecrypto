@@ -1,8 +1,9 @@
 /* Runs every case of a cross-language vector file through the C ABI: the primitives file
- * (D63), the session file (D78) and the MLS file (D97), with one op table for all three.
+ * (D63), the session file (D78), the MLS file (D97) and the pairing file, with one op table
+ * for all four.
  *
- *   vectors <path to cross_language_v1.txt, session_cross_language_v1.txt or
- *            mls_cross_language_v1.txt>
+ *   vectors <path to cross_language_v1.txt, session_cross_language_v1.txt,
+ *            mls_cross_language_v1.txt or pairing_cross_language_v1.txt>
  *
  * Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`. The runner fails
  * on an unknown op, a wrong token count, a mismatch, and when the number of cases it ran
@@ -1707,6 +1708,245 @@ done:
 }
 
 /* ---------------------------------------------------------------------------------------
+ * Pairing
+ * ------------------------------------------------------------------------------------- */
+
+typedef struct {
+    lc_aead_key_t send, receive;
+    lc_pairing_comparison_secret_t comparison;
+    lc_pairing_saved_key_t saved;
+} PairingKeys;
+
+static int pairing_read(const lc_pairing_confirmed_t *confirmed, PairingKeys *keys) {
+    int status = lc_pairing_confirmed_send_key(confirmed, &keys->send);
+    if (status == LC_OK) {
+        status = lc_pairing_confirmed_receive_key(confirmed, &keys->receive);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_confirmed_comparison_secret(confirmed, &keys->comparison);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_confirmed_saved_key(confirmed, &keys->saved);
+    }
+    return status;
+}
+
+/* The responder over a key seed: respond (or respond_reconnect), bind_transcript, the tag,
+ * confirm. Output: own tag, send key, receive key, comparison secret, saved key. The first
+ * failing call gives the status. */
+static int op_pairing_respond(Case *c) {
+    lc_kem_mlkem1024_decapsulation_key_t key;
+    lc_pairing_one_time_secret_t secret;
+    lc_pairing_saved_key_t saved;
+    lc_hash_sha512_digest_t hash;
+    lc_pairing_confirmation_tag_t tag;
+    PairingKeys keys;
+    lc_pairing_responder_t *responder = NULL;
+    lc_pairing_exchange_t *exchange = NULL;
+    lc_pairing_unconfirmed_t *unconfirmed = NULL;
+    lc_pairing_confirmed_t *confirmed = NULL;
+    uint8_t *message, *psk_id, *context, *peer_tag;
+    uint8_t out[32 + 32 + 32 + 32 + 48];
+    size_t message_len, psk_id_len, context_len, peer_tag_len, kind;
+    int status, rc;
+    memset(&secret, 0, sizeof secret);
+    memset(&saved, 0, sizeof saved);
+    if (want_args(c, 8) || arg_struct(c, 0, &key, sizeof key) || arg_size(c, 1, &kind) ||
+        arg_bytes(c, 2, &message, &message_len) || arg_bytes(c, 4, &psk_id, &psk_id_len) ||
+        arg_bytes(c, 5, &context, &context_len) || arg_struct(c, 6, &hash, sizeof hash) ||
+        arg_bytes(c, 7, &peer_tag, &peer_tag_len)) {
+        return 1;
+    }
+    if (kind == 1) {
+        if (arg_struct(c, 3, &secret, sizeof secret)) {
+            return 1;
+        }
+    } else if (kind == 2) {
+        if (arg_struct(c, 3, &saved, sizeof saved)) {
+            return 1;
+        }
+    } else {
+        return fail(c, "kind %zu", kind);
+    }
+    /* Only the secret of the line's kind was read; lc_wipe below covers both. */
+    memset(out, 0, sizeof out);
+    memset(&tag, 0, sizeof tag);
+    memset(&keys, 0, sizeof keys);
+    status = lc_pairing_responder_from_key(&key, &responder);
+    if (status == LC_OK) {
+        status = kind == 1
+                     ? lc_pairing_responder_respond(responder, message, message_len, &secret,
+                                                    psk_id, psk_id_len, context, context_len,
+                                                    &exchange)
+                     : lc_pairing_responder_respond_reconnect(responder, message, message_len,
+                                                              &saved, psk_id, psk_id_len,
+                                                              context, context_len, &exchange);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_exchange_bind_transcript(exchange, &hash, &unconfirmed);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_unconfirmed_confirmation_tag(unconfirmed, &tag);
+    }
+    if (status == LC_OK) {
+        status =
+            lc_pairing_unconfirmed_confirm(unconfirmed, peer_tag, peer_tag_len, &confirmed);
+    }
+    if (status == LC_OK) {
+        status = pairing_read(confirmed, &keys);
+    }
+    if (status == LC_OK) {
+        memcpy(out, tag.bytes, 32);
+        memcpy(out + 32, keys.send.bytes, 32);
+        memcpy(out + 64, keys.receive.bytes, 32);
+        memcpy(out + 96, keys.comparison.bytes, 32);
+        memcpy(out + 128, keys.saved.bytes, 48);
+    }
+    rc = check_bytes(c, status, out, status == LC_OK ? sizeof out : 0);
+    lc_pairing_responder_free(responder);
+    lc_pairing_exchange_free(exchange);
+    lc_pairing_unconfirmed_free(unconfirmed);
+    lc_pairing_confirmed_free(confirmed);
+    lc_wipe(&key, sizeof key);
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&saved, sizeof saved);
+    lc_wipe(&keys, sizeof keys);
+    lc_wipe(out, sizeof out);
+    return rc;
+}
+
+/* One exchange with a fresh responder: the first pairing with `secret`, or a reconnect with
+ * the two saved keys when `secret` is NULL. `flip_message` changes a bit of the message's
+ * last byte and `flip_tag` a bit of the responder's tag; either makes the initiator's confirm
+ * return LC_ERROR_REJECTED, which is then the success of this call. */
+static int rt_pairing_exchange(Case *c, const lc_pairing_one_time_secret_t *secret,
+                               const lc_pairing_saved_key_t *mine,
+                               const lc_pairing_saved_key_t *theirs, const uint8_t *psk_id,
+                               size_t psk_id_len, const uint8_t *context, size_t context_len,
+                               bool flip_message, bool flip_tag, PairingKeys *initiator_keys,
+                               PairingKeys *responder_keys) {
+    lc_pairing_public_key_t public_key;
+    lc_hash_sha512_digest_t hash;
+    lc_pairing_confirmation_tag_t initiator_tag, responder_tag;
+    lc_pairing_responder_t *responder = NULL;
+    lc_pairing_exchange_t *a = NULL, *b = NULL;
+    lc_pairing_unconfirmed_t *ua = NULL, *ub = NULL;
+    lc_pairing_confirmed_t *ca = NULL, *cb = NULL;
+    uint8_t message[LC_PAIRING_MESSAGE_LEN];
+    size_t len = sizeof message;
+    bool changed = flip_message || flip_tag;
+    int rc = 1;
+    if (need_ok(c, lc_pairing_responder_generate(&responder), "responder generate") ||
+        need_ok(c, lc_pairing_responder_public_key(responder, &public_key), "public key") ||
+        need_ok(c,
+                secret != NULL
+                    ? lc_pairing_initiate(&public_key, secret, psk_id, psk_id_len, context,
+                                          context_len, &a, message, &len)
+                    : lc_pairing_initiate_reconnect(&public_key, mine, psk_id, psk_id_len,
+                                                    context, context_len, &a, message, &len),
+                "initiate")) {
+        goto done;
+    }
+    if (len != sizeof message) {
+        fail(c, "the message is %zu bytes", len);
+        goto done;
+    }
+    if (flip_message) {
+        message[len - 1] ^= 1;
+    }
+    if (need_ok(c,
+                secret != NULL
+                    ? lc_pairing_responder_respond(responder, message, len, secret, psk_id,
+                                                   psk_id_len, context, context_len, &b)
+                    : lc_pairing_responder_respond_reconnect(responder, message, len, theirs,
+                                                             psk_id, psk_id_len, context,
+                                                             context_len, &b),
+                "respond") ||
+        need_ok(c, lc_hash_sha512_digest(message, len, &hash), "transcript hash") ||
+        need_ok(c, lc_pairing_exchange_bind_transcript(a, &hash, &ua), "bind initiator") ||
+        need_ok(c, lc_pairing_exchange_bind_transcript(b, &hash, &ub), "bind responder") ||
+        need_ok(c, lc_pairing_unconfirmed_confirmation_tag(ua, &initiator_tag), "tag") ||
+        need_ok(c, lc_pairing_unconfirmed_confirmation_tag(ub, &responder_tag), "tag")) {
+        goto done;
+    }
+    if (flip_tag) {
+        responder_tag.bytes[0] ^= 1;
+    }
+    if (need_status(c,
+                    lc_pairing_unconfirmed_confirm(ua, responder_tag.bytes,
+                                                   sizeof responder_tag.bytes, &ca),
+                    changed ? LC_ERROR_REJECTED : LC_OK, "confirm initiator")) {
+        goto done;
+    }
+    if (!changed &&
+        (need_ok(c,
+                 lc_pairing_unconfirmed_confirm(ub, initiator_tag.bytes,
+                                                sizeof initiator_tag.bytes, &cb),
+                 "confirm responder") ||
+         need_ok(c, pairing_read(ca, initiator_keys), "read initiator") ||
+         need_ok(c, pairing_read(cb, responder_keys), "read responder"))) {
+        goto done;
+    }
+    if (!changed &&
+        (memcmp(&initiator_keys->send, &responder_keys->receive, sizeof initiator_keys->send) ||
+         memcmp(&initiator_keys->receive, &responder_keys->send,
+                sizeof initiator_keys->receive) ||
+         memcmp(&initiator_keys->comparison, &responder_keys->comparison,
+                sizeof initiator_keys->comparison) ||
+         memcmp(&initiator_keys->saved, &responder_keys->saved,
+                sizeof initiator_keys->saved))) {
+        fail(c, "the two sides differ");
+        goto done;
+    }
+    rc = 0;
+done:
+    lc_pairing_responder_free(responder);
+    lc_pairing_exchange_free(a);
+    lc_pairing_exchange_free(b);
+    lc_pairing_unconfirmed_free(ua);
+    lc_pairing_unconfirmed_free(ub);
+    lc_pairing_confirmed_free(ca);
+    lc_pairing_confirmed_free(cb);
+    return rc;
+}
+
+static int op_rt_pairing(Case *c) {
+    lc_pairing_one_time_secret_t secret;
+    PairingKeys first_i, first_r, next_i, next_r;
+    uint8_t *psk_id, *context;
+    size_t psk_id_len, context_len;
+    int rc = 1;
+    memset(&first_i, 0, sizeof first_i);
+    memset(&first_r, 0, sizeof first_r);
+    memset(&next_i, 0, sizeof next_i);
+    memset(&next_r, 0, sizeof next_r);
+    if (strcmp(c->expect, "OK") != 0) {
+        return fail(c, "a round trip expects OK, not %s", c->expect);
+    }
+    if (want_args(c, 2) || arg_bytes(c, 0, &psk_id, &psk_id_len) ||
+        arg_bytes(c, 1, &context, &context_len) ||
+        need_ok(c, lc_pairing_generate_one_time_secret(&secret), "generate secret")) {
+        return 1;
+    }
+    if (rt_pairing_exchange(c, &secret, NULL, NULL, psk_id, psk_id_len, context, context_len,
+                            false, false, &first_i, &first_r) == 0 &&
+        rt_pairing_exchange(c, NULL, &first_i.saved, &first_r.saved, psk_id, psk_id_len, context,
+                            context_len, false, false, &next_i, &next_r) == 0 &&
+        rt_pairing_exchange(c, &secret, NULL, NULL, psk_id, psk_id_len, context, context_len,
+                            true, false, &next_i, &next_r) == 0 &&
+        rt_pairing_exchange(c, &secret, NULL, NULL, psk_id, psk_id_len, context, context_len,
+                            false, true, &next_i, &next_r) == 0) {
+        rc = 0;
+    }
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&first_i, sizeof first_i);
+    lc_wipe(&first_r, sizeof first_r);
+    lc_wipe(&next_i, sizeof next_i);
+    lc_wipe(&next_r, sizeof next_r);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------------------
  * The table and the driver
  * ------------------------------------------------------------------------------------- */
 
@@ -1748,6 +1988,7 @@ static const OpEntry OPS[] = {
     OP(session_message_session_id), OP(session_account_accept), OP(session_decrypt),
     OP(rt_session),
     OP(mls_member_fingerprint), OP(mls_key_package_info), OP(mls_group_process), OP(rt_mls),
+    OP(pairing_respond), OP(rt_pairing),
 };
 
 /* Splits a line in place into the case's tokens. Returns 1 (and reports) when it has fewer

@@ -35,7 +35,7 @@ and uses it correctly.
 > format are stable: later 1.x versions only add, and a break needs a new major version. Minimum
 > Rust version raises are minor releases. [v1.0.0](https://github.com/lune-rs/lunecrypto/releases/tag/v1.0.0)
 > ships static C libraries and the JavaScript package; nothing is on crates.io, the Go proxy or npm.
-> Several of the wrapped crates have **no independent audit**, and the session and MLS
+> Several of the wrapped crates have **no independent audit**, and the session, MLS and pairing
 > layers add unaudited glue. [The security page](docs/guide/security.md) lists every dependency
 > and its audit status, with sources. Read it before you rely on this library.
 
@@ -50,6 +50,7 @@ and uses it correctly.
 | 🧬 **Send a shared secret** (`kem`) | X-Wing (X25519 + ML-KEM-768 hybrid) | ML-KEM-768, ML-KEM-1024 |
 | 📨 **Encrypt to a public key** (`sealed`) | HPKE (RFC 9180) with X-Wing, in a versioned box | |
 | 🤝 **Agree a key** (`kex`) | HPKE secret export with X-Wing and a caller context | raw X25519 |
+| 📱 **Pair two devices** (`pairing`, newer than v1.0.0) | HPKE PSK mode with ML-KEM-1024 over a shared 48-byte secret, with key confirmation | |
 | 💬 **1:1 sessions** (`session`, feature `session`) | PQXDH (Signal, revision 3) into vodozemac's Double Ratchet | |
 | 👥 **Groups** (`mls`, feature `mls`) | MLS (RFC 9420) over openmls, our own crypto provider | |
 
@@ -59,14 +60,16 @@ and uses it correctly.
   task and no algorithm menu. Every decryption or verification failure is the same opaque
   `Error::Rejected`. Nothing tells a padding failure from a bad tag.
 - ⚛️ **Post-quantum by default.** Signatures, key encapsulation, sealed boxes and key agreement
-  resist a future quantum computer, and the key exchanges are hybrids, so a classical primitive
-  has to break too. 1:1 sessions are post-quantum for the key agreement only: their identities,
+  resist a future quantum computer. Key encapsulation, sealed boxes and `kex` are hybrids, so a
+  classical primitive has to break too; `pairing` is ML-KEM-1024 alone, with the shared secret
+  mixed into the keys. 1:1 sessions are post-quantum for the key agreement only: their identities,
   signatures and the ratchet after the first message are classical. MLS groups use classical
   suites. The security page says why.
 - 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
   hpke, vodozemac, openmls). Our own compositions are the PQXDH key agreement in
-  `lunecrypto-session` (a scoped exception) and the glue over openmls in `lunecrypto-mls`; both
-  are unaudited, and the security page says so. Each vendor crate is named in exactly one crate
+  `lunecrypto-session` and the key splitting and confirmation tags of `pairing` (both scoped
+  exceptions), and the glue over openmls in `lunecrypto-mls`; all are unaudited, and the security
+  page says so. Each vendor crate is named in exactly one crate
   and module, and a boundary check fails the build if that slips.
 - 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop inside the library, print as
   `[redacted]` and are compared in constant time. What a binding hands back is yours to wipe
@@ -76,8 +79,9 @@ and uses it correctly.
   vendored unmodified, and every trait has a contract suite that every backend and binding must
   pass. Wire formats have frozen golden files. Independent references in Python and Go reproduce
   the AEAD box, kex and MLS fingerprint goldens byte for byte, and open and cross-produce the
-  sealed box and session goldens; the recorded session ratchet and MLS fixtures are checked by
-  decrypting or importing them.
+  sealed box and session goldens; references in Go and JavaScript (hpke-js) recompute every value
+  of the pairing goldens; the recorded session ratchet and MLS fixtures are checked by decrypting
+  or importing them.
 - 🌐 **Everywhere Rust goes.** The core builds `no_std` for `wasm32`. The npm package runs in Node
   and in the browser, and the C library is checked for iOS and Android.
 - 🤖 **Docs an agent can follow.** [`llms.txt`](llms.txt) indexes every task. Each public item has
@@ -141,13 +145,14 @@ lc_aead_key_t key;                           /* C: bindings/c/include/lunecrypto
 int32_t rc = lc_aead_generate_key(&key);     /* 0 = ok, else the Error code */
 ```
 
-[`examples/`](examples/) has a complete, runnable program for each of the 22 tasks in Rust, C, Go
+[`examples/`](examples/) has a complete, runnable program for each of the 23 tasks in Rust, C, Go
 and TypeScript (injecting randomness for tests is Rust only), and the gate runs every one.
 
 ## 📥 Get it
 
 The [v1.0.0 release](https://github.com/lune-rs/lunecrypto/releases/tag/v1.0.0) is built from the
 tag by [the release workflow](.github/workflows/release.yml); its notes say how to use each file.
+`pairing` is newer than v1.0.0 and is in no release yet: build it from `main`.
 
 - **C:** a **static** library and `include/lunecrypto.h` for Linux x86_64 and aarch64 (glibc), macOS
   on Apple silicon and Windows x86_64 (MSVC). `LINK.txt` in each archive lists the extra libraries
@@ -205,7 +210,7 @@ changed: later versions only add.
 | ✅ [Rules](docs/guide/rules.md) | The short do and never list for code that uses lunecrypto. |
 | 🧭 [Which function do I use](docs/guide/choose.md) | One section per task, with the functions in every language and an example. |
 | ⚠️ [Errors](docs/guide/errors.md) | Every error code and what it means. |
-| 📐 [Wire formats](docs/guide/formats.md) | The box layouts, the suite registry and the session and MLS envelopes. |
+| 📐 [Wire formats](docs/guide/formats.md) | The box layouts, the suite registry, the pairing message and the session and MLS envelopes. |
 | 🛡️ [Security](docs/guide/security.md) | Every dependency and its audit status, the mitigations, and the scoped exceptions. |
 | 🔌 [Using lunecrypto from your project](docs/guide/bindings.md) | Setting up a Rust `Cargo.toml`, or building and linking C, Go and JavaScript: layout, naming, the buffer protocol, handles and what is wiped. |
 

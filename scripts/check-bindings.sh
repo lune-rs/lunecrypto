@@ -2,7 +2,7 @@
 # The bindings gate (D65): builds the C ABI static library and the wasm package, then runs
 # each language's tests, then checks the mobile targets. Run from anywhere; sections run in
 # this order:
-#   scripts/check-bindings.sh [build|ffi|go|js|browser|mobile]...   (no argument = all)
+#   scripts/check-bindings.sh [build|ffi|go|js|js-reduced|browser|mobile]...   (no argument = all)
 #   scripts/check-bindings.sh libs   (prints the link flags of the static library and exits;
 #                                      `cargo xtask examples` links its C examples with them)
 # `build` always rebuilds the artefacts (cargo is incremental, so an unchanged tree costs
@@ -114,6 +114,15 @@ section_ffi() {
     cbindgen --config crates/lunecrypto-ffi/cbindgen.toml --crate lunecrypto-ffi --output "$header" --verify
     echo "== ffi: cargo test -p lunecrypto-ffi"
     cargo test -p lunecrypto-ffi
+    echo "== ffi: consumed pairing handles keep no secret (release: a debug build does not show it)"
+    local wipe
+    if ! wipe="$(cargo test -p lunecrypto-ffi --release --lib pairing_wipe)"; then
+        printf '%s\n' "$wipe" >&2
+        die "the pairing_wipe test failed"
+    fi
+    printf '%s\n' "$wipe"
+    # A filter that matches no test exits 0, so the count is checked too.
+    grep -q '^test result: ok\. 1 passed;' <<<"$wipe" || die "the pairing_wipe filter did not run exactly one test"
     echo "== ffi: C and C++ suites"
     local lib libs tmp
     lib="$(target_dir)/release/liblunecrypto_ffi.a"
@@ -129,12 +138,13 @@ section_ffi() {
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Ibindings/c/include bindings/c/tests/cpp_smoke.cpp "$lib" "${libs[@]}" -o "$tmp/cpp_smoke"
     "$tmp/abi"
     "$tmp/cpp_smoke"
-    # The primitives file (D63), the session file (D78) and the MLS file (D97), each with the
-    # op its instrument checks start from.
+    # The primitives file (D63), the session file (D78), the MLS file (D97) and the pairing
+    # file, each with the op its instrument checks start from.
     local vectors op lines ran
     for vectors in crates/lunecrypto-testkit/goldens/cross_language_v1.txt:hash_sha256_digest \
         crates/lunecrypto-testkit/goldens/session_cross_language_v1.txt:session_message_session_id \
-        crates/lunecrypto-testkit/goldens/mls_cross_language_v1.txt:mls_member_fingerprint; do
+        crates/lunecrypto-testkit/goldens/mls_cross_language_v1.txt:mls_member_fingerprint \
+        crates/lunecrypto-testkit/goldens/pairing_cross_language_v1.txt:pairing_respond; do
         op="${vectors##*:}"
         vectors="${vectors%:*}"
         lines="$(grep -vc '^#' "$vectors")"
@@ -189,6 +199,42 @@ section_js() {
     (cd bindings/js && node --test test/*.test.mjs)
 }
 
+# The crate names in the dependency tree of the wasm package; extra arguments go to cargo.
+wasm_tree() {
+    cargo tree -p lunecrypto-wasm --target wasm32-unknown-unknown -e normal,build --prefix none "$@" \
+        | awk '{print $1}'
+}
+
+# The wasm package without its `session` and `mls` features. It builds into a temp directory
+# of its own, so bindings/js/dist and the shared target directory keep the default build. The
+# body is a subshell, so the EXIT trap removes the directory also when a check fails.
+section_js_reduced() (
+    check_rust
+    check_wasm_bindgen
+    check_node
+    echo "== js-reduced: the reduced dependency tree has no session or MLS crate"
+    local full reduced crate tmp
+    full="$(wasm_tree)"
+    reduced="$(wasm_tree --no-default-features)"
+    for crate in serde_json openmls openmls_traits vodozemac; do
+        # The default tree first: a search that cannot find the crate there proves nothing.
+        grep -qx "$crate" <<<"$full" || die "$crate is not in the default tree of lunecrypto-wasm"
+        if grep -qx "$crate" <<<"$reduced"; then
+            die "$crate is in the reduced tree of lunecrypto-wasm"
+        fi
+    done
+    echo "== js-reduced: wasm32 release build without default features, and its Node test"
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" EXIT
+    cargo build -p lunecrypto-wasm --release --target wasm32-unknown-unknown --no-default-features \
+        --target-dir "$tmp/target"
+    wasm-bindgen --target nodejs --out-dir "$tmp/node" --out-name lunecrypto_wasm \
+        "$tmp/target/wasm32-unknown-unknown/release/lunecrypto_wasm.wasm"
+    printf '{ "type": "commonjs" }\n' > "$tmp/node/package.json"
+    (cd bindings/js && node test/reduced.mjs "$tmp/node")
+)
+
 section_mobile() {
     check_rust
     # D66: a staticlib needs no linker, so `cargo check` covers core, backend, facade and the
@@ -217,27 +263,28 @@ fi
 
 BUILT=0
 sections=("$@")
-[ ${#sections[@]} -gt 0 ] || sections=(build ffi go js browser mobile)
+[ ${#sections[@]} -gt 0 ] || sections=(build ffi go js js-reduced browser mobile)
 
 for s in "${sections[@]}"; do
     case "$s" in
-        build|ffi|go|js|browser|mobile) ;;
-        *) die "unknown section '$s' (build|ffi|go|js|browser|mobile)" ;;
+        build|ffi|go|js|js-reduced|browser|mobile) ;;
+        *) die "unknown section '$s' (build|ffi|go|js|js-reduced|browser|mobile)" ;;
     esac
 done
 
 # Put the sections in canonical order and make sure `build` runs first when anything
 # consumes an artefact.
 ordered=()
-for s in build ffi go js browser mobile; do
+for s in build ffi go js js-reduced browser mobile; do
     for w in "${sections[@]}"; do
         if [ "$w" = "$s" ]; then ordered+=("$s"); break; fi
     done
 done
-# `mobile` only runs `cargo check`; every other section consumes a built artefact.
+# `mobile` only runs `cargo check` and `js-reduced` builds its own artefact; every other
+# section consumes a built artefact.
 needs_build=0
 for s in "${ordered[@]}"; do
-    [ "$s" = mobile ] || needs_build=1
+    [ "$s" = mobile ] || [ "$s" = js-reduced ] || needs_build=1
 done
 if [ "$needs_build" = 1 ] && [ "${ordered[0]}" != "build" ]; then
     ordered=(build "${ordered[@]}")
@@ -245,6 +292,6 @@ fi
 
 for s in "${ordered[@]}"; do
     if [ "$s" = build ] && [ "$BUILT" = 1 ]; then continue; fi
-    "section_$s"
+    "section_${s//-/_}"
 done
 echo "check-bindings: ok (${ordered[*]})"

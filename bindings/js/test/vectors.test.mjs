@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import init, * as lc from 'lunecrypto';
 
-import { caseLines, isMlsOp, isSessionOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
+import { caseLines, isMlsOp, isPairingOp, isSessionOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
 
 await init();
 
@@ -28,7 +28,7 @@ test('every case of the vector file passes, and every case ran', () => {
 });
 
 test('every op of the file has a handler and every handler has a case', () => {
-  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op) && !isMlsOp(op));
+  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op) && !isMlsOp(op) && !isPairingOp(op));
   const seen = new Set(lines.map((line) => line.split(' ', 1)[0]));
   assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
   assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
@@ -175,4 +175,64 @@ test('the runner refuses a corrupted expectation of each kind of MLS op', () => 
   const tokens = refused.split(' ');
   tokens[tokens.length - 1] = '00';
   assert.throws(() => runLine(ops, tokens.join(' ')), undefined, 'a refused message was accepted as a success');
+});
+
+// ---------------------------------------------------------------------------------------
+// The pairing vector file
+// ---------------------------------------------------------------------------------------
+
+const pairingFile = new URL('../../../crates/lunecrypto-testkit/goldens/pairing_cross_language_v1.txt', import.meta.url);
+const pairingText = readFileSync(pairingFile, 'utf8');
+const pairingLines = caseLines(pairingText);
+
+test('every case of the pairing vector file passes, and every case ran', () => {
+  assert.ok(pairingLines.length > 0);
+  const { ran, total, failures } = runVectors(lc, pairingText);
+  assert.deepEqual(failures, []);
+  assert.equal(total, pairingLines.length);
+  assert.equal(ran, pairingLines.length);
+  console.log(`pairing cases: ${ran}`);
+});
+
+test('every op of the pairing file has a handler and every pairing handler has a case', () => {
+  const ops = Object.keys(operations(lc)).filter(isPairingOp);
+  const seen = new Set(pairingLines.map((line) => line.split(' ', 1)[0]));
+  assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
+  assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
+  assert.equal(ops.length, 2);
+  // No other file has a pairing op and the pairing file has no other op.
+  for (const other of [lines, sessionLines, mlsLines]) {
+    assert.deepEqual(other.filter((line) => isPairingOp(line.split(' ', 1)[0])), []);
+  }
+  assert.deepEqual(pairingLines.filter((line) => !isPairingOp(line.split(' ', 1)[0])), []);
+});
+
+test('the runner refuses a corrupted expectation of each kind of pairing op', () => {
+  const ops = operations(lc);
+  for (const prefix of ['pairing_respond ', 'rt_pairing ']) {
+    const good = pairingLines.find((l) => l.startsWith(prefix) && !/ ERR:\d+$/.test(l));
+    assert.ok(good, prefix);
+    runLine(ops, good);
+    const tokens = good.split(' ');
+    const withLast = (last) => [...tokens.slice(0, -1), last].join(' ');
+    if (prefix === 'rt_pairing ') {
+      assert.throws(() => runLine(ops, withLast('ERR:1')), undefined, `${prefix}: a round trip was accepted as an error`);
+    } else {
+      assert.throws(() => runLine(ops, withLast('aa')), undefined, `${prefix}: a wrong expectation was accepted`);
+      assert.throws(() => runLine(ops, withLast('ERR:1')), undefined, `${prefix}: a success was accepted as an error`);
+    }
+    assert.throws(() => runLine(ops, good.replace(prefix.trim(), `${prefix.trim()}x`)), undefined, `${prefix}: an unknown op was accepted`);
+    assert.throws(() => runLine(ops, prefix.trim()), undefined, `${prefix}: a short line was accepted`);
+    assert.throws(() => runLine(ops, [...tokens.slice(0, -1), '00', tokens.at(-1)].join(' ')), undefined, `${prefix}: an extra argument was accepted`);
+  }
+  for (const code of ['ERR:1', 'ERR:3']) {
+    const refused = pairingLines.find((l) => l.startsWith('pairing_respond ') && l.endsWith(` ${code}`));
+    assert.ok(refused, code);
+    const tokens = refused.split(' ');
+    const other = code === 'ERR:1' ? 'ERR:3' : 'ERR:1';
+    for (const last of ['aa', other]) {
+      tokens[tokens.length - 1] = last;
+      assert.throws(() => runLine(ops, tokens.join(' ')), undefined, `a ${code} line was accepted as ${last}`);
+    }
+  }
 });

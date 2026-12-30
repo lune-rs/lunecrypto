@@ -25,12 +25,15 @@ pub mod kem;
 pub mod kex;
 pub mod mac;
 pub mod mls;
+pub mod pairing;
 pub mod password;
 pub mod sealed;
 pub mod session;
 pub mod sign;
 pub mod types;
 
+#[cfg(test)]
+mod pairing_wipe;
 #[cfg(test)]
 mod tests;
 

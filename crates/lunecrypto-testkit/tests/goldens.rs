@@ -1897,3 +1897,256 @@ mod mls {
         Ok(())
     }
 }
+
+// ---- Pairing message v1 ------------------------------------------------------------------
+
+mod pairing_goldens {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    use lunecrypto::{Error, pairing};
+    use lunecrypto_testkit::goldens::{self, PairingCase, PairingFile};
+    use serde::Deserialize;
+
+    use super::{TestResult, bytes};
+
+    fn load() -> Result<(String, PairingFile), String> {
+        let path = goldens::pairing_path();
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = serde_json::from_str(&text).map_err(|e| format!("pairing goldens: {e}"))?;
+        Ok((text, file))
+    }
+
+    /// What a reference writes: the goldens it recomputed and exchanges of its own.
+    #[derive(Deserialize)]
+    struct Reference {
+        format: String,
+        verified: Vec<PairingCase>,
+        exchanges: Vec<PairingCase>,
+    }
+
+    fn load_reference(name: &str) -> Result<Reference, String> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("reference")
+            .join(name);
+        serde_json::from_str(
+            &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )
+        .map_err(|e| format!("{name}: {e}"))
+    }
+
+    fn hash(case: &PairingCase) -> Result<[u8; 64], String> {
+        <[u8; 64]>::try_from(bytes("transcript_hash", &case.transcript_hash)?)
+            .map_err(|_| format!("{}: the transcript hash is not 64 bytes", case.id))
+    }
+
+    /// The responder's side of `case` for `message`, up to the confirmed keys.
+    fn respond(
+        case: &PairingCase,
+        message: &[u8],
+    ) -> Result<Result<([u8; 32], pairing::Confirmed), Error>, String> {
+        let key = lunecrypto::kem::mlkem1024::DecapsulationKey::try_from_slice(&bytes(
+            "responder_key_seed",
+            &case.responder_key_seed,
+        )?)
+        .map_err(|e| e.to_string())?;
+        let responder = pairing::Responder::from_key(key);
+        assert_eq!(
+            hex::encode(responder.public_key().as_bytes()),
+            case.public_key,
+            "{}: public key",
+            case.id
+        );
+        let psk = bytes("psk", &case.psk)?;
+        let psk_id = bytes("psk_id", &case.psk_id)?;
+        let context = bytes("context", &case.context)?;
+        let exchange = match case.kind {
+            1 => {
+                let secret =
+                    pairing::OneTimeSecret::try_from_slice(&psk).map_err(|e| e.to_string())?;
+                responder.respond(message, &secret, &psk_id, &context)
+            }
+            2 => {
+                let saved = pairing::SavedKey::try_from_slice(&psk).map_err(|e| e.to_string())?;
+                responder.respond_reconnect(message, &saved, &psk_id, &context)
+            }
+            other => return Err(format!("{}: kind {other}", case.id)),
+        };
+        let hash = hash(case)?;
+        let peer_tag = bytes("initiator_tag", &case.initiator_tag)?;
+        Ok(exchange
+            .and_then(|exchange| exchange.bind_transcript(&hash))
+            .and_then(|unconfirmed| {
+                let own = unconfirmed.confirmation_tag();
+                unconfirmed
+                    .confirm(&peer_tag)
+                    .map(|confirmed| (own, confirmed))
+            }))
+    }
+
+    /// The library, as the responder, accepts `case` and derives every value in it.
+    fn accepts(case: &PairingCase) -> TestResult {
+        let message = bytes("message", &case.message)?;
+        let (own_tag, confirmed) =
+            respond(case, &message)?.map_err(|e| format!("{}: {e}", case.id))?;
+        let got = [
+            hex::encode(own_tag),
+            hex::encode(confirmed.receive_key().expose_secret()),
+            hex::encode(confirmed.send_key().expose_secret()),
+            hex::encode(confirmed.comparison_secret().expose_secret()),
+            hex::encode(confirmed.saved_key().expose_secret()),
+        ];
+        let want = [
+            &case.responder_tag,
+            &case.initiator_key,
+            &case.responder_key,
+            &case.comparison_secret,
+            &case.saved_key,
+        ];
+        assert_eq!(got.iter().collect::<Vec<_>>(), want, "{}", case.id);
+        Ok(())
+    }
+
+    #[test]
+    fn the_pairing_file_is_what_the_library_writes() -> TestResult {
+        let (text, file) = load()?;
+        let regenerated = goldens::generate_pairing().map_err(|e| e.to_string())?;
+        assert!(
+            regenerated == file,
+            "the library no longer produces the pairing goldens (a format change, hard rule 9)"
+        );
+        assert!(
+            goldens::pairing_to_text(&regenerated)? == text,
+            "the pairing file text is not what write-goldens writes"
+        );
+        assert_eq!(file.format, "pairing_v1");
+        Ok(())
+    }
+
+    #[test]
+    fn the_pairing_goldens_cover_both_kinds_and_the_reuse_of_a_saved_key() -> TestResult {
+        let (_, file) = load()?;
+        let cases = &file.cases;
+        assert!(cases.len() >= 6, "only {} cases", cases.len());
+        let ids: BTreeSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.len(), cases.len(), "a case id appears twice");
+        let kinds: BTreeSet<u8> = cases.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, BTreeSet::from([1, 2]));
+        for len in [1, 255] {
+            assert!(
+                cases.iter().any(|c| c.psk_id.len() == 2 * len),
+                "no psk_id of {len} bytes"
+            );
+        }
+        assert!(
+            cases.iter().any(|c| c.context.is_empty()),
+            "no empty context"
+        );
+        assert!(
+            cases.iter().any(|c| c.context.len() >= 2 * 1000),
+            "no long context"
+        );
+        // Two reconnects use one earlier case's saved key; their keys and outputs differ.
+        let shared = cases.iter().enumerate().any(|(index, earlier)| {
+            let later: Vec<&PairingCase> = cases
+                .iter()
+                .skip(index + 1)
+                .filter(|c| c.kind == 2 && c.psk == earlier.saved_key)
+                .collect();
+            later.len() >= 2
+                && later.iter().enumerate().all(|(i, a)| {
+                    later.iter().skip(i + 1).all(|b| {
+                        a.responder_key_seed != b.responder_key_seed
+                            && a.message != b.message
+                            && a.initiator_key != b.initiator_key
+                            && a.responder_key != b.responder_key
+                            && a.initiator_tag != b.initiator_tag
+                            && a.responder_tag != b.responder_tag
+                            && a.comparison_secret != b.comparison_secret
+                            && a.saved_key != b.saved_key
+                    })
+                })
+        });
+        assert!(shared, "no saved key is used by two reconnects");
+        Ok(())
+    }
+
+    #[test]
+    fn every_pairing_golden_is_accepted_and_a_changed_message_is_refused() -> TestResult {
+        let (_, file) = load()?;
+        for case in &file.cases {
+            accepts(case)?;
+            let message = bytes("message", &case.message)?;
+            assert_eq!(message.len(), 1572, "{}", case.id);
+            for index in [0, 1, 2, 3, 4, message.len() / 2, message.len() - 1] {
+                let mut changed = message.clone();
+                if let Some(byte) = changed.get_mut(index) {
+                    *byte ^= 1;
+                }
+                assert_eq!(
+                    respond(case, &changed)?.map(|_| ()),
+                    Err(Error::Rejected),
+                    "{}: byte {index} changed",
+                    case.id
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The goldens a reference recomputed are the goldens in the file, in order, value for
+    /// value; a golden it did not verify fails here.
+    fn verified_exactly_the_goldens(name: &str) -> TestResult {
+        let reference = load_reference(name)?;
+        assert_eq!(reference.format, "pairing_v1", "{name}");
+        let (_, file) = load()?;
+        assert!(!file.cases.is_empty());
+        assert!(
+            reference.verified == file.cases,
+            "{name} verified different values than the goldens file holds"
+        );
+        Ok(())
+    }
+
+    /// The library, as the responder, accepts every exchange a reference made itself.
+    fn accepts_the_exchanges_of(name: &str) -> TestResult {
+        let reference = load_reference(name)?;
+        let (_, file) = load()?;
+        let kinds: BTreeSet<u8> = reference.exchanges.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds,
+            BTreeSet::from([1, 2]),
+            "{name}: one exchange per kind"
+        );
+        for case in &reference.exchanges {
+            assert!(
+                file.cases.iter().all(|g| g.message != case.message),
+                "{name}: {} copies a golden",
+                case.id
+            );
+            accepts(case)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn go_verified_exactly_the_pairing_goldens() -> TestResult {
+        verified_exactly_the_goldens("pairing_v1.out.json")
+    }
+
+    #[test]
+    fn hpke_js_verified_exactly_the_pairing_goldens() -> TestResult {
+        verified_exactly_the_goldens("pairing_v1_hpkejs.out.json")
+    }
+
+    #[test]
+    fn the_library_accepts_the_pairings_go_made() -> TestResult {
+        accepts_the_exchanges_of("pairing_v1.out.json")
+    }
+
+    #[test]
+    fn the_library_accepts_the_pairings_hpke_js_made() -> TestResult {
+        accepts_the_exchanges_of("pairing_v1_hpkejs.out.json")
+    }
+}
