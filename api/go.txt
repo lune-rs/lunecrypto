@@ -244,6 +244,61 @@ lunecrypto/go/mls type Processed struct field Sender Member
 lunecrypto/go/mls type ProcessedKind uint8
 lunecrypto/go/mls type Suite uint16
 lunecrypto/go/mls type TrustedKeyPackage struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing const ComparisonSecretLen = ffi.PairingComparisonSecretLen
+lunecrypto/go/pairing const ConfirmationTagLen = ffi.PairingConfirmationTagLen
+lunecrypto/go/pairing const MessageLen = ffi.PairingMessageLen
+lunecrypto/go/pairing const OneTimeSecretLen = ffi.PairingOneTimeSecretLen
+lunecrypto/go/pairing const PublicKeyLen = ffi.PairingPublicKeyLen // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing const SavedKeyLen = ffi.PairingSavedKeyLen // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing func GenerateOneTimeSecret() (*OneTimeSecret, error)
+lunecrypto/go/pairing func GenerateResponder() (*Responder, error)
+lunecrypto/go/pairing func Initiate(peer *PublicKey, secret *OneTimeSecret, pskID, context []byte) (*Exchange, []byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing func InitiateReconnect(peer *PublicKey, saved *SavedKey, pskID, context []byte) (*Exchange, []byte, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing func OneTimeSecretFromBytes(b []byte) (*OneTimeSecret, error)
+lunecrypto/go/pairing func ResponderFromKey(key *mlkem1024.DecapsulationKey) (*Responder, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing func SavedKeyFromBytes(b []byte) (*SavedKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*ComparisonSecret) Bytes() []byte
+lunecrypto/go/pairing method (*ComparisonSecret) Wipe()
+lunecrypto/go/pairing method (*Confirmed) Close()
+lunecrypto/go/pairing method (*Confirmed) ComparisonSecret() (*ComparisonSecret, error)
+lunecrypto/go/pairing method (*Confirmed) GoString() string
+lunecrypto/go/pairing method (*Confirmed) ReceiveKey() (*aead.Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*Confirmed) SavedKey() (*SavedKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*Confirmed) SendKey() (*aead.Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*Confirmed) String() string
+lunecrypto/go/pairing method (*Exchange) BindTranscript(transcriptHash [64]byte) (*Unconfirmed, error)
+lunecrypto/go/pairing method (*Exchange) Close()
+lunecrypto/go/pairing method (*Exchange) GoString() string
+lunecrypto/go/pairing method (*Exchange) String() string
+lunecrypto/go/pairing method (*OneTimeSecret) Bytes() []byte
+lunecrypto/go/pairing method (*OneTimeSecret) Wipe()
+lunecrypto/go/pairing method (*Responder) Close()
+lunecrypto/go/pairing method (*Responder) GoString() string
+lunecrypto/go/pairing method (*Responder) PublicKey() (*PublicKey, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*Responder) Respond(message []byte, secret *OneTimeSecret, pskID, context []byte) (*Exchange, error)
+lunecrypto/go/pairing method (*Responder) RespondReconnect(message []byte, saved *SavedKey, pskID, context []byte) (*Exchange, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*Responder) String() string
+lunecrypto/go/pairing method (*SavedKey) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*SavedKey) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (*Unconfirmed) Close()
+lunecrypto/go/pairing method (*Unconfirmed) Confirm(peerTag []byte) (*Confirmed, error)
+lunecrypto/go/pairing method (*Unconfirmed) ConfirmationTag() ([32]byte, error)
+lunecrypto/go/pairing method (*Unconfirmed) GoString() string
+lunecrypto/go/pairing method (*Unconfirmed) String() string
+lunecrypto/go/pairing method (ComparisonSecret) GoString() string
+lunecrypto/go/pairing method (ComparisonSecret) String() string
+lunecrypto/go/pairing method (OneTimeSecret) GoString() string
+lunecrypto/go/pairing method (OneTimeSecret) String() string
+lunecrypto/go/pairing method (SavedKey) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing method (SavedKey) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing type ComparisonSecret struct
+lunecrypto/go/pairing type Confirmed struct
+lunecrypto/go/pairing type Exchange struct
+lunecrypto/go/pairing type OneTimeSecret struct
+lunecrypto/go/pairing type PublicKey = mlkem1024.EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing type Responder struct
+lunecrypto/go/pairing type SavedKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/pairing type Unconfirmed struct
 lunecrypto/go/password func Hash(password []byte) (string, error)
 lunecrypto/go/password func Verify(password []byte, phc string) error
 lunecrypto/go/password/argon2id func Hash(password []byte) (string, error)
