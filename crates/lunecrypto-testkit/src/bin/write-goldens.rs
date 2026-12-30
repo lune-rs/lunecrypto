@@ -1,6 +1,7 @@
 //! Writes `goldens/aead_box_v1.json` (D37), `goldens/password_phc_v1.json` (D50),
 //! `goldens/sealed_box_v1.json` and `goldens/kex_v1.json` (D56) and
-//! `goldens/session_v1.json` (M5) and `goldens/mls_v1.json` (M6) from the library.
+//! `goldens/session_v1.json` (M5), `goldens/mls_v1.json` (M6) and `goldens/pairing_v1.json`
+//! from the library.
 //!
 //! `cargo run -p lunecrypto-testkit --bin write-goldens`. The output is frozen: running
 //! this must leave `git diff` empty. If it does not, the format changed: bump the version
@@ -121,12 +122,16 @@ fn main() -> ExitCode {
     let mls = goldens::generate_mls()
         .map_err(|e| format!("the library failed: {e}"))
         .and_then(|file| goldens::mls_to_text(&file));
+    let pairing = goldens::generate_pairing()
+        .map_err(|e| format!("the library failed: {e}"))
+        .and_then(|file| goldens::pairing_to_text(&file));
     let outcome = write(&goldens::path(), aead)
         .and_then(|()| write(&goldens::password_path(), password))
         .and_then(|()| write(&goldens::sealed_path(), sealed))
         .and_then(|()| write(&goldens::kex_path(), kex))
         .and_then(|()| write(&goldens::session_path(), session))
-        .and_then(|()| write(&goldens::mls_path(), mls));
+        .and_then(|()| write(&goldens::mls_path(), mls))
+        .and_then(|()| write(&goldens::pairing_path(), pairing));
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

@@ -1,0 +1,49 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@hpke/core':
+        specifier: 1.10.1
+        version: 1.10.1
+      '@hpke/ml-kem':
+        specifier: 0.3.1
+        version: 0.3.1
+
+packages:
+
+  '@hpke/common@1.13.0':
+    resolution: {integrity: sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==}
+    engines: {node: '>=16.0.0'}
+
+  '@hpke/core@1.10.1':
+    resolution: {integrity: sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg==}
+    engines: {node: '>=16.0.0'}
+
+  '@hpke/ml-kem@0.3.1':
+    resolution: {integrity: sha512-38R6lF8CxA2PZZ0/qDTvw42Bs1qTysDnn6RlnVStj//lOu94mBnc2gcKgx41DyJyYxthxZdLYUuyqamMvHfDFw==}
+    engines: {node: '>=16.0.0'}
+
+  mlkem@2.7.2:
+    resolution: {integrity: sha512-oXYAlmmosZ2bfe75Hb8zr3Egr3KDH5i0dq3Tlx8bqGwvh4BpGxN1GUFc3zmpl/X+vk4QOh89xmpHbhFrQ+nI3g==}
+    engines: {node: '>=16.0.0'}
+
+snapshots:
+
+  '@hpke/common@1.13.0': {}
+
+  '@hpke/core@1.10.1':
+    dependencies:
+      '@hpke/common': 1.13.0
+
+  '@hpke/ml-kem@0.3.1':
+    dependencies:
+      '@hpke/common': 1.13.0
+      mlkem: 2.7.2
+
+  mlkem@2.7.2: {}

@@ -201,3 +201,52 @@ Version of the one-time run: Python 3.12.8.
 
 The goldens are frozen. If the reference and a golden ever disagree, the format changed or one
 side is defective: report it, do not regenerate either to make them agree (hard rule 9).
+
+# Pairing message v1 references
+
+Two independent references for `../goldens/pairing_v1.json` (suite `0x0006`), both written from
+the section "Pairing message v1" of `docs/guide/formats.md`, never from the Rust crates. Each:
+
+- recomputes every output of every golden as the responder (public key, both direction keys, both
+  tags, comparison secret, saved key) from the case's inputs, and writes what it computed as
+  `verified`; the Rust test compares that list with the goldens, value for value;
+- writes exchanges of its own, one per kind, with its own encapsulation randomness, as
+  `exchanges`; the library, as the responder, must accept each. This section differs on every run;
+- exits non-zero and writes nothing on any disagreement. A disagreement is reported, never fixed
+  by editing a golden or a reference to match.
+
+`cargo test -p lunecrypto-testkit --test goldens` reads the committed outputs, so the gate needs
+neither Go nor Node.
+
+## `pairing_v1/main.go` (Go standard library only)
+
+`crypto/hpke` has no PSK mode, so the program carries its own RFC 9180 §5.1 key schedule and §5.3
+export over `crypto/hkdf`, with ML-KEM-1024 from `crypto/mlkem`. Before it reads a golden it
+reproduces all 32 `mode_psk` entries of `../vectors/hpke-rfc9180/test-vectors.json` with that
+code, and checks its mode-0 result for this suite (ML-KEM-1024, HKDF-SHA384, AES-256-GCM) against
+`crypto/hpke`.
+
+Run, from `crates/lunecrypto-testkit/reference/pairing_v1` (Go 1.26 or later):
+
+```
+go run . > ../pairing_v1.out.json.tmp && mv ../pairing_v1.out.json.tmp ../pairing_v1.out.json
+```
+
+Version of the one-time run: Go 1.27.4 (darwin/arm64).
+
+## `pairing_v1_hpkejs/main.mjs` (hpke-js)
+
+HPKE, its PSK mode and ML-KEM-1024 are `@hpke/core` 1.10.1 and `@hpke/ml-kem` 0.3.1, pinned
+exact (their two dependencies are pinned by `pnpm-lock.yaml`); the tags are `node:crypto`.
+`node_modules` is never committed. hpke-js refuses a `psk_id` or exporter context over 8192
+bytes, above anything this format uses.
+
+Run, from `crates/lunecrypto-testkit/reference/pairing_v1_hpkejs`:
+
+```
+pnpm install --frozen-lockfile --ignore-scripts --ignore-workspace
+node main.mjs > ../pairing_v1_hpkejs.out.json.tmp \
+  && mv ../pairing_v1_hpkejs.out.json.tmp ../pairing_v1_hpkejs.out.json
+```
+
+Versions of the one-time run: Node 26.14.0, pnpm 12.26.0.

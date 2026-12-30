@@ -749,6 +749,13 @@ library defines no framing for the tags.
   when the message is read: the two sides hold different keys, and the confirmation tags fail with
   `Rejected`.
 
+The format is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/pairing_v1.json`
+(first pairings and reconnects, with every derived value), which two independent references
+recompute: `reference/pairing_v1/` (Go standard library, with its own RFC 9180 PSK key schedule,
+first checked against the RFC 9180 `mode_psk` vectors) and `reference/pairing_v1_hpkejs/`
+(hpke-js). Each also initiates exchanges of its own, which the library must accept. The vectors
+shared with the bindings are `goldens/pairing_cross_language_v1.txt`.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in

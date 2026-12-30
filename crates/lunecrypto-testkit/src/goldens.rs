@@ -31,7 +31,15 @@
 //!   compared byte for byte: [`record_mls_fixture`] records them once into
 //!   `goldens/mls_fixture_v1.json`, which is only ever imported and processed.
 //!
-//! `cargo run -p lunecrypto-testkit --bin write-goldens` writes the first six files. They are
+//! - Pairing message v1 (suite `0x0006`): first pairings and reconnects run through
+//!   `lunecrypto::pairing` under `FixedRng`, from [`generate_pairing`], in
+//!   `goldens/pairing_v1.json`. Two independent references, `reference/pairing_v1/` (Go,
+//!   standard library only, with its own RFC 9180 PSK key schedule) and
+//!   `reference/pairing_v1_hpkejs/` (hpke-js), recompute every output and write exchanges of
+//!   their own for the library to accept.
+//!
+//! `cargo run -p lunecrypto-testkit --bin write-goldens` writes seven of the files (every one
+//! but the two recorded fixtures). They are
 //! **frozen**: a test failure against one means the format changed, which needs a version
 //! bump (hard rule 9), never a regeneration (before M5 merges, D81 applies to the two
 //! session files).
@@ -43,7 +51,9 @@
 use std::path::PathBuf;
 
 use lunecrypto::aead::{aes256gcm, xchacha20poly1305};
+use lunecrypto::hash::sha512;
 use lunecrypto::mls::{self, Processed, TrustedKeyPackage};
+use lunecrypto::pairing;
 use lunecrypto::password;
 use lunecrypto::session::{Account, Bundle, Session, TrustedIdentity, identity_fingerprint};
 use lunecrypto::{kex, sealed};
@@ -1829,4 +1839,238 @@ pub fn mls_fixture_to_text(f: &MlsFixture) -> Result<String, String> {
         ),
     );
     Ok(format!("{{\n{}\n}}\n", lines.join(",\n")))
+}
+
+// ---- Pairing message v1 ------------------------------------------------------------------
+
+/// Kind byte of a first pairing in the pairing message.
+const PAIRING_FIRST: u8 = 1;
+/// Kind byte of a reconnect.
+const PAIRING_RECONNECT: u8 = 2;
+
+/// One pairing golden: the inputs of an exchange and everything both sides derive. Every
+/// byte string is lowercase hex. The two references write their lists in this shape too.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PairingCase {
+    /// A stable name for the case.
+    pub id: String,
+    /// The message's kind byte: 1 first pairing, 2 reconnect.
+    pub kind: u8,
+    /// The responder's 64-byte ML-KEM-1024 key seed.
+    pub responder_key_seed: String,
+    /// The responder's public key (1568 bytes).
+    pub public_key: String,
+    /// The 48-byte pre-shared secret: the one-time secret, or the saved key on a reconnect.
+    pub psk: String,
+    /// The `psk_id` both sides pass.
+    pub psk_id: String,
+    /// The `context` both sides pass.
+    pub context: String,
+    /// The initiator's 1572-byte message.
+    pub message: String,
+    /// The 64-byte transcript hash both sides bind.
+    pub transcript_hash: String,
+    /// The 32-byte key from the initiator to the responder.
+    pub initiator_key: String,
+    /// The 32-byte key from the responder to the initiator.
+    pub responder_key: String,
+    /// The initiator's confirmation tag.
+    pub initiator_tag: String,
+    /// The responder's confirmation tag.
+    pub responder_tag: String,
+    /// The 32-byte comparison secret.
+    pub comparison_secret: String,
+    /// The 48-byte saved key.
+    pub saved_key: String,
+}
+
+/// The pairing goldens file: a format name and the cases.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PairingFile {
+    /// Always `pairing_v1`.
+    pub format: String,
+    /// The cases, in generation order.
+    pub cases: Vec<PairingCase>,
+}
+
+/// Where the pairing goldens file lives.
+#[must_use]
+pub fn pairing_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/pairing_v1.json")
+}
+
+/// The inputs of one pairing golden.
+struct PairingInputs<'a> {
+    id: &'a str,
+    kind: u8,
+    psk: &'a [u8],
+    psk_id: Vec<u8>,
+    context: Vec<u8>,
+}
+
+/// Runs one exchange through the facade under `FixedRng`: the responder's key is the first
+/// 64 bytes of the stream, then the initiation draws from the same stream. Both sides must
+/// agree, or this is [`Error::Rejected`].
+fn pairing_case(index: usize, inputs: PairingInputs<'_>) -> Result<PairingCase, Error> {
+    let mut rng = FixedRng::new(seed_for(0x30 + index));
+    let key = lunecrypto::kem::mlkem1024::generate_key_with_rng(&mut rng)?;
+    let key_seed = key.expose_secret().to_vec();
+    let public = lunecrypto::kem::mlkem1024::encapsulation_key(&key);
+    let responder = pairing::Responder::from_key(key);
+    let hash = sha512::digest(format!("lunecrypto pairing golden transcript {index}").as_bytes());
+    let PairingInputs {
+        id,
+        kind,
+        psk,
+        psk_id,
+        context,
+    } = inputs;
+    let (message, initiator, responder) = if kind == PAIRING_FIRST {
+        let secret = pairing::OneTimeSecret::try_from_slice(psk)?;
+        let (message, initiator) =
+            pairing::initiate_with_rng(&mut rng, &public, &secret, &psk_id, &context)?;
+        let responder = responder.respond(&message, &secret, &psk_id, &context)?;
+        (message, initiator, responder)
+    } else {
+        let saved = pairing::SavedKey::try_from_slice(psk)?;
+        let (message, initiator) =
+            pairing::initiate_reconnect_with_rng(&mut rng, &public, &saved, &psk_id, &context)?;
+        let responder = responder.respond_reconnect(&message, &saved, &psk_id, &context)?;
+        (message, initiator, responder)
+    };
+    let initiator = initiator.bind_transcript(&hash)?;
+    let responder = responder.bind_transcript(&hash)?;
+    let (initiator_tag, responder_tag) =
+        (initiator.confirmation_tag(), responder.confirmation_tag());
+    let initiator = initiator.confirm(&responder_tag)?;
+    let responder = responder.confirm(&initiator_tag)?;
+    let agree = initiator.send_key().expose_secret() == responder.receive_key().expose_secret()
+        && initiator.receive_key().expose_secret() == responder.send_key().expose_secret()
+        && initiator.comparison_secret() == responder.comparison_secret()
+        && initiator.saved_key() == responder.saved_key();
+    if !agree {
+        return Err(Error::Rejected);
+    }
+    Ok(PairingCase {
+        id: id.to_string(),
+        kind,
+        responder_key_seed: hex::encode(key_seed),
+        public_key: hex::encode(public.as_bytes()),
+        psk: hex::encode(psk),
+        psk_id: hex::encode(psk_id),
+        context: hex::encode(context),
+        message: hex::encode(message),
+        transcript_hash: hex::encode(hash),
+        initiator_key: hex::encode(initiator.send_key().expose_secret()),
+        responder_key: hex::encode(initiator.receive_key().expose_secret()),
+        initiator_tag: hex::encode(initiator_tag),
+        responder_tag: hex::encode(responder_tag),
+        comparison_secret: hex::encode(initiator.comparison_secret().expose_secret()),
+        saved_key: hex::encode(initiator.saved_key().expose_secret()),
+    })
+}
+
+/// Generates every pairing golden with the library: three first pairings (a short and the
+/// longest `psk_id`, an empty and a long context), two reconnects whose pre-shared key is the
+/// saved key of the first case, and one reconnect with the saved key of the first of those (a
+/// rotation).
+///
+/// # Errors
+///
+/// [`Error`] if the library fails (it must not under [`FixedRng`]).
+pub fn generate_pairing() -> Result<PairingFile, Error> {
+    let mut cases: Vec<PairingCase> = Vec::new();
+    let firsts: [(&str, Vec<u8>, Vec<u8>); 3] = [
+        (
+            "first-basic",
+            b"device-1".to_vec(),
+            b"lunecrypto example v1 | device a | device b".to_vec(),
+        ),
+        ("first-psk-id-1-empty-context", b"d".to_vec(), Vec::new()),
+        ("first-psk-id-255-long-context", fill(255, 9), fill(1000, 5)),
+    ];
+    for (id, psk_id, context) in firsts {
+        let index = cases.len();
+        let psk = fill(48, 17 + index);
+        cases.push(pairing_case(
+            index,
+            PairingInputs {
+                id,
+                kind: PAIRING_FIRST,
+                psk: &psk,
+                psk_id,
+                context,
+            },
+        )?);
+    }
+    // (id, the case whose saved key is the PSK, psk_id, context)
+    let reconnects: [(&str, usize, &[u8], &[u8]); 3] = [
+        ("reconnect-a", 0, b"device-1", b"lunecrypto example v1"),
+        ("reconnect-b", 0, b"device-1", b"lunecrypto example v1"),
+        ("reconnect-rotated", 3, b"device-2", b""),
+    ];
+    for (id, from, psk_id, context) in reconnects {
+        let index = cases.len();
+        let saved = cases.get(from).ok_or(Error::Rejected)?;
+        let psk = hex::decode(&saved.saved_key).map_err(|_| Error::Rejected)?;
+        cases.push(pairing_case(
+            index,
+            PairingInputs {
+                id,
+                kind: PAIRING_RECONNECT,
+                psk: &psk,
+                psk_id: psk_id.to_vec(),
+                context: context.to_vec(),
+            },
+        )?);
+    }
+    Ok(PairingFile {
+        format: "pairing_v1".to_string(),
+        cases,
+    })
+}
+
+/// The pairing file text: JSON, one member per line (the secret lines carry a note that
+/// marks them as test keys) and a trailing newline. Byte-stable for equal input.
+///
+/// # Errors
+///
+/// A message if a string cannot be serialized.
+pub fn pairing_to_text(file: &PairingFile) -> Result<String, String> {
+    let note = json(KEY_NOTE)?;
+    let mut cases = Vec::new();
+    for case in &file.cases {
+        let members = [
+            ("responder_key_seed", &case.responder_key_seed, true),
+            ("public_key", &case.public_key, false),
+            ("psk", &case.psk, true),
+            ("psk_id", &case.psk_id, false),
+            ("context", &case.context, false),
+            ("message", &case.message, false),
+            ("transcript_hash", &case.transcript_hash, false),
+            ("initiator_key", &case.initiator_key, true),
+            ("responder_key", &case.responder_key, true),
+            ("initiator_tag", &case.initiator_tag, false),
+            ("responder_tag", &case.responder_tag, false),
+            ("comparison_secret", &case.comparison_secret, true),
+            ("saved_key", &case.saved_key, true),
+        ];
+        let mut lines = vec![
+            format!("      \"id\": {}", json(&case.id)?),
+            format!("      \"kind\": {}", case.kind),
+        ];
+        for (name, value, secret) in members {
+            let mut line = format!("      {}: {}", json(name)?, json(value)?);
+            if secret {
+                line = format!("{line}, \"{name}_note\": {note}");
+            }
+            lines.push(line);
+        }
+        cases.push(format!("    {{\n{}\n    }}", lines.join(",\n")));
+    }
+    Ok(format!(
+        "{{\n  \"format\": {},\n  \"cases\": [\n{}\n  ]\n}}\n",
+        json(&file.format)?,
+        cases.join(",\n")
+    ))
 }
