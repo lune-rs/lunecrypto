@@ -455,6 +455,7 @@ lunecrypto_core::SecretVec::zeroed fn zeroed(len: usize) -> Self
 lunecrypto_core::SuiteId::AEAD_AES256GCM const: Self
 lunecrypto_core::SuiteId::AEAD_XCHACHA20POLY1305 const: Self
 lunecrypto_core::SuiteId::MLS_ENVELOPE_V1 const: Self
+lunecrypto_core::SuiteId::PAIRING_MLKEM1024_HKDFSHA384_V1 const: Self
 lunecrypto_core::SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305 const: Self
 lunecrypto_core::SuiteId::SESSION_PQXDH_V1 const: Self
 lunecrypto_core::SuiteId::get const fn get(self) -> u16
@@ -517,6 +518,19 @@ lunecrypto_core::hash::Hash required {digest, type Output}
 lunecrypto_core::hash::Hash trait
 lunecrypto_core::hash::Hash::Output type: AsRef<[u8]>+Copy
 lunecrypto_core::hash::Hash::digest fn digest(data: &[u8]) -> Self::Output
+lunecrypto_core::hpke_psk mod
+lunecrypto_core::hpke_psk::PskExporter required {export}
+lunecrypto_core::hpke_psk::PskExporter trait
+lunecrypto_core::hpke_psk::PskExporter::export fn export(&self, context: &[u8], out: &mut[u8]) -> Result<(), Error>
+lunecrypto_core::hpke_psk::PskHpkeSuite required {const ENC_LEN, encapsulation_key, setup_psk_receiver, setup_psk_sender, type DecapsulationKey, type EncapsulationKey, type Exporter} // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::hpke_psk::PskHpkeSuite trait
+lunecrypto_core::hpke_psk::PskHpkeSuite::DecapsulationKey type: KemKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::hpke_psk::PskHpkeSuite::ENC_LEN const: usize
+lunecrypto_core::hpke_psk::PskHpkeSuite::EncapsulationKey type: PublicKeyBytes // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::hpke_psk::PskHpkeSuite::Exporter type: PskExporter
+lunecrypto_core::hpke_psk::PskHpkeSuite::encapsulation_key fn encapsulation_key(sk: &Self::DecapsulationKey) -> Self::EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::hpke_psk::PskHpkeSuite::setup_psk_receiver fn setup_psk_receiver(sk: &Self::DecapsulationKey, enc: &[u8], info: &[u8], psk: &Secret<48>, psk_id: &[u8]) -> Result<Self::Exporter, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::hpke_psk::PskHpkeSuite::setup_psk_sender fn setup_psk_sender(pk: &Self::EncapsulationKey, info: &[u8], psk: &Secret<48>, psk_id: &[u8], rng: &mut dyn Rng) -> Result<(Vec<u8>, Self::Exporter), Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::hpke_suite mod
 lunecrypto_core::hpke_suite::DeriveKeyPair required {derive_key_pair} // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::hpke_suite::DeriveKeyPair trait: HpkeSuite // gitleaks:allow (an API name or signature, not a secret)

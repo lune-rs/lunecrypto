@@ -116,6 +116,18 @@ impl SuiteId {
     /// assert_eq!(SuiteId::MLS_ENVELOPE_V1.to_be_bytes(), [0x00, 0x05]);
     /// ```
     pub const MLS_ENVELOPE_V1: Self = Self(0x0005);
+    /// `0x0006`: the pairing message v1: HPKE (RFC 9180) PSK mode with ML-KEM-1024 (KEM
+    /// `0x0042`), HKDF-SHA384 (KDF `0x0002`) and the AES-256-GCM id (AEAD `0x0002`), used
+    /// for its exports only. It names the pairing format, not the bare HPKE suite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto_core::wire::SuiteId;
+    ///
+    /// assert_eq!(SuiteId::PAIRING_MLKEM1024_HKDFSHA384_V1.to_be_bytes(), [0x00, 0x06]);
+    /// ```
+    pub const PAIRING_MLKEM1024_HKDFSHA384_V1: Self = Self(0x0006);
 
     /// The numeric id.
     ///
@@ -168,6 +180,11 @@ mod tests {
         assert_eq!(SuiteId::SESSION_PQXDH_V1.to_be_bytes(), [0x00, 0x04]);
         assert_eq!(SuiteId::MLS_ENVELOPE_V1.get(), 0x0005);
         assert_eq!(SuiteId::MLS_ENVELOPE_V1.to_be_bytes(), [0x00, 0x05]);
+        assert_eq!(SuiteId::PAIRING_MLKEM1024_HKDFSHA384_V1.get(), 0x0006);
+        assert_eq!(
+            SuiteId::PAIRING_MLKEM1024_HKDFSHA384_V1.to_be_bytes(),
+            [0x00, 0x06]
+        );
     }
 
     #[test]
@@ -178,6 +195,7 @@ mod tests {
             SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305,
             SuiteId::SESSION_PQXDH_V1,
             SuiteId::MLS_ENVELOPE_V1,
+            SuiteId::PAIRING_MLKEM1024_HKDFSHA384_V1,
         ];
         for (i, a) in ids.iter().enumerate() {
             assert_ne!(a.get(), 0, "0x0000 is never assigned");

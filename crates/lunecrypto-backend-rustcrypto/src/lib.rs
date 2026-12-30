@@ -60,6 +60,7 @@ pub use password::argon2id::Argon2id;
 pub use rng::os::OsRng;
 pub use sealed::hpke_xwing::{
     DhKemX25519HkdfSha256Aes128Gcm, DhKemX25519HkdfSha256ChaCha20Poly1305,
+    MlKem1024HkdfSha384Aes256GcmPsk, MlKem1024HkdfSha384Aes256GcmPskExporter,
     XWingHkdfSha256ChaCha20Poly1305,
 };
 pub use sign::ed25519::Ed25519;

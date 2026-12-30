@@ -1,12 +1,17 @@
 //! HPKE (RFC 9180) over the `hpke` crate. The only module that names it.
 //!
-//! Three suites, all base mode and single-shot (no PSK and no Auth mode appears here; Auth
-//! panics in the vendor with X-Wing):
+//! Three base-mode, single-shot suites (no Auth mode appears here; it panics in the vendor
+//! with X-Wing):
 //!
 //! - X-Wing / HKDF-SHA256 / ChaCha20-Poly1305, the sealed box and `kex` suite (`0x0003`);
 //! - DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305 and the same with
 //!   AES-128-GCM, the HPKE of MLS suites `0x0003` and `0x0001` (D83). They have no
 //!   lunecrypto suite id and implement `DeriveKeyPair` (RFC 9180 §7.1.3).
+//!
+//! and one PSK-mode suite, export only:
+//!
+//! - ML-KEM-1024 / HKDF-SHA384 / the AES-256-GCM id, the HPKE of the pairing message
+//!   (`PskHpkeSuite`). It never seals: the AEAD key HPKE derives is unused.
 //!
 //! Every public SPI function checks `info`, decodes the public key (the ML-KEM modulus
 //! check for X-Wing; DHKEM(X25519) decodes every 32-byte key) before any randomness is
@@ -16,8 +21,12 @@
 //! file drive the very code production runs, with a replay generator in place of the
 //! bridge.
 //!
-//! The decapsulation key is the 32-byte X-Wing seed or the 32-byte X25519 private key
-//! (D40): the vendor key is rebuilt from it for every call and dropped (the vendor
+//! The PSK suite checks `psk_id` and the `info` length, decodes the key, then draws, in the
+//! same order; its inner functions `setup_s` and `setup_r` are the ones every mode and suite
+//! goes through, so they hold the two vendor setup calls.
+//!
+//! The decapsulation key is the 32-byte X-Wing seed, the 32-byte X25519 private key or the
+//! 64-byte ML-KEM-1024 seed (D40): the vendor key is rebuilt from it for every call and dropped (the vendor
 //! zeroizes it on drop). Errors: every `open` failure is `Rejected`; on `seal` and
 //! `export_sender` an invalid public key is `Rejected` (for DHKEM(X25519), a low-order
 //! key, found by the encapsulation's all-zero check after the draw), and every other
@@ -28,27 +37,31 @@ use alloc::vec::Vec;
 
 use hpke::aead::{
     Aead as VendorAeadTrait, AeadCtxR, AeadCtxS, AeadTag, AesGcm128 as VendorAes128,
-    ChaCha20Poly1305 as VendorAead,
+    AesGcm256 as VendorAes256, ChaCha20Poly1305 as VendorAead,
 };
 use hpke::inout::InOutBuf;
-use hpke::kdf::HkdfSha256 as VendorKdf;
-use hpke::kem::{X25519HkdfSha256 as VendorDhKem, XWing as VendorKem};
+use hpke::kdf::{HkdfSha256 as VendorKdf, HkdfSha384 as VendorSha384, Kdf as VendorKdfTrait};
+use hpke::kem::{MlKem1024 as VendorMlKem, X25519HkdfSha256 as VendorDhKem, XWing as VendorKem};
 use hpke::rand_core::CryptoRng;
 use hpke::{
-    Deserializable as _, Kem as VendorKemTrait, OpModeR, OpModeS, Serializable as _,
+    Deserializable as _, Kem as VendorKemTrait, OpModeR, OpModeS, PskBundle, Serializable as _,
     setup_receiver, setup_sender_with_rng,
 };
+use lunecrypto_core::hpke_psk::{PskExporter, PskHpkeSuite};
 use lunecrypto_core::hpke_suite::{
     DeriveKeyPair, HpkeSuite, MAX_IKM_LEN, MAX_INFO_LEN, SealedBoxSuite,
 };
-use lunecrypto_core::kem::{Kem as CoreKem, XWingDecapsulationKey, XWingEncapsulationKey};
+use lunecrypto_core::kem::{
+    Kem as CoreKem, MlKem1024DecapsulationKey, MlKem1024EncapsulationKey, XWingDecapsulationKey,
+    XWingEncapsulationKey,
+};
 use lunecrypto_core::kex::{KeyAgreement as _, X25519PublicKey, X25519SecretKey};
 use lunecrypto_core::wire::SuiteId;
 use lunecrypto_core::{Error, Rng, Secret, SecretVec};
 use zeroize::Zeroize as _;
 
 use crate::rng::bridge::seeded;
-use crate::{X25519, XWing};
+use crate::{MlKem1024, X25519, XWing};
 
 /// The vendor's public key, secret key and encapsulated key types for X-Wing.
 type VendorPublicKey = <VendorKem as VendorKemTrait>::PublicKey;
@@ -59,6 +72,18 @@ type VendorEnc = <VendorKem as VendorKemTrait>::EncappedKey;
 type DhPublicKey = <VendorDhKem as VendorKemTrait>::PublicKey;
 type DhPrivateKey = <VendorDhKem as VendorKemTrait>::PrivateKey;
 type DhEnc = <VendorDhKem as VendorKemTrait>::EncappedKey;
+
+/// The same three for ML-KEM-1024.
+type MlKemPublicKey = <VendorMlKem as VendorKemTrait>::PublicKey;
+type MlKemPrivateKey = <VendorMlKem as VendorKemTrait>::PrivateKey;
+type MlKemEnc = <VendorMlKem as VendorKemTrait>::EncappedKey;
+
+/// What a sender's setup in any mode returns: `(enc, context)`.
+type SenderSetup<A, D, K> = Result<(Vec<u8>, AeadCtxS<A, D, K>), Error>;
+
+/// The PSK suite's sender and receiver contexts.
+type PskSenderCtx = AeadCtxS<VendorAes256, VendorSha384, VendorMlKem>;
+type PskReceiverCtx = AeadCtxR<VendorAes256, VendorSha384, VendorMlKem>;
 
 /// The sender's and the receiver's contexts, for AEAD `A` and KEM `K` (KDF HKDF-SHA256).
 type SenderCtx<A, K> = AeadCtxS<A, VendorKdf, K>;
@@ -143,25 +168,71 @@ fn dh_enc(enc: &[u8]) -> Result<DhEnc, Error> {
     DhEnc::from_bytes(enc).map_err(|_| Error::Rejected)
 }
 
-/// `SetupBaseS`: the encapsulation draws from `rng` (64 bytes for X-Wing, 32 for
-/// DHKEM(X25519)). Returns `(enc, context)`.
+/// The sender's setup in any mode, for any AEAD, KDF and KEM: the one vendor sender call.
+/// The encapsulation draws from `rng` (64 bytes for X-Wing, 32 for DHKEM(X25519) and
+/// ML-KEM-1024). Returns `(enc, context)`.
+fn setup_s<A: VendorAeadTrait, D: VendorKdfTrait, K: VendorKemTrait, R: CryptoRng>(
+    mode: &OpModeS<'_, K>,
+    pk: &K::PublicKey,
+    info: &[u8],
+    rng: &mut R,
+) -> SenderSetup<A, D, K> {
+    let (enc, ctx) =
+        setup_sender_with_rng::<A, D, K>(mode, pk, info, rng).map_err(|_| Error::Rejected)?;
+    Ok((enc.to_bytes().to_vec(), ctx))
+}
+
+/// The receiver's setup in any mode, for any AEAD, KDF and KEM: the one vendor receiver
+/// call.
+fn setup_r<A: VendorAeadTrait, D: VendorKdfTrait, K: VendorKemTrait>(
+    mode: &OpModeR<'_, K>,
+    sk: &K::PrivateKey,
+    enc: &K::EncappedKey,
+    info: &[u8],
+) -> Result<AeadCtxR<A, D, K>, Error> {
+    setup_receiver::<A, D, K>(mode, sk, enc, info).map_err(|_| Error::Rejected)
+}
+
+/// `SetupBaseS` with HKDF-SHA256.
 fn sender_inner<A: VendorAeadTrait, K: VendorKemTrait, R: CryptoRng>(
     pk: &K::PublicKey,
     info: &[u8],
     rng: &mut R,
 ) -> Result<(Vec<u8>, SenderCtx<A, K>), Error> {
-    let (enc, ctx) = setup_sender_with_rng::<A, VendorKdf, K>(&OpModeS::Base, pk, info, rng)
-        .map_err(|_| Error::Rejected)?;
-    Ok((enc.to_bytes().to_vec(), ctx))
+    setup_s::<A, VendorKdf, K, R>(&OpModeS::Base, pk, info, rng)
 }
 
-/// `SetupBaseR`, for any AEAD and KEM.
+/// `SetupBaseR` with HKDF-SHA256, for any AEAD and KEM.
 fn receiver_inner<A: VendorAeadTrait, K: VendorKemTrait>(
     sk: &K::PrivateKey,
     enc: &K::EncappedKey,
     info: &[u8],
 ) -> Result<ReceiverCtx<A, K>, Error> {
-    setup_receiver::<A, VendorKdf, K>(&OpModeR::Base, sk, enc, info).map_err(|_| Error::Rejected)
+    setup_r::<A, VendorKdf, K>(&OpModeR::Base, sk, enc, info)
+}
+
+/// `SetupPSKS`, for any AEAD, KDF and KEM.
+fn psk_sender_inner<A: VendorAeadTrait, D: VendorKdfTrait, K: VendorKemTrait, R: CryptoRng>(
+    pk: &K::PublicKey,
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    rng: &mut R,
+) -> SenderSetup<A, D, K> {
+    let bundle = PskBundle::new(psk, psk_id).map_err(|_| Error::Rejected)?;
+    setup_s::<A, D, K, R>(&OpModeS::Psk(bundle), pk, info, rng)
+}
+
+/// `SetupPSKR`, for any AEAD, KDF and KEM.
+fn psk_receiver_inner<A: VendorAeadTrait, D: VendorKdfTrait, K: VendorKemTrait>(
+    sk: &K::PrivateKey,
+    enc: &K::EncappedKey,
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+) -> Result<AeadCtxR<A, D, K>, Error> {
+    let bundle = PskBundle::new(psk, psk_id).map_err(|_| Error::Rejected)?;
+    setup_r::<A, D, K>(&OpModeR::Psk(bundle), sk, enc, info)
 }
 
 /// `Seal` on a sender context: the ciphertext with its 16-byte tag.
@@ -576,6 +647,184 @@ impl DeriveKeyPair for DhKemX25519HkdfSha256Aes128Gcm {
     }
 }
 
+/// Refuses, before any other work, an empty `psk_id` and an `info` and `psk_id` the vendor
+/// would panic on (the same 2^16 bound as `check_info`, over their sum).
+fn check_psk_inputs(info: &[u8], psk_id: &[u8]) -> Result<(), Error> {
+    let fits = info
+        .len()
+        .checked_add(psk_id.len())
+        .is_some_and(|total| total <= MAX_INFO_LEN);
+    if psk_id.is_empty() || !fits {
+        return Err(Error::InvalidParameter);
+    }
+    Ok(())
+}
+
+/// Parses an ML-KEM-1024 public key; the modulus check lives here. Before any draw.
+fn mlkem_public(pk: &MlKem1024EncapsulationKey) -> Result<MlKemPublicKey, Error> {
+    MlKemPublicKey::from_bytes(pk.as_bytes()).map_err(|_| Error::Rejected)
+}
+
+/// Rebuilds the vendor ML-KEM-1024 secret key from the seed; the vendor wipes its stack
+/// copy and zeroizes the key on drop.
+fn mlkem_private(sk: &MlKem1024DecapsulationKey) -> Result<MlKemPrivateKey, Error> {
+    MlKemPrivateKey::from_bytes(sk.expose_secret()).map_err(|_| Error::Rejected)
+}
+
+/// Parses an ML-KEM-1024 `enc`: a length check only.
+fn mlkem_enc(enc: &[u8]) -> Result<MlKemEnc, Error> {
+    MlKemEnc::from_bytes(enc).map_err(|_| Error::Rejected)
+}
+
+/// The HPKE suite ML-KEM-1024 (KEM `0x0042`, draft-ietf-hpke-pq), HKDF-SHA384 (KDF
+/// `0x0002`), AES-256-GCM (AEAD `0x0002`), PSK mode, export only: the HPKE of the pairing
+/// message.
+///
+/// Implements the core [`PskHpkeSuite`] SPI. The AEAD id is part of the suite and so of
+/// every export, but nothing is sealed: the AEAD key HPKE derives is never used.
+/// `setup_psk_sender` checks `psk_id`, the `info` length and then the encapsulation key
+/// ([`Error::Rejected`] if it is invalid), then draws 32 bytes from the `Rng`. An empty
+/// `psk_id`, or `info` and `psk_id` longer than [`MAX_INFO_LEN`] together, is
+/// [`Error::InvalidParameter`] before any other work.
+///
+/// # Security
+///
+/// Takes key material and returns secrets. ML-KEM in HPKE is an Internet-Draft, and the
+/// `hpke` crate has not been independently audited (see `docs/guide/security.md`). A wrong
+/// pre-shared key gives different exports, not an error: confirm the two sides match before
+/// trusting a key.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::rng::OsRng;
+/// use lunecrypto_backend_rustcrypto::MlKem1024HkdfSha384Aes256GcmPsk as Suite;
+/// use lunecrypto_core::Secret;
+/// use lunecrypto_core::hpke_psk::{PskExporter, PskHpkeSuite};
+/// use lunecrypto_core::kem::MlKem1024DecapsulationKey;
+///
+/// # fn main() -> Result<(), lunecrypto_core::Error> {
+/// let key = MlKem1024DecapsulationKey::generate(&mut OsRng)?;
+/// let public = Suite::encapsulation_key(&key);
+/// let psk = Secret::<48>::generate(&mut OsRng)?;
+///
+/// let (enc, sender) = Suite::setup_psk_sender(&public, b"info", &psk, b"id", &mut OsRng)?;
+/// let receiver = Suite::setup_psk_receiver(&key, &enc, b"info", &psk, b"id")?;
+///
+/// let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+/// sender.export(b"context", &mut a)?;
+/// receiver.export(b"context", &mut b)?;
+/// assert_eq!(a, b);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct MlKem1024HkdfSha384Aes256GcmPsk;
+
+/// Which side's context an exporter holds; both export the same way.
+enum PskContext {
+    Sender(PskSenderCtx),
+    Receiver(PskReceiverCtx),
+}
+
+/// The [`PskExporter`] of one [`MlKem1024HkdfSha384Aes256GcmPsk`] context, sender's or
+/// receiver's. The vendor zeroizes the exporter secret and the unused AEAD key on drop.
+///
+/// # Security
+///
+/// Holds secrets; `Debug` prints `[redacted]`.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::rng::OsRng;
+/// use lunecrypto_backend_rustcrypto::MlKem1024HkdfSha384Aes256GcmPsk as Suite;
+/// use lunecrypto_core::Secret;
+/// use lunecrypto_core::hpke_psk::PskHpkeSuite;
+/// use lunecrypto_core::kem::MlKem1024DecapsulationKey;
+///
+/// # fn main() -> Result<(), lunecrypto_core::Error> {
+/// let key = MlKem1024DecapsulationKey::generate(&mut OsRng)?;
+/// let public = Suite::encapsulation_key(&key);
+/// let psk = Secret::<48>::generate(&mut OsRng)?;
+/// let (_enc, exporter) = Suite::setup_psk_sender(&public, b"info", &psk, b"id", &mut OsRng)?;
+/// assert!(format!("{exporter:?}").contains("[redacted]"));
+/// # Ok(())
+/// # }
+/// ```
+pub struct MlKem1024HkdfSha384Aes256GcmPskExporter(PskContext);
+
+impl core::fmt::Debug for MlKem1024HkdfSha384Aes256GcmPskExporter {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("MlKem1024HkdfSha384Aes256GcmPskExporter([redacted])")
+    }
+}
+
+impl PskExporter for MlKem1024HkdfSha384Aes256GcmPskExporter {
+    fn export(&self, context: &[u8], out: &mut [u8]) -> Result<(), Error> {
+        match &self.0 {
+            PskContext::Sender(ctx) => ctx.export(context, out),
+            PskContext::Receiver(ctx) => ctx.export(context, out),
+        }
+        .map_err(|_| Error::Rejected)
+    }
+}
+
+impl PskHpkeSuite for MlKem1024HkdfSha384Aes256GcmPsk {
+    type DecapsulationKey = MlKem1024DecapsulationKey; // gitleaks:allow (a type name, not a key)
+    type EncapsulationKey = MlKem1024EncapsulationKey; // gitleaks:allow (a type name, not a key)
+    type Exporter = MlKem1024HkdfSha384Aes256GcmPskExporter;
+
+    const ENC_LEN: usize = 1568;
+
+    fn encapsulation_key(sk: &Self::DecapsulationKey) -> Self::EncapsulationKey {
+        <MlKem1024 as CoreKem>::encapsulation_key(sk)
+    }
+
+    fn setup_psk_sender(
+        pk: &Self::EncapsulationKey,
+        info: &[u8],
+        psk: &Secret<48>,
+        psk_id: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<(Vec<u8>, Self::Exporter), Error> {
+        check_psk_inputs(info, psk_id)?;
+        // The key check comes first: an invalid key is `Rejected` and draws nothing.
+        let pk = mlkem_public(pk)?;
+        let mut generator = seeded(rng)?;
+        let (enc, ctx) = psk_sender_inner::<VendorAes256, VendorSha384, VendorMlKem, _>(
+            &pk,
+            info,
+            psk.expose_secret(),
+            psk_id,
+            &mut generator,
+        )?;
+        let exporter = MlKem1024HkdfSha384Aes256GcmPskExporter(PskContext::Sender(ctx));
+        Ok((enc, exporter))
+    }
+
+    fn setup_psk_receiver(
+        sk: &Self::DecapsulationKey,
+        enc: &[u8],
+        info: &[u8],
+        psk: &Secret<48>,
+        psk_id: &[u8],
+    ) -> Result<Self::Exporter, Error> {
+        check_psk_inputs(info, psk_id)?;
+        let enc = mlkem_enc(enc)?;
+        let sk = mlkem_private(sk)?;
+        let ctx = psk_receiver_inner::<VendorAes256, VendorSha384, VendorMlKem>(
+            &sk,
+            &enc,
+            info,
+            psk.expose_secret(),
+            psk_id,
+        )?;
+        let context = PskContext::Receiver(ctx);
+        Ok(MlKem1024HkdfSha384Aes256GcmPskExporter(context))
+    }
+}
+
 /// Upstream vector runners and adapter checks. A failing vector case is a stop-and-report,
 /// never a skip.
 #[cfg(test)]
@@ -586,6 +835,7 @@ mod tests {
     use core::convert::Infallible;
 
     use hpke::rand_core::{TryCryptoRng, TryRng};
+    use lunecrypto_core::kem::KemKey;
     use lunecrypto_core::sealed_box;
     use lunecrypto_testkit::hpke_vectors::{HpkeVector, hpke_vectors, select};
     use lunecrypto_testkit::rng::{CountingRng, FailingRng, FixedRng};
@@ -1036,6 +1286,299 @@ mod tests {
         let boxed = sealed_box::seal::<Suite>(&pk, b"m", b"", &mut FixedRng::new([3u8; 32]))
             .map_err(|e| e.to_string())?;
         sealed_box::open::<Suite>(&sk, &boxed, b"").map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    type PskSuite = MlKem1024HkdfSha384Aes256GcmPsk;
+    type PskExp = MlKem1024HkdfSha384Aes256GcmPskExporter;
+
+    fn exported(exporter: &PskExp, context: &[u8], length: usize) -> Result<Vec<u8>, String> {
+        let mut out = vec![0u8; length];
+        exporter
+            .export(context, &mut out)
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    fn mlkem_public_of(bytes: &[u8]) -> Result<MlKem1024EncapsulationKey, String> {
+        MlKem1024EncapsulationKey::try_from_slice(bytes).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn psk_suite_ids_and_lengths() {
+        assert_eq!(<VendorMlKem as VendorKemTrait>::KEM_ID, 0x0042);
+        assert_eq!(<VendorSha384 as VendorKdfTrait>::KDF_ID, 0x0002);
+        assert_eq!(<VendorAes256 as VendorAeadTrait>::AEAD_ID, 0x0002);
+        assert_eq!(PskSuite::ENC_LEN, MlKem1024DecapsulationKey::CIPHERTEXT_LEN);
+    }
+
+    /// The hpke-pq draft's base-mode entry for the PSK suite's three algorithms: its KEM,
+    /// KDF, AEAD and export code, through the inner setup functions that PSK mode uses.
+    #[test]
+    fn hpke_pq_mlkem1024_hkdf_sha384_aes256gcm_mode0() -> TestResult {
+        let all = hpke_vectors(&vectors::read("hpke-pq/test-vectors.json")?)?;
+        let v = one(&all, (0x0042, 2, 2, 0), 13)?;
+        assert_eq!((v.encryptions.len(), v.exports.len()), (10, 5));
+
+        let sk = MlKem1024DecapsulationKey::try_from_slice(&v.sk_rm).map_err(|e| e.to_string())?;
+        if PskSuite::encapsulation_key(&sk).as_bytes() != v.pk_rm.as_slice() {
+            return Err("encapsulation_key(skRm) differs from pkRm".into());
+        }
+        let their_secret = mlkem_private(&sk).map_err(|e| e.to_string())?;
+        if <VendorMlKem as VendorKemTrait>::sk_to_pk(&their_secret)
+            .to_bytes()
+            .as_slice()
+            != v.pk_rm.as_slice()
+        {
+            return Err("the vendor's own public key differs from pkRm".into());
+        }
+        let their_public = mlkem_public(&mlkem_public_of(&v.pk_rm)?).map_err(|e| e.to_string())?;
+
+        // Encapsulation byte for byte, with a replay of ikmE in place of the bridge
+        // generator: exactly 32 bytes.
+        let mut replay = Replay::new(&v.ikm_e);
+        let (enc, mut sender) = setup_s::<VendorAes256, VendorSha384, VendorMlKem, _>(
+            &OpModeS::Base,
+            &their_public,
+            &v.info,
+            &mut replay,
+        )
+        .map_err(|e| e.to_string())?;
+        if replay.used != 32 || replay.bytes.len() != 32 || replay.misused {
+            return Err(format!(
+                "the setup drew {} bytes (misused: {})",
+                replay.used, replay.misused
+            ));
+        }
+        if enc != v.enc {
+            return Err("enc differs from the vector".into());
+        }
+        for (index, e) in v.encryptions.iter().enumerate() {
+            let sealed = sender.seal(&e.pt, &e.aad).map_err(|e| e.to_string())?;
+            if sealed != e.ct {
+                return Err(format!("encryption {index}: ct differs"));
+            }
+        }
+
+        let their_enc = mlkem_enc(&v.enc).map_err(|e| e.to_string())?;
+        let mut receiver = setup_r::<VendorAes256, VendorSha384, VendorMlKem>(
+            &OpModeR::Base,
+            &their_secret,
+            &their_enc,
+            &v.info,
+        )
+        .map_err(|e| e.to_string())?;
+        for (index, e) in v.encryptions.iter().enumerate() {
+            let opened = receiver
+                .open(&e.ct, &e.aad)
+                .map_err(|err| format!("encryption {index}: open: {err}"))?;
+            if opened != e.pt {
+                return Err(format!("encryption {index}: pt differs"));
+            }
+        }
+
+        // Every export, both directions, through the production exporter.
+        let sender = MlKem1024HkdfSha384Aes256GcmPskExporter(PskContext::Sender(sender));
+        let receiver = MlKem1024HkdfSha384Aes256GcmPskExporter(PskContext::Receiver(receiver));
+        for (index, e) in v.exports.iter().enumerate() {
+            if exported(&sender, &e.context, e.length)? != e.value {
+                return Err(format!("export {index}: the sender's value differs"));
+            }
+            if exported(&receiver, &e.context, e.length)? != e.value {
+                return Err(format!("export {index}: the receiver's value differs"));
+            }
+        }
+        Ok(())
+    }
+
+    /// RFC 9180's mode-1 (PSK) entry for DHKEM(X25519) / HKDF-SHA256 / `aead_id` through
+    /// the PSK inner functions: the receiver direction, and the sender direction with a
+    /// replay of `ikmE`; every export and the first encryption.
+    fn rfc9180_psk_mode1<A: VendorAeadTrait>(aead_id: u16) -> TestResult {
+        let all = hpke_vectors(&vectors::read("hpke-rfc9180/test-vectors.json")?)?;
+        let v = one(&all, (0x0020, 1, aead_id, 1), 128)?;
+        let psk = v.psk.as_deref().ok_or("no psk")?;
+        let psk_id = v.psk_id.as_deref().ok_or("no psk_id")?;
+        assert_eq!((psk.len(), v.exports.len()), (32, 3));
+        let first = v.encryptions.first().ok_or("no encryption")?;
+
+        let unclamped = X25519SecretKey::try_from_slice(&v.sk_rm).map_err(|e| e.to_string())?;
+        let their_secret = dh_private(&unclamped).map_err(|e| e.to_string())?;
+        let their_enc = dh_enc(&v.enc).map_err(|e| e.to_string())?;
+        let mut receiver = psk_receiver_inner::<A, VendorKdf, VendorDhKem>(
+            &their_secret,
+            &their_enc,
+            &v.info,
+            psk,
+            psk_id,
+        )
+        .map_err(|e| e.to_string())?;
+        for (index, e) in v.exports.iter().enumerate() {
+            let mut out = vec![0u8; e.length];
+            receiver
+                .export(&e.context, &mut out)
+                .map_err(|e| e.to_string())?;
+            if out != e.value {
+                return Err(format!("export {index}: the receiver's value differs"));
+            }
+        }
+        let opened = receiver
+            .open(&first.ct, &first.aad)
+            .map_err(|e| e.to_string())?;
+        if opened != first.pt {
+            return Err("open of encryption 0 differs".into());
+        }
+
+        let pk = X25519PublicKey::try_from_slice(&v.pk_rm).map_err(|e| e.to_string())?;
+        let their_public = dh_public(&pk).map_err(|e| e.to_string())?;
+        let mut replay = Replay::new(&v.ikm_e);
+        let (enc, mut sender) = psk_sender_inner::<A, VendorKdf, VendorDhKem, _>(
+            &their_public,
+            &v.info,
+            psk,
+            psk_id,
+            &mut replay,
+        )
+        .map_err(|e| e.to_string())?;
+        if enc != v.enc || replay.used != 32 || replay.misused {
+            return Err("the sender setup differs from the vector".into());
+        }
+        for (index, e) in v.exports.iter().enumerate() {
+            let mut out = vec![0u8; e.length];
+            sender
+                .export(&e.context, &mut out)
+                .map_err(|e| e.to_string())?;
+            if out != e.value {
+                return Err(format!("export {index}: the sender's value differs"));
+            }
+        }
+        let sealed = sender
+            .seal(&first.pt, &first.aad)
+            .map_err(|e| e.to_string())?;
+        if sealed != first.ct {
+            return Err("the seal of encryption 0 differs".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rfc9180_dhkem_x25519_hkdf_sha256_aes128gcm_mode1() -> TestResult {
+        rfc9180_psk_mode1::<VendorAes128>(0x0001)
+    }
+
+    #[test]
+    fn rfc9180_dhkem_x25519_hkdf_sha256_chacha_mode1() -> TestResult {
+        rfc9180_psk_mode1::<VendorAead>(0x0003)
+    }
+
+    #[test]
+    fn psk_round_trip_and_every_wrong_input_gives_another_export() -> TestResult {
+        let sk = MlKem1024DecapsulationKey::from_bytes([6u8; 64]);
+        let other_sk = MlKem1024DecapsulationKey::from_bytes([7u8; 64]);
+        let pk = PskSuite::encapsulation_key(&sk);
+        let psk = Secret::<48>::from_bytes([1u8; 48]);
+        let unrelated = Secret::<48>::from_bytes([2u8; 48]);
+
+        let mut rng = CountingRng::new(FixedRng::new([1u8; 32]));
+        let (enc, sender) = PskSuite::setup_psk_sender(&pk, b"info", &psk, b"id", &mut rng)
+            .map_err(|e| e.to_string())?;
+        if rng.delivered() != 32 || enc.len() != PskSuite::ENC_LEN {
+            return Err(format!("drew {}, enc {}", rng.delivered(), enc.len()));
+        }
+        let receive = |sk: &MlKem1024DecapsulationKey,
+                       enc: &[u8],
+                       info: &[u8],
+                       psk: &Secret<48>,
+                       psk_id: &[u8]|
+         -> Result<Vec<u8>, String> {
+            let exporter = PskSuite::setup_psk_receiver(sk, enc, info, psk, psk_id)
+                .map_err(|e| e.to_string())?;
+            exported(&exporter, b"context", 48)
+        };
+        let want = exported(&sender, b"context", 48)?;
+        if receive(&sk, &enc, b"info", &psk, b"id")? != want {
+            return Err("the two sides differ".into());
+        }
+        let mut flipped = enc.clone();
+        if let Some(byte) = flipped.first_mut() {
+            *byte ^= 1;
+        }
+        for (name, got) in [
+            ("psk", receive(&sk, &enc, b"info", &unrelated, b"id")?),
+            ("psk_id", receive(&sk, &enc, b"info", &psk, b"ie")?),
+            ("info", receive(&sk, &enc, b"infp", &psk, b"id")?),
+            ("key", receive(&other_sk, &enc, b"info", &psk, b"id")?),
+            ("enc", receive(&sk, &flipped, b"info", &psk, b"id")?),
+            ("context", exported(&sender, b"contexu", 48)?),
+        ] {
+            if got == want {
+                return Err(format!("a wrong {name} gave the same export"));
+            }
+        }
+        for len in [0usize, 1567, 1569] {
+            let wrong = vec![0u8; len];
+            let got = PskSuite::setup_psk_receiver(&sk, &wrong, b"info", &psk, b"id").map(|_| ());
+            if got != Err(Error::Rejected) {
+                return Err(format!("an enc of {len} bytes was not Rejected"));
+            }
+        }
+        // HKDF-SHA384 gives at most 255 * 48 bytes.
+        exported(&sender, b"context", 255 * 48)?;
+        let mut long = vec![0u8; 255 * 48 + 1];
+        if sender.export(b"context", &mut long) != Err(Error::Rejected) {
+            return Err("an over-long export was not Rejected".into());
+        }
+        if format!("{sender:?}") != "MlKem1024HkdfSha384Aes256GcmPskExporter([redacted])" {
+            return Err(format!("Debug: {sender:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn psk_setup_checks_inputs_then_the_key_then_draws() -> TestResult {
+        let sk = MlKem1024DecapsulationKey::from_bytes([8u8; 64]);
+        let pk = PskSuite::encapsulation_key(&sk);
+        let invalid = mlkem_public_of(&vec![0xffu8; 1568])?;
+        let psk = Secret::<48>::from_bytes([3u8; 48]);
+        let mut rng = CountingRng::new(FixedRng::new([1u8; 32]));
+
+        // An empty psk_id, and 65531 bytes of info and psk_id together, are refused before
+        // anything else: even with an invalid key, a bad enc and nothing drawn.
+        let long = vec![0u8; MAX_INFO_LEN];
+        let over = vec![0u8; MAX_INFO_LEN + 1];
+        let cases: [(&[u8], &[u8]); 4] =
+            [(&long, b"i"), (b"i", &long), (b"", &over), (b"info", b"")];
+        for (index, (info, psk_id)) in cases.into_iter().enumerate() {
+            let sent = PskSuite::setup_psk_sender(&invalid, info, &psk, psk_id, &mut rng);
+            let received = PskSuite::setup_psk_receiver(&sk, &[0u8; 5], info, &psk, psk_id);
+            if sent.map(|_| ()) != Err(Error::InvalidParameter)
+                || received.map(|_| ()) != Err(Error::InvalidParameter)
+            {
+                return Err(format!("case {index}: not InvalidParameter"));
+            }
+        }
+        // 65530 bytes together works, in both splits.
+        let almost = vec![5u8; MAX_INFO_LEN - 1];
+        let splits: [(&[u8], &[u8]); 2] = [(&almost, b"i"), (b"", &long)];
+        for (info, psk_id) in splits {
+            let mut seed = FixedRng::new([2u8; 32]);
+            let (enc, sender) = PskSuite::setup_psk_sender(&pk, info, &psk, psk_id, &mut seed)
+                .map_err(|e| e.to_string())?;
+            let receiver = PskSuite::setup_psk_receiver(&sk, &enc, info, &psk, psk_id)
+                .map_err(|e| e.to_string())?;
+            if exported(&sender, b"c", 32)? != exported(&receiver, b"c", 32)? {
+                return Err("an input of 65530 bytes does not round-trip".into());
+            }
+        }
+
+        let refused = PskSuite::setup_psk_sender(&invalid, b"i", &psk, b"d", &mut rng).map(|_| ());
+        if refused != Err(Error::Rejected) || rng.delivered() != 0 {
+            return Err("an invalid key must be Rejected with nothing drawn".into());
+        }
+        let failed = PskSuite::setup_psk_sender(&pk, b"i", &psk, b"d", &mut FailingRng);
+        if failed.map(|_| ()) != Err(Error::Rng) {
+            return Err("a failing Rng must be Rng".into());
+        }
         Ok(())
     }
 }
