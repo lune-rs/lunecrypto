@@ -123,6 +123,51 @@ export class MlsPendingJoin :: free(): void
 export class MlsPendingJoin :: inviter(): MlsMember
 export class MlsPendingJoin :: members(): MlsMember[]
 export class MlsPendingJoin :: private constructor()
+export class PairingComparisonSecret
+export class PairingComparisonSecret :: [Symbol.dispose](): void
+export class PairingComparisonSecret :: exposeSecret(): Uint8Array
+export class PairingComparisonSecret :: free(): void
+export class PairingComparisonSecret :: private constructor()
+export class PairingConfirmed
+export class PairingConfirmed :: [Symbol.dispose](): void
+export class PairingConfirmed :: comparisonSecret(): PairingComparisonSecret
+export class PairingConfirmed :: free(): void
+export class PairingConfirmed :: private constructor()
+export class PairingConfirmed :: receiveKey(): XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+export class PairingConfirmed :: savedKey(): PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
+export class PairingConfirmed :: sendKey(): XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+export class PairingExchange
+export class PairingExchange :: [Symbol.dispose](): void
+export class PairingExchange :: bindTranscript(transcript_hash: Uint8Array): PairingUnconfirmed
+export class PairingExchange :: free(): void
+export class PairingExchange :: private constructor()
+export class PairingOneTimeSecret
+export class PairingOneTimeSecret :: [Symbol.dispose](): void
+export class PairingOneTimeSecret :: exposeSecret(): Uint8Array
+export class PairingOneTimeSecret :: free(): void
+export class PairingOneTimeSecret :: private constructor()
+export class PairingOneTimeSecret :: static fromBytes(bytes: Uint8Array): PairingOneTimeSecret
+export class PairingResponder
+export class PairingResponder :: [Symbol.dispose](): void
+export class PairingResponder :: free(): void
+export class PairingResponder :: private constructor()
+export class PairingResponder :: publicKey(): MlKem1024EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+export class PairingResponder :: respond(message: Uint8Array, secret: PairingOneTimeSecret, psk_id: Uint8Array, context: Uint8Array): PairingExchange
+export class PairingResponder :: respondReconnect(message: Uint8Array, saved: PairingSavedKey, psk_id: Uint8Array, context: Uint8Array): PairingExchange // gitleaks:allow (an API name or signature, not a secret)
+export class PairingResponder :: static fromKey(key: MlKem1024DecapsulationKey): PairingResponder // gitleaks:allow (an API name or signature, not a secret)
+export class PairingResponder :: static generate(): PairingResponder
+export class PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
+export class PairingSavedKey :: [Symbol.dispose](): void // gitleaks:allow (an API name or signature, not a secret)
+export class PairingSavedKey :: exposeSecret(): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
+export class PairingSavedKey :: free(): void // gitleaks:allow (an API name or signature, not a secret)
+export class PairingSavedKey :: private constructor() // gitleaks:allow (an API name or signature, not a secret)
+export class PairingSavedKey :: static fromBytes(bytes: Uint8Array): PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
+export class PairingUnconfirmed
+export class PairingUnconfirmed :: [Symbol.dispose](): void
+export class PairingUnconfirmed :: confirm(peer_tag: Uint8Array): PairingConfirmed
+export class PairingUnconfirmed :: confirmationTag(): Uint8Array
+export class PairingUnconfirmed :: free(): void
+export class PairingUnconfirmed :: private constructor()
 export class Session
 export class Session :: [Symbol.dispose](): void
 export class Session :: decrypt(message: Uint8Array): Uint8Array
@@ -246,6 +291,9 @@ export function macHmacSha256Verify(key: HmacSha256Key, data: Uint8Array, tag: U
 export function macVerify(key: HmacSha256Key, data: Uint8Array, tag: Uint8Array): void // gitleaks:allow (an API name or signature, not a secret)
 export function mlsMemberFingerprint(identity: Uint8Array, signature_key: Uint8Array): Uint8Array // gitleaks:allow (an API name or signature, not a secret)
 export function mlsParseKeyPackage(key_package: Uint8Array): MlsKeyPackageInfo // gitleaks:allow (an API name or signature, not a secret)
+export function pairingGenerateOneTimeSecret(): PairingOneTimeSecret
+export function pairingInitiate(peer: MlKem1024EncapsulationKey, secret: PairingOneTimeSecret, psk_id: Uint8Array, context: Uint8Array): PairingInitiation // gitleaks:allow (an API name or signature, not a secret)
+export function pairingInitiateReconnect(peer: MlKem1024EncapsulationKey, saved: PairingSavedKey, psk_id: Uint8Array, context: Uint8Array): PairingInitiation // gitleaks:allow (an API name or signature, not a secret)
 export function passwordArgon2idHash(password: Uint8Array): string
 export function passwordArgon2idVerify(password: Uint8Array, phc: string): void
 export function passwordHash(password: Uint8Array): string
@@ -298,6 +346,9 @@ export interface MlsMember :: signatureKey: Uint8Array // gitleaks:allow (an API
 export interface MlsOutgoing
 export interface MlsOutgoing :: commit: Uint8Array
 export interface MlsOutgoing :: welcome?: Uint8Array
+export interface PairingInitiation
+export interface PairingInitiation :: exchange: PairingExchange
+export interface PairingInitiation :: message: Uint8Array
 export interface SessionAccepted
 export interface SessionAccepted :: peer: SessionIdentityKey // gitleaks:allow (an API name or signature, not a secret)
 export interface SessionAccepted :: plaintext: Uint8Array

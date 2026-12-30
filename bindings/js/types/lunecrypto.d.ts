@@ -115,6 +115,20 @@ export interface KexInitiation {
 
 
 /**
+ * The result of `pairingInitiate` and `pairingInitiateReconnect`: the initiator's state and
+ * the message to send to the responder. Call `exchange.free()` when done with the state. The
+ * message is public data.
+ */
+export interface PairingInitiation {
+    /** The initiator's state. It has no keys until `bindTranscript` and `confirm`. */
+    exchange: PairingExchange;
+    /** The message (1572 bytes). */
+    message: Uint8Array;
+}
+
+
+
+/**
  * The result of a KEM `encapsulate`: the ciphertext to send to the holder of the
  * decapsulation key and the shared secret it carries. The shared secret is a copy in JS
  * memory: use it through an AEAD or a KDF, never directly, and overwrite it
@@ -816,6 +830,250 @@ export class MlsPendingJoin {
      * None in practice: the only failure is the JS engine refusing to build the result array.
      */
     members(): MlsMember[];
+}
+
+/**
+ * The 32-byte input for the application's comparison code: both sides derive the same one.
+ * Secret: show only the short code made from it. A short code can be ground by an attacker who
+ * knows the one-time secret, so use a long code or a commitment to nonces.
+ *
+ * Call `free()` when the code has been compared: it wipes the secret in wasm memory. The
+ * bytes returned by `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
+ */
+export class PairingComparisonSecret {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the secret in JS memory. `free()` wipes the secret inside wasm memory but
+     * not this copy: overwrite it (`fill(0)`) when done, and never log it.
+     */
+    exposeSecret(): Uint8Array;
+}
+
+/**
+ * A confirmed exchange: the key of each direction, the comparison secret and the saved key.
+ * Each method returns a new object that you own and `free()`.
+ *
+ * **No key before the code is accepted.** In a first pairing, a responder that reaches this
+ * state may be talking to someone who saw the QR code. Until the user accepts the comparison
+ * code, use only the comparison secret, and neither use nor store the send, receive or saved
+ * key.
+ *
+ * Call `free()` when you have taken what you need: it wipes the keys in wasm memory. Secret
+ * bytes reach JS memory only through `exposeSecret()` of the returned objects; overwrite those
+ * copies (`fill(0)`).
+ */
+export class PairingConfirmed {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The input for the application's comparison code, equal on both sides.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) cannot happen: the secret has the right length.
+     */
+    comparisonSecret(): PairingComparisonSecret;
+    /**
+     * The key for data this side receives: the peer's send key.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) cannot happen: the key has the right length.
+     */
+    receiveKey(): XChaCha20Poly1305Key;
+    /**
+     * The key to keep for a later reconnect, equal on both sides. Read the warning on the
+     * class before storing it.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) cannot happen: the key has the right length.
+     */
+    savedKey(): PairingSavedKey;
+    /**
+     * The key for data this side sends: the peer's receive key.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) cannot happen: the key has the right length.
+     */
+    sendKey(): XChaCha20Poly1305Key;
+}
+
+/**
+ * One side of an exchange before the transcript step: it has no keys. `bindTranscript`
+ * consumes it.
+ *
+ * Call `free()` once, also after it was consumed or a call failed: it wipes the state in wasm
+ * memory. Nothing secret of this object enters JS memory.
+ */
+export class PairingExchange {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Binds the hash of the transcript (64 bytes, SHA-512 of the public key, the message,
+     * both sides' nonces and `psk_id`) and consumes the exchange, on failure too. Both sides
+     * must use the same bytes, or `confirm` fails.
+     *
+     * # Errors
+     *
+     * `InvalidParameter` (code 3) if the exchange was consumed or `transcript_hash` is not
+     * 64 bytes.
+     */
+    bindTranscript(transcript_hash: Uint8Array): PairingUnconfirmed;
+}
+
+/**
+ * The secret of a first pairing: 48 random bytes both devices learn over a channel an attacker cannot read, such as a QR code one shows and the other scans. Use it for one pairing only; the responder accepts one message per one-time secret, and does so before it reveals its nonce.
+ *
+ * Call `free()` when the pairing is done or has failed: it wipes the secret in wasm memory. The bytes you pass to `fromBytes` and get from `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
+ */
+export class PairingOneTimeSecret {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy when it is secret).
+     * Throws `LunecryptoError` with code 1 when the length is not exactly the key's.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong length.
+     */
+    static fromBytes(bytes: Uint8Array): PairingOneTimeSecret;
+}
+
+/**
+ * The responder of one exchange: an ML-KEM-1024 key pair whose public key the initiator
+ * encapsulates to. `respond` and `respondReconnect` consume it, so one object reads one
+ * message. Make a new one for every pairing and every reconnect.
+ *
+ * Call `free()` once, also after it was consumed or a call failed: it wipes the secret key in
+ * wasm memory. The secret key never enters JS memory, unless you made the object with
+ * `fromKey` from a key whose bytes you hold.
+ */
+export class PairingResponder {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A responder with a key you hold, for an application that must survive a restart
+     * between showing the public key and reading the message. Use the key for one pairing
+     * only, and never also for the raw `kem`. The key object is copied and stays yours to
+     * `free()`.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) cannot happen for a key object made by this package.
+     */
+    static fromKey(key: MlKem1024DecapsulationKey): PairingResponder;
+    /**
+     * A responder with a fresh key pair from the platform's randomness.
+     *
+     * # Errors
+     *
+     * `Rng` (code 2) if the randomness source failed.
+     */
+    static generate(): PairingResponder;
+    /**
+     * The public key to give the initiator (public data).
+     *
+     * # Errors
+     *
+     * `InvalidParameter` (code 3) if the responder was consumed.
+     */
+    publicKey(): MlKem1024EncapsulationKey;
+    /**
+     * Reads the initiator's reconnect message, with the saved key of an earlier confirmed
+     * exchange (which stays usable), and consumes the responder, on failure too. A wrong
+     * `saved` key, `psk_id` or `context` fails at `confirm`, not here.
+     *
+     * # Errors
+     *
+     * As `respond`; `Rejected` (code 1) if `message` is not a reconnect message of 1572 bytes.
+     */
+    respondReconnect(message: Uint8Array, saved: PairingSavedKey, psk_id: Uint8Array, context: Uint8Array): PairingExchange;
+    /**
+     * Reads the initiator's first-pairing message and consumes the responder, on failure too.
+     * A wrong `secret`, `psk_id` or `context`, or a modified message of the right shape, gives
+     * no error here: it fails at `confirm`.
+     *
+     * # Errors
+     *
+     * `InvalidParameter` (code 3) if the responder was consumed, if `psk_id` is not 1 to 255
+     * bytes or `context` is over 65,000 bytes; `Rejected` (code 1) if `message` is not a
+     * first-pairing message of 1572 bytes.
+     */
+    respond(message: Uint8Array, secret: PairingOneTimeSecret, psk_id: Uint8Array, context: Uint8Array): PairingExchange;
+}
+
+/**
+ * The 48-byte key both sides keep after a confirmed exchange, the pre-shared key of a later reconnect. Store it somewhere protected.
+ *
+ * It may be used for many reconnects: the application either keeps one and ignores the new ones, or rotates to the new one after each reconnect. Both ways use fresh ML-KEM keys each time (a new `PairingResponder` per reconnect), so a saved key stolen later does not open recorded earlier connections. Keeping one is simple and the two sides cannot get out of step, but a stolen key lets the thief pose as either device until the devices pair again. Rotating makes an old copy useless once both sides have moved on, but if a connection drops at the end one side may hold the new key and the other the old one, so the application must keep the old key until a reconnect with the new one is confirmed. A one-time secret stays limited to one pairing.
+ *
+ * Call `free()` when you no longer need the object: it wipes the key in wasm memory. The bytes you pass to `fromBytes` and get from `exposeSecret()` stay in JS memory until you overwrite them (`fill(0)`).
+ */
+export class PairingSavedKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy when it is secret).
+     * Throws `LunecryptoError` with code 1 when the length is not exactly the key's.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong length.
+     */
+    static fromBytes(bytes: Uint8Array): PairingSavedKey;
+}
+
+/**
+ * One side of an exchange that has bound the transcript and waits for the peer's
+ * confirmation tag. It has no keys. `confirm` consumes it.
+ *
+ * Call `free()` once, also after it was consumed or a call failed: it wipes the state in wasm
+ * memory. Only the tag, which is sent to the peer, enters JS memory.
+ */
+export class PairingUnconfirmed {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Checks the peer's tag and consumes the object, on failure too. A wrong secret, `psk_id`,
+     * context or transcript, a modified message and a wrong tag all fail here.
+     *
+     * # Errors
+     *
+     * `InvalidParameter` (code 3) if the object was consumed; `Rejected` (code 1) for a tag
+     * that does not match, of any length.
+     */
+    confirm(peer_tag: Uint8Array): PairingConfirmed;
+    /**
+     * This side's confirmation tag (32 bytes), to send to the peer.
+     *
+     * # Errors
+     *
+     * `InvalidParameter` (code 3) if the object was consumed.
+     */
+    confirmationTag(): Uint8Array;
 }
 
 /**
@@ -1652,6 +1910,37 @@ export function mlsMemberFingerprint(identity: Uint8Array, signature_key: Uint8A
 export function mlsParseKeyPackage(key_package: Uint8Array): MlsKeyPackageInfo;
 
 /**
+ * A fresh one-time secret from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function pairingGenerateOneTimeSecret(): PairingOneTimeSecret;
+
+/**
+ * Starts a first pairing with the owner of `peer`: returns the initiator's state and the
+ * message to send. `secret` is the one-time secret both sides know, `psk_id` (1 to 255 bytes)
+ * its public name and `context` (up to 65,000 bytes) the protocol.
+ *
+ * # Errors
+ *
+ * `InvalidParameter` (code 3) if `psk_id` or `context` is out of bounds; `Rejected` (code 1)
+ * if `peer` is not a valid public key; `Rng` (code 2) if the randomness source failed.
+ */
+export function pairingInitiate(peer: MlKem1024EncapsulationKey, secret: PairingOneTimeSecret, psk_id: Uint8Array, context: Uint8Array): PairingInitiation;
+
+/**
+ * Starts a reconnect with the saved key of an earlier confirmed exchange (which stays
+ * usable), as `pairingInitiate`. The responder needs a new `PairingResponder`.
+ *
+ * # Errors
+ *
+ * As `pairingInitiate`.
+ */
+export function pairingInitiateReconnect(peer: MlKem1024EncapsulationKey, saved: PairingSavedKey, psk_id: Uint8Array, context: Uint8Array): PairingInitiation;
+
+/**
  * Hashes `password` with Argon2id (m = 19456 KiB, t = 2, p = 1, a fresh random
  * 16-byte salt) and returns the standard PHC string to store as is. It is slow and
  * memory-hungry on purpose.
@@ -1903,6 +2192,13 @@ export interface InitOutput {
     readonly __wbg_mlsclient_free: (a: number, b: number) => void;
     readonly __wbg_mlsgroup_free: (a: number, b: number) => void;
     readonly __wbg_mlspendingjoin_free: (a: number, b: number) => void;
+    readonly __wbg_pairingcomparisonsecret_free: (a: number, b: number) => void;
+    readonly __wbg_pairingconfirmed_free: (a: number, b: number) => void;
+    readonly __wbg_pairingexchange_free: (a: number, b: number) => void;
+    readonly __wbg_pairingonetimesecret_free: (a: number, b: number) => void;
+    readonly __wbg_pairingresponder_free: (a: number, b: number) => void;
+    readonly __wbg_pairingsavedkey_free: (a: number, b: number) => void;
+    readonly __wbg_pairingunconfirmed_free: (a: number, b: number) => void;
     readonly __wbg_session_free: (a: number, b: number) => void;
     readonly __wbg_sessionaccount_free: (a: number, b: number) => void;
     readonly __wbg_sessionbundle_free: (a: number, b: number) => void;
@@ -2023,6 +2319,26 @@ export interface InitOutput {
     readonly mlspendingjoin_accept: (a: number, b: number, c: any) => [number, number, number];
     readonly mlspendingjoin_inviter: (a: number) => [number, number, number];
     readonly mlspendingjoin_members: (a: number) => [number, number, number];
+    readonly pairingGenerateOneTimeSecret: () => [number, number, number];
+    readonly pairingInitiate: (a: number, b: number, c: any, d: any) => [number, number, number];
+    readonly pairingInitiateReconnect: (a: number, b: number, c: any, d: any) => [number, number, number];
+    readonly pairingcomparisonsecret_exposeSecret: (a: number) => any;
+    readonly pairingconfirmed_comparisonSecret: (a: number) => [number, number, number];
+    readonly pairingconfirmed_receiveKey: (a: number) => [number, number, number];
+    readonly pairingconfirmed_savedKey: (a: number) => [number, number, number];
+    readonly pairingconfirmed_sendKey: (a: number) => [number, number, number];
+    readonly pairingexchange_bindTranscript: (a: number, b: any) => [number, number, number];
+    readonly pairingonetimesecret_exposeSecret: (a: number) => any;
+    readonly pairingonetimesecret_fromBytes: (a: any) => [number, number, number];
+    readonly pairingresponder_fromKey: (a: number) => [number, number, number];
+    readonly pairingresponder_generate: () => [number, number, number];
+    readonly pairingresponder_publicKey: (a: number) => [number, number, number];
+    readonly pairingresponder_respond: (a: number, b: any, c: number, d: any, e: any) => [number, number, number];
+    readonly pairingresponder_respondReconnect: (a: number, b: any, c: number, d: any, e: any) => [number, number, number];
+    readonly pairingsavedkey_exposeSecret: (a: number) => any;
+    readonly pairingsavedkey_fromBytes: (a: any) => [number, number, number];
+    readonly pairingunconfirmed_confirm: (a: number, b: any) => [number, number, number];
+    readonly pairingunconfirmed_confirmationTag: (a: number) => [number, number, number];
     readonly passwordArgon2idHash: (a: any) => [number, number, number, number];
     readonly passwordArgon2idVerify: (a: any, b: any) => [number, number];
     readonly passwordHash: (a: any) => [number, number, number, number];

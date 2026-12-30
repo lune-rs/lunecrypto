@@ -820,3 +820,223 @@ test('mls: the recorded fixture imports, processes and continues (D97)', () => {
   assert.equal(hexOf(pendingCarol.epochAuthenticator()), f.update_authenticator);
   freeAll(key, bobClient, alice, bob, carol, pendingCarol);
 });
+
+// ---------------------------------------------------------------------------------------
+// Pairing
+// ---------------------------------------------------------------------------------------
+
+const pskId = enc.encode('desktop-1');
+const context = enc.encode('app v1');
+
+/** Frees what a test made, whatever happens; every object handed to `own` is freed once. */
+function scoped(f) {
+  const owned = [];
+  const own = (o) => {
+    owned.push(o);
+    return o;
+  };
+  try {
+    return f(own);
+  } finally {
+    for (const o of owned) o.free();
+  }
+}
+
+/** One exchange up to `PairingUnconfirmed` on both sides, first pairing or reconnect. */
+function pairingUnconfirmed(own, { secret, saved }) {
+  const responder = own(lc.PairingResponder.generate());
+  const publicKey = own(responder.publicKey());
+  const started = saved === undefined
+    ? lc.pairingInitiate(publicKey, secret, pskId, context)
+    : lc.pairingInitiateReconnect(publicKey, saved, pskId, context);
+  const initiatorExchange = own(started.exchange);
+  const responderExchange = own(saved === undefined
+    ? responder.respond(started.message, secret, pskId, context)
+    : responder.respondReconnect(started.message, saved, pskId, context));
+  const hash = lc.hashSha512Digest(started.message);
+  return {
+    responder,
+    publicKey,
+    message: started.message,
+    initiatorExchange,
+    responderExchange,
+    initiator: own(initiatorExchange.bindTranscript(hash)),
+    answerer: own(responderExchange.bindTranscript(hash)),
+  };
+}
+
+function pairingConfirmed(own, keys) {
+  const sides = pairingUnconfirmed(own, keys);
+  const initiatorTag = sides.initiator.confirmationTag();
+  const responderTag = sides.answerer.confirmationTag();
+  return {
+    ...sides,
+    first: own(sides.initiator.confirm(responderTag)),
+    second: own(sides.answerer.confirm(initiatorTag)),
+  };
+}
+
+/** The direction keys protect data both ways, and the comparison secrets agree. */
+function pairingWorks(own, first, second) {
+  for (const [from, to] of [[first, second], [second, first]]) {
+    const box = lc.aeadSeal(own(from.sendKey()), enc.encode('hello'), empty);
+    assert.deepEqual(lc.aeadOpen(own(to.receiveKey()), box, empty), enc.encode('hello'));
+  }
+  assert.deepEqual(own(first.comparisonSecret()).exposeSecret(), own(second.comparisonSecret()).exposeSecret());
+}
+
+test('pairing: a first pairing and two reconnects with one saved key', () => {
+  scoped((own) => {
+    const secret = own(lc.pairingGenerateOneTimeSecret());
+    const first = pairingConfirmed(own, { secret });
+    assert.equal(first.message.length, 1572);
+    pairingWorks(own, first.first, first.second);
+
+    const saved = own(first.first.savedKey());
+    const bytes = saved.exposeSecret();
+    assert.equal(bytes.length, 48);
+    assert.deepEqual(own(first.second.savedKey()).exposeSecret(), bytes);
+    for (let i = 0; i < 2; i++) {
+      const again = pairingConfirmed(own, { saved });
+      pairingWorks(own, again.first, again.second);
+      // Still usable, and unchanged.
+      assert.deepEqual(saved.exposeSecret(), bytes);
+    }
+    bytes.fill(0);
+  });
+});
+
+test('pairing: a consumed object throws code 3 and its consuming call empties it on failure too', () => {
+  scoped((own) => {
+    const secret = own(lc.pairingGenerateOneTimeSecret());
+    const invalid = (f) => assert.throws(f, (e) => isLunecryptoError(e, 3));
+    const rejected = (f) => assert.throws(f, (e) => isLunecryptoError(e, 1));
+
+    const sides = pairingConfirmed(own, { secret });
+    const { responder, message } = sides;
+    const hash = lc.hashSha512Digest(message);
+    invalid(() => responder.publicKey());
+    invalid(() => responder.respond(message, secret, pskId, context));
+    invalid(() => responder.respondReconnect(message, own(sides.first.savedKey()), pskId, context));
+    invalid(() => sides.initiatorExchange.bindTranscript(hash));
+    invalid(() => sides.responderExchange.bindTranscript(hash));
+    invalid(() => sides.initiator.confirmationTag());
+    invalid(() => sides.initiator.confirm(new Uint8Array(32)));
+    invalid(() => sides.answerer.confirm(new Uint8Array(32)));
+
+    // A failed call consumes too: a bad message, a psk_id out of bounds, a non-array.
+    for (const [bad, expect] of [
+      [(r) => r.respond(new Uint8Array(1571), secret, pskId, context), rejected],
+      [(r) => r.respond(message, secret, empty, context), invalid],
+      [(r) => r.respond(message, secret, new Uint8Array(256), context), invalid],
+      [(r) => r.respond(message, secret, pskId, new Uint8Array(65001)), invalid],
+      [(r) => r.respond('message', secret, pskId, context), invalid],
+      [(r) => r.respondReconnect(message, own(sides.first.savedKey()), pskId, context), rejected],
+    ]) {
+      const r = own(lc.PairingResponder.generate());
+      expect(() => bad(r));
+      invalid(() => r.publicKey());
+      invalid(() => r.respond(message, secret, pskId, context));
+    }
+    // A wrong-length transcript hash, and it consumes.
+    for (const length of [0, 63, 65]) {
+      const r = own(lc.PairingResponder.generate());
+      const exchange = own(lc.pairingInitiate(own(r.publicKey()), secret, pskId, context).exchange);
+      invalid(() => exchange.bindTranscript(new Uint8Array(length)));
+      invalid(() => exchange.bindTranscript(new Uint8Array(64)));
+    }
+    // A wrong-length or wrong tag is rejected, and it consumes.
+    for (const change of [(t) => t.subarray(0, 31), (t) => Uint8Array.from([...t, 0]), () => empty, (t) => t.map((b) => b ^ 1)]) {
+      const { initiator, answerer } = pairingUnconfirmed(own, { secret });
+      const tag = answerer.confirmationTag();
+      rejected(() => initiator.confirm(change(tag)));
+      invalid(() => initiator.confirm(tag));
+      invalid(() => initiator.confirmationTag());
+    }
+    // A wrong secret is no error when the message is read: it fails at confirm.
+    const r = own(lc.PairingResponder.generate());
+    const started = lc.pairingInitiate(own(r.publicKey()), secret, pskId, context);
+    const other = own(lc.pairingGenerateOneTimeSecret());
+    const answerer = own(own(r.respond(started.message, other, pskId, context)).bindTranscript(new Uint8Array(64)));
+    const initiator = own(own(started.exchange).bindTranscript(new Uint8Array(64)));
+    rejected(() => initiator.confirm(answerer.confirmationTag()));
+    rejected(() => lc.PairingOneTimeSecret.fromBytes(new Uint8Array(47)));
+    rejected(() => lc.PairingSavedKey.fromBytes(new Uint8Array(49)));
+  });
+});
+
+test('pairing: an argument that wasm-bindgen refuses leaves the object usable', () => {
+  scoped((own) => {
+    const secret = own(lc.pairingGenerateOneTimeSecret());
+    const freed = lc.pairingGenerateOneTimeSecret();
+    freed.free();
+    const responder = own(lc.PairingResponder.generate());
+    const started = lc.pairingInitiate(own(responder.publicKey()), secret, pskId, context);
+    own(started.exchange);
+    assert.throws(() => responder.respond(started.message, freed, pskId, context), /null pointer/);
+    assert.throws(() => responder.respond(started.message, {}, pskId, context), /expected instance of/);
+    own(responder.respond(started.message, secret, pskId, context));
+  });
+});
+
+test('pairing: free() works once in every state, live, consumed or failed', () => {
+  const secret = lc.pairingGenerateOneTimeSecret();
+  const made = [secret];
+  const track = (o) => {
+    made.push(o);
+    return o;
+  };
+  try {
+    // Live in every state, then consumed in every state, then failed in every state.
+    const live = pairingConfirmed(track, { secret });
+    track(live.first.sendKey());
+    track(live.first.comparisonSecret());
+    track(live.first.savedKey());
+    const unused = track(lc.PairingResponder.generate());
+    const started = lc.pairingInitiate(track(unused.publicKey()), secret, pskId, context);
+    track(started.exchange);
+    pairingUnconfirmed(track, { secret });
+    const failed = track(lc.PairingResponder.generate());
+    assert.throws(() => failed.respond(empty, secret, pskId, context));
+    const { initiator } = pairingUnconfirmed(track, { secret });
+    assert.throws(() => initiator.confirm(empty));
+  } finally {
+    // One free each succeeds; a second one is refused by wasm-bindgen, nothing worse.
+    for (const o of made) o.free();
+  }
+  assert.ok(made.length > 20, `${made.length} objects`);
+  for (const o of made) assert.throws(() => o.free());
+  // The package still works afterwards.
+  scoped((own) => {
+    const again = pairingConfirmed(own, { secret: own(lc.pairingGenerateOneTimeSecret()) });
+    pairingWorks(own, again.first, again.second);
+  });
+});
+
+/** The methods a class gives its instances, without the lifecycle ones. */
+function methodsOf(Class) {
+  return Object.getOwnPropertyNames(Class.prototype)
+    .filter((name) => !['constructor', 'free', '__destroy_into_raw'].includes(name))
+    .sort();
+}
+
+test('pairing: no state class has a method that returns secret bytes', () => {
+  // An allow-list: a new method on a state class fails here until it is checked.
+  assert.deepEqual(methodsOf(lc.PairingResponder), ['publicKey', 'respond', 'respondReconnect']);
+  assert.deepEqual(methodsOf(lc.PairingExchange), ['bindTranscript']);
+  assert.deepEqual(methodsOf(lc.PairingUnconfirmed), ['confirm', 'confirmationTag']);
+  assert.deepEqual(methodsOf(lc.PairingConfirmed), ['comparisonSecret', 'receiveKey', 'savedKey', 'sendKey']);
+  // The instrument: the same list sees exposeSecret on a secret class.
+  for (const Class of [lc.PairingOneTimeSecret, lc.PairingSavedKey, lc.PairingComparisonSecret]) {
+    assert.ok(methodsOf(Class).includes('exposeSecret'), Class.name);
+  }
+  // What a confirmed exchange returns are objects, never bytes.
+  scoped((own) => {
+    const { first } = pairingConfirmed(own, { secret: own(lc.pairingGenerateOneTimeSecret()) });
+    for (const name of methodsOf(lc.PairingConfirmed)) {
+      const value = own(first[name]());
+      assert.ok(!(value instanceof Uint8Array), name);
+      assert.deepEqual(Object.keys(value), ['__wbg_ptr'], name);
+    }
+  });
+});

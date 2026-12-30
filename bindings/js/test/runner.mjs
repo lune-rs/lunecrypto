@@ -673,6 +673,125 @@ function rtMls(lc) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Pairing (the pairing vector file)
+// ---------------------------------------------------------------------------------------
+
+/** The ops of the pairing vector file. */
+export const isPairingOp = (op) => op === 'rt_pairing' || op.startsWith('pairing_');
+
+function concat(parts) {
+  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/** The four values of a confirmed exchange as bytes, each from an object of its own. */
+function pairingValues(own, confirmed) {
+  return {
+    send: own(confirmed.sendKey()).exposeSecret(),
+    receive: own(confirmed.receiveKey()).exposeSecret(),
+    comparison: own(confirmed.comparisonSecret()).exposeSecret(),
+    saved: own(confirmed.savedKey()).exposeSecret(),
+  };
+}
+
+function pairingRespond(lc) {
+  return (c) => {
+    want(c, 8);
+    const kind = sizeArg(c, 1);
+    if (kind !== 1 && kind !== 2) throw fail(c, `kind ${kind}`);
+    const message = bytesArg(c, 2);
+    const pskId = bytesArg(c, 4);
+    const context = bytesArg(c, 5);
+    const hash = bytesArg(c, 6);
+    const peerTag = bytesArg(c, 7);
+    withKeys((own) => {
+      const key = fixedKey(c, own, lc.MlKem1024DecapsulationKey, 0);
+      const psk = fixedKey(c, own, kind === 1 ? lc.PairingOneTimeSecret : lc.PairingSavedKey, 3);
+      expectBytes(c, attempt(c, () => {
+        const responder = own(lc.PairingResponder.fromKey(key));
+        const exchange = own(kind === 1
+          ? responder.respond(message, psk, pskId, context)
+          : responder.respondReconnect(message, psk, pskId, context));
+        const unconfirmed = own(exchange.bindTranscript(hash));
+        const tag = unconfirmed.confirmationTag();
+        const confirmed = own(unconfirmed.confirm(peerTag));
+        const values = pairingValues(own, confirmed);
+        return concat([tag, values.send, values.receive, values.comparison, values.saved]);
+      }));
+    });
+  };
+}
+
+/**
+ * One exchange with a fresh responder: a first pairing with `secret`, or a reconnect with the
+ * two saved keys when `secret` is null. Both sides bind the SHA-512 of the message sent.
+ * `flip` is null, or 'message' or 'tag' to change one bit of the message the responder reads or
+ * of the responder's tag: the initiator's `confirm` must then refuse, and null is returned.
+ */
+function pairingExchange(c, lc, own, { secret, mine, theirs, pskId, context, flip }) {
+  const responder = own(needOk(c, 'generate', () => lc.PairingResponder.generate()));
+  const publicKey = own(needOk(c, 'public_key', () => responder.publicKey()));
+  const started = needOk(c, 'initiate', () => secret !== null
+    ? lc.pairingInitiate(publicKey, secret, pskId, context)
+    : lc.pairingInitiateReconnect(publicKey, mine, pskId, context));
+  const initiatorExchange = own(started.exchange);
+  if (started.message.length !== 1572) throw fail(c, `message is ${started.message.length} bytes`);
+  const received = flip === 'message' ? flipLast(started.message) : started.message;
+  const responderExchange = own(needOk(c, 'respond', () => secret !== null
+    ? responder.respond(received, secret, pskId, context)
+    : responder.respondReconnect(received, theirs, pskId, context)));
+  const hash = needOk(c, 'hash', () => lc.hashSha512Digest(started.message));
+  const initiator = own(needOk(c, 'bind (initiator)', () => initiatorExchange.bindTranscript(hash)));
+  const answerer = own(needOk(c, 'bind (responder)', () => responderExchange.bindTranscript(hash)));
+  const initiatorTag = needOk(c, 'tag (initiator)', () => initiator.confirmationTag());
+  const responderTag = needOk(c, 'tag (responder)', () => answerer.confirmationTag());
+  if (flip !== null) {
+    const tag = flip === 'tag' ? flipLast(responderTag) : responderTag;
+    needRejected(c, `confirm after a changed ${flip}`, () => initiator.confirm(tag));
+    return null;
+  }
+  return [
+    own(needOk(c, 'confirm (initiator)', () => initiator.confirm(responderTag))),
+    own(needOk(c, 'confirm (responder)', () => answerer.confirm(initiatorTag))),
+  ];
+}
+
+/** Checks that the two confirmed sides agree: each one's send key is the other's receive key. */
+function pairingAgreement(c, own, [initiator, responder]) {
+  const a = pairingValues(own, initiator);
+  const b = pairingValues(own, responder);
+  if (!equal(a.send, b.receive) || !equal(a.receive, b.send)) throw fail(c, 'the direction keys differ');
+  if (equal(a.send, a.receive)) throw fail(c, 'both directions have one key');
+  if (!equal(a.comparison, b.comparison)) throw fail(c, 'the comparison secrets differ');
+  if (!equal(a.saved, b.saved)) throw fail(c, 'the saved keys differ');
+}
+
+/** The round trip the vector file describes: the line names only `psk_id` and the context. */
+function rtPairing(lc) {
+  return (c) => {
+    want(c, 2);
+    const pskId = bytesArg(c, 0);
+    const context = bytesArg(c, 1);
+    if (c.expect !== 'OK') throw fail(c, `a round trip expects OK, not ${c.expect}`);
+    withKeys((own) => {
+      const secret = own(needOk(c, 'secret', () => lc.pairingGenerateOneTimeSecret()));
+      const first = { secret, mine: null, theirs: null, pskId, context };
+      const sides = pairingExchange(c, lc, own, { ...first, flip: null });
+      pairingAgreement(c, own, sides);
+      const [mine, theirs] = sides.map((side) => own(side.savedKey()));
+      pairingAgreement(c, own, pairingExchange(c, lc, own, { secret: null, mine, theirs, pskId, context, flip: null }));
+      pairingExchange(c, lc, own, { ...first, flip: 'message' });
+      pairingExchange(c, lc, own, { ...first, flip: 'tag' });
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------------------
 // The table and the driver
 // ---------------------------------------------------------------------------------------
 
@@ -800,6 +919,8 @@ export function operations(lc) {
     mls_key_package_info: mlsKeyPackageInfo(lc),
     mls_group_process: mlsGroupProcess(lc),
     rt_mls: rtMls(lc),
+    pairing_respond: pairingRespond(lc),
+    rt_pairing: rtPairing(lc),
   };
   for (const [suffix, cls, fn, sigLen] of signSuites) {
     ops[`sign${suffix}_verifying_key`] = signVerifyingKey(lc, `${cls}SigningKey`, `${fn}VerifyingKey`);

@@ -90,7 +90,20 @@
     try { runLine(operations(lc), tokens.join(' ')); } catch { refused = true; }
     check('runner refuses a wrong expectation', refused);
 
-    window.__result = { done: true, checks, vectors };
+    // The pairing vector file, every line of it.
+    const pairingText = await (await fetch('/vectors/pairing_cross_language_v1.txt')).text();
+    const pairing = runVectors(lc, pairingText);
+    check('pairing vector cases all ran', pairing.ran === pairing.total && pairing.total > 0 && pairing.failures.length === 0);
+
+    // Instrument: the same for a pairing line.
+    const paired = pairingText.split('\n').find((l) => l.startsWith('pairing_respond ') && !/ ERR:\d+$/.test(l));
+    const parts = paired.split(' ');
+    parts[parts.length - 1] = parts[parts.length - 1] === 'aa' ? 'bb' : 'aa';
+    let pairingRefused = false;
+    try { runLine(operations(lc), parts.join(' ')); } catch { pairingRefused = true; }
+    check('runner refuses a wrong pairing expectation', pairingRefused);
+
+    window.__result = { done: true, checks, vectors, pairing };
   } catch (error) {
     window.__result = { done: true, checks, error: String(error && error.stack || error) };
   }
