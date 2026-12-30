@@ -22,6 +22,7 @@ import (
 	"lunecrypto/go/mac"
 	"lunecrypto/go/mac/hmacsha256"
 	"lunecrypto/go/mls"
+	"lunecrypto/go/pairing"
 	"lunecrypto/go/password"
 	"lunecrypto/go/password/argon2id"
 	"lunecrypto/go/sealed"
@@ -82,6 +83,17 @@ var surface = map[string]any{
 	"kex::public_key":                       (*kex.SecretKey).PublicKey,
 	"kex::initiate":                         kex.Initiate,
 	"kex::respond":                          kex.Respond,
+	"pairing::OneTimeSecret":                (*pairing.OneTimeSecret)(nil),
+	"pairing::SavedKey":                     (*pairing.SavedKey)(nil),
+	"pairing::ComparisonSecret":             (*pairing.ComparisonSecret)(nil),
+	"pairing::PublicKey":                    (*pairing.PublicKey)(nil),
+	"pairing::Responder":                    (*pairing.Responder)(nil),
+	"pairing::Exchange":                     (*pairing.Exchange)(nil),
+	"pairing::Unconfirmed":                  (*pairing.Unconfirmed)(nil),
+	"pairing::Confirmed":                    (*pairing.Confirmed)(nil),
+	"pairing::generate_one_time_secret":     pairing.GenerateOneTimeSecret,
+	"pairing::initiate":                     pairing.Initiate,
+	"pairing::initiate_reconnect":           pairing.InitiateReconnect,
 	"kem::DecapsulationKey":                 (*kem.DecapsulationKey)(nil),
 	"kem::EncapsulationKey":                 (*kem.EncapsulationKey)(nil),
 	"kem::SharedSecret":                     (*kem.SharedSecret)(nil),

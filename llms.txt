@@ -7,6 +7,7 @@ Status: 1.0. The Rust, C, Go and JavaScript interfaces and every wire format are
 Read before you use it:
 
 - Sessions: the 1:1 session handshake (PQXDH composed onto vodozemac's Double Ratchet) is lunecrypto's own unaudited composition.
+- Pairing: the key splitting and confirmation tags that `pairing` adds on top of HPKE PSK mode are unaudited, and ML-KEM in HPKE is an Internet-Draft.
 - Groups: MLS groups here are not post-quantum.
 - Dependencies: several dependencies are unaudited; the [security page](docs/guide/security.md) says which, with sources.
 - Trust: a peer's identity key or a new group member is trusted only after its fingerprint is compared over a channel you already trust, never one taken from the received bundle or key package.
@@ -35,6 +36,7 @@ Read before you use it:
 - [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
 - [Encrypt a message to someone's public key](docs/guide/choose.md#seal-to-public-key): You send one message to someone who has published a public key, and they may be offline: an encrypted note for a user, a backup readable only by a recovery key, a report encrypted to a collector.
 - [Agree a key between two parties](docs/guide/choose.md#exchange-key): An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design.
+- [Pair two devices with a shared secret](docs/guide/choose.md#pair-devices): Two devices that already share a 48-byte random secret (for example, one shows it in a QR code and the other scans it) must agree on a key for each direction, check that the other side holds the same keys, and reconnect later.
 - [Send a shared secret to a public key](docs/guide/choose.md#encapsulate): You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design.
 - [Send a shared secret to a public key with ML-KEM](docs/guide/choose.md#encapsulate-mlkem): A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568).
 - [Sign data with a key pair (post-quantum default)](docs/guide/choose.md#sign): A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes.
@@ -84,6 +86,10 @@ Read before you use it:
 - [exchange-key (C)](examples/exchange-key/c/main.c): runnable C example
 - [exchange-key (Go)](examples/exchange-key/go/main.go): runnable Go example
 - [exchange-key (TypeScript)](examples/exchange-key/ts/main.ts): runnable TypeScript example
+- [pair-devices](examples/pair-devices/rust/main.rs): runnable Rust example
+- [pair-devices (C)](examples/pair-devices/c/main.c): runnable C example
+- [pair-devices (Go)](examples/pair-devices/go/main.go): runnable Go example
+- [pair-devices (TypeScript)](examples/pair-devices/ts/main.ts): runnable TypeScript example
 - [encapsulate](examples/encapsulate/rust/main.rs): runnable Rust example
 - [encapsulate (C)](examples/encapsulate/c/main.c): runnable C example
 - [encapsulate (Go)](examples/encapsulate/go/main.go): runnable Go example

@@ -3,7 +3,8 @@
 The Rust crate `lunecrypto` (`crates/lunecrypto`, used by a path dependency, see [Rust](#rust)), the C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
 and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) are the same
 surface: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
-`kex` and `sealed`, and the stateful `session` (end-to-end sessions, the first objects with a
+`kex` and `sealed`, `pairing` (four handles that step through one exchange; see
+[Pairing](#pairing-handles-and-secrets)), and the stateful `session` (end-to-end sessions, the first objects with a
 lifetime; see [Sessions](#sessions-handles-lifetime-and-threads)). They are thin: none of them
 makes a cryptographic decision, they all call the same Rust code, and they all draw randomness
 from the operating system (a session's ratchet draws some itself, see below). The names per task are
@@ -21,8 +22,8 @@ differently in each** (see [What is wiped](#what-is-wiped)).
 
 ## What is not exposed
 
-- The `_with_rng` functions (the 32 of the primitives and those of `session::Account` and
-  `session::Session`) and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are Rust only. A binding never takes a random source from its caller and never takes a nonce;
+- The `_with_rng` functions and methods (of the primitives, of `pairing`, of sessions and of
+  groups) and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are Rust only. A binding never takes a random source from its caller and never takes a nonce;
   the randomness lunecrypto draws is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
   browser).
 - `Secret` and `SecretVec` become each language's byte value (a caller buffer or a typed struct
@@ -71,7 +72,7 @@ edition = "2024"
 
 [dependencies]
 # Features: "session" for end-to-end sessions, "mls" for groups. The primitives (aead, hash,
-# mac, kdf, password, sign, kem, kex, sealed) need none; drop a feature you do not use.
+# mac, kdf, password, sign, kem, kex, sealed, pairing) need none; drop a feature you do not use.
 lunecrypto = { path = "../lunecrypto/crates/lunecrypto", features = ["session", "mls"] }
 ```
 
@@ -177,7 +178,7 @@ A browser serves `bindings/js/dist/web/` as ES modules; the tests load it in hea
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
 `kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `session`. The package of a
+`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
 
@@ -231,6 +232,49 @@ else. The rules below hold for every `lc_*` function; the header documents each 
   code and NULL otherwise (0 is success and has none); never free it. `lc_wipe(p, n)` zeroes `n`
   bytes in a way the compiler does not remove; `p` NULL, `n` 0 or `n` above `PTRDIFF_MAX` is a
   no-op.
+
+## Pairing: handles and secrets
+
+`pairing` (task `pair-devices`) is for two devices that already share a 48-byte random secret.
+It is not `kex`: `kex` has no shared secret and confirms nothing. Follow the pairing
+[rules](rules.md#pairing) in every language; the bytes are in [formats](formats.md).
+
+One exchange steps through four handles, one per state. Only the last one has keys.
+
+| state | C | Go | TypeScript |
+|---|---|---|---|
+| responder, before the message | `lc_pairing_responder_t` | `*pairing.Responder` | `PairingResponder` |
+| after the message | `lc_pairing_exchange_t` | `*pairing.Exchange` | `PairingExchange` |
+| after the transcript hash | `lc_pairing_unconfirmed_t` | `*pairing.Unconfirmed` | `PairingUnconfirmed` |
+| confirmed | `lc_pairing_confirmed_t` | `*pairing.Confirmed` | `PairingConfirmed` |
+
+The initiator starts at the second state (`lc_pairing_initiate`, `pairing.Initiate`,
+`pairingInitiate`), which also gives the 1572-byte message.
+
+- **A consuming call empties the handle.** `respond`, `respond_reconnect`, `bind_transcript` and
+  `confirm` consume their handle, also when they fail, so one exchange accepts one message and one
+  tag. A later use is `InvalidParameter` (code 3) in all three languages, and you still free the
+  handle once: `lc_pairing_*_free` (NULL is a no-op; freeing twice is undefined behaviour), Go
+  `Close()` (safe to call twice and on nil), TypeScript `free()` (once, in a `finally`; a second
+  call, or a method after `free()`, throws `Error: null pointer passed to rust`, which has no
+  `code`).
+- **A refused caller mistake is different in C and Go.** A NULL pointer in C, or a nil secret or
+  saved key in Go, is refused before the handle is consumed.
+- **One handle, one thread.** In C never use one from two threads at once; Go serializes calls with
+  a mutex per value, so at most one of two concurrent `Confirm` calls succeeds; in TypeScript one
+  thread owns the module's memory.
+- **What leaves the library.** The public key, the message and the confirmation tag are public.
+  The one-time secret, the saved key, the comparison secret and the two direction keys are secret:
+  in C they are plain structs you `lc_wipe`; in Go values you `Wipe()`; in TypeScript each is its
+  own object that you `free()`. The responder's private key never leaves its handle unless you
+  supplied it (`from_key`).
+- **What `exposeSecret()` leaves in JavaScript memory.** The secret bytes of a `PairingOneTimeSecret`,
+  `PairingSavedKey`, `PairingComparisonSecret` or of the `XChaCha20Poly1305Key` returned by
+  `sendKey()` and `receiveKey()` reach the JavaScript heap only through `exposeSecret()`. That
+  `Uint8Array` is a copy the engine may have copied again: `free()` wipes the wasm memory, not the
+  copy, so overwrite it with `fill(0)`. The same holds for the bytes you pass to `fromBytes`.
+- **Keys work inside wasm.** `aeadSeal` and `aeadOpen` take the direction key objects, so no key
+  bytes have to enter JavaScript.
 
 ## Sessions: handles, lifetime and threads
 
@@ -384,8 +428,8 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run three vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
+All three bindings run four vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives), `pairing_cross_language_v1.txt` (pairing), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
 from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
 refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of all three. `cargo xtask examples` builds and runs every task's example in all four languages.
+Go and JavaScript runners each check that they ran every line of all four. `cargo xtask examples` builds and runs every task's example in all four languages.

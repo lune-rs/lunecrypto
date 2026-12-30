@@ -139,13 +139,17 @@ fn a_clean_fixture_passes() -> TestResult {
     Ok(())
 }
 
-/// The four facts of the `llms.txt` security statement with the key phrase each is matched by,
+/// The five facts of the `llms.txt` security statement with the key phrase each is matched by,
 /// written out here independently of the generator's table: reword a phrase there and these
 /// tests fail until the key phrase is deliberately changed here too.
-const SECURITY_FACTS: [(&str, &str); 4] = [
+const SECURITY_FACTS: [(&str, &str); 5] = [
     (
         "unaudited session composition",
         "lunecrypto's own unaudited composition",
+    ),
+    (
+        "unaudited pairing step",
+        "that `pairing` adds on top of HPKE PSK mode are unaudited",
     ),
     (
         "MLS is not post-quantum",
@@ -166,7 +170,7 @@ fn fact_message(label: &str, phrase: &str) -> String {
 }
 
 #[test]
-fn the_llms_security_statement_sits_near_the_status_line_with_its_four_facts() -> TestResult {
+fn the_llms_security_statement_sits_near_the_status_line_with_its_five_facts() -> TestResult {
     let repo = Repo::new("llms-facts")?;
     assert_eq!(repo.generate_then_check()?, Vec::<String>::new());
     let llms = repo.read("llms.txt")?;
@@ -181,7 +185,7 @@ fn the_llms_security_statement_sits_near_the_status_line_with_its_four_facts() -
             "`{label}` is not between the status line and the first section"
         );
     }
-    // The generator's own table says the same four things.
+    // The generator's own table says the same five things.
     let table: Vec<(&str, &str)> = LLMS_SECURITY_FACTS
         .iter()
         .map(|f| (f.label, f.phrase))
@@ -217,8 +221,8 @@ fn an_llms_text_without_any_one_security_fact_fails_the_check() -> TestResult {
             "removing `{label}` must give exactly its problem"
         );
     }
-    // A statement with nothing at all fails all four.
-    assert_eq!(llms_security_problems("# lunecrypto\n").len(), 4);
+    // A statement with nothing at all fails all five.
+    assert_eq!(llms_security_problems("# lunecrypto\n").len(), 5);
     Ok(())
 }
 

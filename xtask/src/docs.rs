@@ -27,7 +27,7 @@
 //!   `Safety` and `Errors` comment sections; every export of the `.d.ts` has a JSDoc comment;
 //!   the example files a task names exist, and (once `REQUIRE_BINDING_EXAMPLES` is on) every
 //!   task that is not Rust-only has all three;
-//! - (i): `llms.txt` carries the four security facts of its statement (M7 step 3): each is
+//! - (i): `llms.txt` carries the five security facts of its statement (M7 step 3): each is
 //!   matched by a fixed key phrase ([`LLMS_SECURITY_FACTS`]), and the two set-up facts of its
 //!   `## Set up your project` section (M7 step 5c) by theirs ([`LLMS_SETUP_FACTS`]).
 //!
@@ -94,11 +94,16 @@ pub struct SecurityFact {
 }
 
 /// The security statement of `llms.txt` (M7 step 3), emitted right after the status line.
-pub const LLMS_SECURITY_FACTS: [SecurityFact; 4] = [
+pub const LLMS_SECURITY_FACTS: [SecurityFact; 5] = [
     SecurityFact {
         label: "unaudited session composition",
         line: "- Sessions: the 1:1 session handshake (PQXDH composed onto vodozemac's Double Ratchet) is lunecrypto's own unaudited composition.",
         phrase: "lunecrypto's own unaudited composition",
+    },
+    SecurityFact {
+        label: "unaudited pairing step",
+        line: "- Pairing: the key splitting and confirmation tags that `pairing` adds on top of HPKE PSK mode are unaudited, and ML-KEM in HPKE is an Internet-Draft.",
+        phrase: "that `pairing` adds on top of HPKE PSK mode are unaudited",
     },
     SecurityFact {
         label: "MLS is not post-quantum",

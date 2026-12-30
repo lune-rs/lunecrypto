@@ -32,6 +32,9 @@ cover the rest.
 - **Put the protocol name, its version and both parties' identities in the `context` of
   `kex::initiate` and `kex::respond`.** The context is bound into the key. Both sides must pass the
   same bytes, or they derive different keys without an error.
+- **Use `pairing`, not `kex`, when both devices already share a random secret and each must know
+  the other got the same keys.** `kex` has no shared secret and confirms nothing; `pairing` takes a
+  48-byte secret and gives no key until a confirmation tag is accepted.
 - **Generate keys with `generate_key()`.** It draws from the operating system. A key built with
   `from_bytes` or `try_from_slice` must itself come from a secure source.
 - **Bind context with the `aad` argument.** `seal` and `open` take additional authenticated
@@ -139,6 +142,37 @@ cover the rest.
   copy.** Do it in a `finally`, so a thrown `LunecryptoError` does not skip it. A key class keeps its
   key in wasm memory until `free()`; a `Uint8Array` you receive is a copy in the JavaScript heap.
 
+## Pairing
+
+Rules for `pairing` (task `pair-devices`). The library gives no pairing protocol, so these are
+the application's job; [security](security.md) says why.
+
+- **Confirm first.** Use no key and trust no peer before `confirm` succeeds. A wrong secret, `psk_id`,
+  context, transcript or message is no error before that step.
+- **One pairing per one-time secret.** Generate a fresh one for every pairing
+  (`generate_one_time_secret`), 48 random bytes, never a password or a short code.
+- **One message per one-time secret.** The responder accepts one message per one-time secret, and
+  does so before it reveals its nonce. The library enforces one message per `Responder`; not making
+  a second `Responder` for the same secret, and the order of the nonce, are the application's job.
+- **No key before the code is accepted.** In a first pairing, a responder that reaches the confirmed
+  state may be talking to someone who saw the QR code. Until the user accepts the comparison code,
+  use only the comparison secret, and neither use nor store the send, receive or saved key. The
+  types cannot enforce this. The format of the comparison code belongs to the application.
+- **Choose what to do with the saved key.** A saved key may be used for many reconnects. The
+  application either keeps one and ignores the new ones, or rotates to the new one after each
+  reconnect. Both ways use fresh ML-KEM keys each time (a new `Responder` per reconnect), so a
+  saved key stolen later does not open recorded earlier connections. Keeping one is simple and the
+  two sides cannot get out of step, but a stolen key lets the thief pose as either device until the
+  devices pair again. Rotating makes an old copy useless once both sides have moved on, but if a
+  connection drops at the end one side may hold the new key and the other the old one, so the
+  application must keep the old key until a reconnect with the new one is confirmed. A one-time
+  secret stays limited to one pairing.
+- **Never reuse a responder key for raw `kem`.** `Responder::from_key` takes a caller's ML-KEM-1024
+  key; use it for one pairing only and never also with `kem::mlkem1024::decapsulate`.
+- **Hash the full transcript.** The 64-byte hash (for example SHA-512) must cover the public key, the
+  message, both sides' nonces and `psk_id`, each with its length. What it leaves out, an attacker
+  can change.
+
 ## Never
 
 - **Never choose, store or reuse a nonce.** No function in the facade takes one. Random nonces are
@@ -153,8 +187,9 @@ cover the rest.
   `respond` a different key and **no error**, because the message carries no version or check.
   The first authenticated use of the key (an AEAD `open`) is what shows a mismatch. Authenticate
   the public keys yourself (a signature, a pinned key) and do not read a successful `respond` as
-  proof of anything. For one message to a public key use `sealed`; `session` (PQXDH and the Double
-  Ratchet) gives an authenticated conversation, and `mls` (RFC 9420) runs groups.
+  proof of anything. For one message to a public key use `sealed`; `pairing` confirms keys between
+  two devices that share a secret; `session` (PQXDH and the Double Ratchet) gives an authenticated
+  conversation, and `mls` (RFC 9420) runs groups.
 - **Never reuse a `kex` context for unrelated purposes.** One `context` per purpose, with the
   protocol name and version in it; the same context for two uses gives the same key derivation
   inputs.
@@ -376,7 +411,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Agree a key between two parties
 
 - **Use when:** An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design. `kex::initiate` returns a message (the 1120-byte X-Wing ciphertext) and the key; `kex::respond` derives the same key. The `context` (protocol name, version, both identities) is bound into the key. HPKE (RFC 9180) secret export; the `hpke` crate has not been independently audited.
-- **Do not use when:** You need authentication (it authenticates neither side: pair it with signatures or a trusted way to get the public key), you need to know the other side got the same key (it gives no key confirmation: a modified message or a different context gives a different key, not an error), you want to send a message (task seal-to-public-key), you need a conversation with forward secrecy (sessions and MLS, in later milestones), or a protocol names raw X25519 (task agree-x25519).
+- **Do not use when:** You need authentication (it authenticates neither side: pair it with signatures or a trusted way to get the public key), you need to know the other side got the same key (it gives no key confirmation: a modified message or a different context gives a different key, not an error), both sides already share a random secret and want confirmation (task pair-devices), you want to send a message (task seal-to-public-key), you need a conversation with forward secrecy (sessions and MLS, in later milestones), or a protocol names raw X25519 (task agree-x25519).
 - **Items:**
   - `lunecrypto::kex::SecretKey`
   - `lunecrypto::kex::PublicKey`
@@ -394,6 +429,32 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/exchange-key/c/main.c`](../../examples/exchange-key/c/main.c)
 - **Example (Go):** [`examples/exchange-key/go/main.go`](../../examples/exchange-key/go/main.go)
 - **Example (TypeScript):** [`examples/exchange-key/ts/main.ts`](../../examples/exchange-key/ts/main.ts)
+
+<a id="pair-devices"></a>
+
+## Pair two devices with a shared secret
+
+- **Use when:** Two devices that already share a 48-byte random secret (for example, one shows it in a QR code and the other scans it) must agree on a key for each direction, check that the other side holds the same keys, and reconnect later. `pairing` runs HPKE (RFC 9180) PSK mode with ML-KEM-1024 and HKDF-SHA384: the initiator sends one message of 1572 bytes, each side binds the SHA-512 of the transcript, and each sends a 32-byte confirmation tag. The composition is unaudited and ML-KEM in HPKE is an Internet-Draft. Before you use it, read the pairing rules in the rules page and the security page: one message per one-time secret, no key before the comparison code is accepted, and what keeping or rotating the saved key costs.
+- **Do not use when:** You have no shared secret (task exchange-key, which confirms nothing and authenticates nobody), the secret is a password or a short code (it is 48 random bytes; nothing here slows a guesser), you need a conversation with forward secrecy or a group (tasks start-session and create-group), or you want to encrypt one message to a public key (task seal-to-public-key). It is not a pairing protocol: the QR code, what the transcript holds, expiry, approval and replay counters are the application's.
+- **Items:**
+  - `lunecrypto::pairing::OneTimeSecret`
+  - `lunecrypto::pairing::SavedKey`
+  - `lunecrypto::pairing::ComparisonSecret`
+  - `lunecrypto::pairing::PublicKey`
+  - `lunecrypto::pairing::Responder`
+  - `lunecrypto::pairing::Exchange`
+  - `lunecrypto::pairing::Unconfirmed`
+  - `lunecrypto::pairing::Confirmed`
+  - `lunecrypto::pairing::generate_one_time_secret`
+  - `lunecrypto::pairing::initiate`
+  - `lunecrypto::pairing::initiate_reconnect`
+- **C:** `LC_PAIRING_COMPARISON_SECRET_LEN`, `LC_PAIRING_CONFIRMATION_TAG_LEN`, `LC_PAIRING_MESSAGE_LEN`, `LC_PAIRING_ONE_TIME_SECRET_LEN`, `LC_PAIRING_PUBLIC_KEY_LEN`, `LC_PAIRING_SAVED_KEY_LEN`, `lc_pairing_comparison_secret_t`, `lc_pairing_confirmation_tag_t`, `lc_pairing_confirmed_comparison_secret`, `lc_pairing_confirmed_free`, `lc_pairing_confirmed_receive_key`, `lc_pairing_confirmed_saved_key`, `lc_pairing_confirmed_send_key`, `lc_pairing_confirmed_t`, `lc_pairing_exchange_bind_transcript`, `lc_pairing_exchange_free`, `lc_pairing_exchange_t`, `lc_pairing_generate_one_time_secret`, `lc_pairing_initiate`, `lc_pairing_initiate_reconnect`, `lc_pairing_one_time_secret_t`, `lc_pairing_public_key_t`, `lc_pairing_responder_free`, `lc_pairing_responder_from_key`, `lc_pairing_responder_generate`, `lc_pairing_responder_public_key`, `lc_pairing_responder_respond`, `lc_pairing_responder_respond_reconnect`, `lc_pairing_responder_t`, `lc_pairing_saved_key_t`, `lc_pairing_unconfirmed_confirm`, `lc_pairing_unconfirmed_confirmation_tag`, `lc_pairing_unconfirmed_free`, `lc_pairing_unconfirmed_t`
+- **Go:** `pairing.ComparisonSecret`, `pairing.ComparisonSecretLen`, `pairing.ConfirmationTagLen`, `pairing.Confirmed`, `pairing.Exchange`, `pairing.GenerateOneTimeSecret`, `pairing.GenerateResponder`, `pairing.Initiate`, `pairing.InitiateReconnect`, `pairing.MessageLen`, `pairing.OneTimeSecret`, `pairing.OneTimeSecretFromBytes`, `pairing.OneTimeSecretLen`, `pairing.PublicKey`, `pairing.PublicKeyLen`, `pairing.Responder`, `pairing.ResponderFromKey`, `pairing.SavedKey`, `pairing.SavedKeyFromBytes`, `pairing.SavedKeyLen`, `pairing.Unconfirmed`
+- **TypeScript:** `MlKem1024DecapsulationKey`, `MlKem1024EncapsulationKey`, `PairingComparisonSecret`, `PairingConfirmed`, `PairingExchange`, `PairingInitiation`, `PairingOneTimeSecret`, `PairingResponder`, `PairingSavedKey`, `PairingUnconfirmed`, `pairingGenerateOneTimeSecret`, `pairingInitiate`, `pairingInitiateReconnect`
+- **Example:** [`examples/pair-devices/rust/main.rs`](../../examples/pair-devices/rust/main.rs)
+- **Example (C):** [`examples/pair-devices/c/main.c`](../../examples/pair-devices/c/main.c)
+- **Example (Go):** [`examples/pair-devices/go/main.go`](../../examples/pair-devices/go/main.go)
+- **Example (TypeScript):** [`examples/pair-devices/ts/main.ts`](../../examples/pair-devices/ts/main.ts)
 
 <a id="encapsulate"></a>
 
@@ -698,6 +759,10 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::kem::mlkem768::encapsulate_with_rng`
   - `lunecrypto::kem::mlkem1024::generate_key_with_rng`
   - `lunecrypto::kem::mlkem1024::encapsulate_with_rng`
+  - `lunecrypto::pairing::generate_one_time_secret_with_rng`
+  - `lunecrypto::pairing::initiate_with_rng`
+  - `lunecrypto::pairing::initiate_reconnect_with_rng`
+  - `lunecrypto::pairing::Responder`
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Session`
   - `lunecrypto::mls::Client`
@@ -1420,6 +1485,100 @@ application message or envelope that a run produced.
   MLS byte string in it comes from the fixture, and every `mls_key_package_info` line is a
   refusal.
 
+## Pairing message v1 (suite `0x0006`)
+
+`lunecrypto::pairing` lets two devices that already share a 48-byte random secret agree on keys
+through ML-KEM-1024, confirm that both hold the same keys, and keep a new secret for a later
+reconnect. The exchange is RFC 9180 HPKE in PSK mode (`mode_psk`) followed by six standard HPKE
+secret exports (§5.3). lunecrypto defines no key schedule or KDF of its own here. It defines only
+the message header, the HPKE `info` string, the six export contexts and the two confirmation tags.
+The composition is unaudited.
+
+All strings below are ASCII with no length prefix and no terminating byte; `||` is concatenation.
+
+### HPKE suite
+
+| Part | HPKE id | Sizes |
+|---|---|---|
+| KEM ML-KEM-1024 (draft-ietf-hpke-pq) | `0x0042` | public key 1568 bytes; private key the 64-byte seed `d \|\| z`; `enc` 1568 bytes (the ML-KEM ciphertext); the KEM shared secret is ML-KEM's 32-byte secret |
+| KDF HKDF-SHA384 | `0x0002` | |
+| AEAD AES-256-GCM | `0x0002` | nothing is sealed: only `Export` is used, and the AEAD key HPKE also derives is unused and wiped |
+
+The mode is `mode_psk`. `psk` is the 48-byte secret; `psk_id` is 1 to 255 bytes that the
+application chooses and both sides must agree on.
+
+### Message
+
+```
+message = 0x01 || 0x00 0x06 || kind || enc                                  (1572 bytes)
+```
+
+- The first byte is the format version, `0x01`. The next two bytes are the suite id, `0x0006`,
+  big-endian.
+- `kind` is `0x01` for a first pairing (`psk` is the one-time secret) and `0x02` for a reconnect
+  (`psk` is the saved key of an earlier exchange).
+- `enc` is the encapsulated key, exactly as the KEM defines it.
+
+The one message goes from the initiator to the responder, who holds the ML-KEM private key.
+
+### Key schedule
+
+```
+info      = "lunecrypto pairing v1" || 0x01 || 0x00 0x06 || kind || context
+initiator : (enc, ctx) = SetupPSKS(pk, info, psk, psk_id)
+responder : ctx = SetupPSKR(enc, sk, info, psk, psk_id)
+both      : x(label, L) = ctx.Export(exporter_context = "lunecrypto pairing v1 " || label || transcript_hash,
+                                     L)
+```
+
+- `context` is 0 to 65,000 bytes that the application chooses. It is bound into the key schedule
+  through `info`.
+- `transcript_hash` is exactly 64 bytes (for example SHA-512 of the application's transcript).
+- Note the space after `v1` in the exporter context; `info` has none.
+
+| `label` | `L` | Use |
+|---|---|---|
+| `initiator key` | 32 | XChaCha20-Poly1305 key, initiator to responder |
+| `responder key` | 32 | XChaCha20-Poly1305 key, responder to initiator |
+| `initiator confirmation` | 32 | HMAC key of the initiator's tag |
+| `responder confirmation` | 32 | HMAC key of the responder's tag |
+| `comparison secret` | 32 | input for the application's comparison code |
+| `saved key` | 48 | `psk` of a later reconnect |
+
+The hash has a fixed length and labels of equal length differ, so no two `(label, hash)` pairs
+give the same exporter context.
+
+The initiator sends with the `initiator key` and receives with the `responder key`; the responder
+does the opposite.
+
+### Confirmation
+
+```
+initiator tag = HMAC-SHA-256(initiator confirmation, transcript_hash)
+responder tag = HMAC-SHA-256(responder confirmation, transcript_hash)
+```
+
+Each side sends its own 32-byte tag to the other and checks the peer's tag, in constant time,
+against the key of the peer's role. A side's own tag sent back to it is therefore refused. The
+library defines no framing for the tags.
+
+### What is refused
+
+- A `psk_id` of 0 or more than 255 bytes, or a `context` of more than 65,000 bytes, is
+  `InvalidParameter`, checked before anything else.
+- A message that is not 1572 bytes, or whose first four bytes are not `0x01 0x00 0x06` and the
+  `kind` of the function called (first pairing or reconnect), is `Rejected`.
+- A modified `enc`, or a wrong secret, `psk_id`, `context` or `transcript_hash`, gives **no error**
+  when the message is read: the two sides hold different keys, and the confirmation tags fail with
+  `Rejected`.
+
+The format is checked by the frozen goldens `crates/lunecrypto-testkit/goldens/pairing_v1.json`
+(first pairings and reconnects, with every derived value), which two independent references
+recompute: `reference/pairing_v1/` (Go standard library, with its own RFC 9180 PSK key schedule,
+first checked against the RFC 9180 `mode_psk` vectors) and `reference/pairing_v1_hpkejs/`
+(hpke-js). Each also initiates exchanges of its own, which the library must accept. The vectors
+shared with the bindings are `goldens/pairing_cross_language_v1.txt`.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -1438,8 +1597,9 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
 | `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
+| `0x0006` | Pairing: HPKE PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only); header of the pairing message | Pairing message v1 |
 
-M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts are frozen at 1.0. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout is frozen at 1.0. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts are frozen at 1.0. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout is frozen at 1.0. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. Id `0x0006` is assigned to the pairing message ("Pairing message v1" above); like every v1 layout it only gains, never changes. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.
 
 ---
@@ -1473,19 +1633,19 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | Crate | Version | License | Purpose | Audit status | Status |
 |---|---|---|---|---|---|
 | `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD); IETF ChaCha20-Poly1305 (96-bit nonce) for the MLS provider's suite `0x0003`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
-| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
-| `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead`; named inside `hpke` as the AEAD of `pairing`'s suite (export only, nothing is sealed) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
+| `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512; SHA-384 inside `hpke`'s HKDF-SHA384 for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
-| `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256; HKDF-SHA384 inside `hpke` for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-25). | in use |
 | `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-25). | in use |
-| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
+| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-25). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
-| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
+| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only) for `pairing`; DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
 | `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README (the copy published on crates.io, read 2026-11-25) has the same "Audit History" text. Not verified elsewhere. | in use |
 | `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-25). The report was read (https://matrix.org/media/Least%20Authority%20-%20Matrix%20vodozemac%20Final%20Audit%20Report.pdf, read 2026-11-25): Least Authority, final report of 30 March 2022, the vodozemac repository only (revisions 7c11a50 and, for the verification, 57d8d87; the language bindings are out of scope). Its own status table leaves three of 18 items unresolved: issue I (keys in memory not safe against swap access and side channels), issue J (the 8-byte MAC, see D67 below) and suggestion 8. It is four years older than 0.11.2 and `Session::from_root_key_material` (added in 0.11.0, the changelog's PR 341), so the constructor lunecrypto uses is not covered by it. 0.11.2's changelog lists three security fixes (GHSA-pqp6-f7wc-6498, medium; GHSA-mxcm-mrw6-c446 and GHSA-v27v-f96q-qhjq, low); the pinned version has them. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): it covers `chacha20` at stream-ciphers git commit 1235638 (December 2019), found no vulnerability, and does not mention a random number generator, so the `rng` feature and this version are not shown to be covered. | in use |
@@ -1504,7 +1664,7 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 
 openmls's stock providers (`openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_libcrux_crypto`) and the crates behind them (`hpke-rs`, `fpe`) are never dependencies of any lunecrypto crate: `cargo xtask boundaries` fails if one is in the resolved graph. The M6 plan probed `cargo deny check` with `openmls_rust_crypto` added and reports three advisories and the MPL-2.0 licence (decision D14); that probe was not re-run for this page. lunecrypto's own provider for openmls is covered by the primitives' vectors and by the upstream openmls test suite run against it (`scripts/mls-upstream-check.sh`, outside the gate); the section "Groups: MLS (M6)" below says what that evidence is and what it is not.
 
-The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code and its `aes` feature (AES-128-GCM over the same `aes-gcm` 0.11.1 as the row above) serve only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed` or `kex`.
+The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code serves only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed`, `kex` or `pairing`. Its `aes` feature (the same `aes-gcm` 0.11.1 as the row above) serves those MLS suites' AES-128-GCM and, under suite id `0x0006`, the AES-256-GCM of `pairing`'s HPKE suite, which only exports secrets.
 
 ### Newer releases and advisories (read 2026-11-25)
 
@@ -1550,8 +1710,11 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 audited (rows above). The defaults of `kem` (X-Wing) and `sign` (ML-DSA-65) run on them. What
 that means for a user of the library:
 
-- **`kem` is hybrid, `sign` is not.** If `ml-kem` has a flaw, X-Wing's X25519 half still
-  protects the shared secret. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
+- **`kem` is hybrid, `sign` and `pairing` are not.** If `ml-kem` has a flaw, X-Wing's X25519 half
+  still protects the shared secret. `pairing` has no classical key exchange (it runs ML-KEM-1024
+  alone): its keys also depend on the 48-byte shared secret, so an attacker who does not know that
+  secret still cannot compute them, and one who knows it (saw the QR code) and can break ML-KEM
+  can. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
   choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
   had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
   size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
@@ -1665,7 +1828,67 @@ vodozemac repository only, and it leaves three of its 18 items unresolved (see t
 https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-25), and
 `from_root_key_material_inbound` is listed under "Unreleased" there, not in 0.11.2. They are not
 covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
-public API is `lunecrypto::session` (feature `session`), described in the next section.
+public API is `lunecrypto::session` (feature `session`), described in "Sessions: PQXDH and the
+Double Ratchet (M5)" below.
+
+## Scoped exception for pairing (D118)
+
+A second lift of the same rule, for one composition, in these words:
+
+> **Exception (D118, user, 2026-12-30).** `lunecrypto_core::pairing` may split the output of RFC 9180 HPKE PSK mode into six keys. The exception covers exactly: the message header and `info` string, the six export contexts (a fixed label and a 64-byte transcript hash) passed to HPKE's own Export, and the two confirmation tags HMAC-SHA-256(confirmation key, transcript hash). It does not cover a new primitive or KDF, a pairing protocol (QR code, transcript contents, expiry, approval, counters), or any change to `kex`, `sealed`, sessions or MLS. The composition is unaudited; the security page and the module docs say so.
+
+## Pairing: HPKE PSK mode with ML-KEM-1024
+
+`lunecrypto::pairing` (task `pair-devices`) lets two devices that share a 48-byte random secret
+agree on keys, confirm each other and keep a key for reconnecting. The exchange and its key
+schedule are HPKE (RFC 9180) in PSK mode, run by the `hpke` crate with ML-KEM-1024 (`0x0042`),
+HKDF-SHA384 (`0x0002`) and the AES-256-GCM id (`0x0002`); nothing is sealed, only HPKE's `Export`
+is used. The bytes are in [formats](formats.md), "Pairing message v1"; the application's duties
+are in [rules](rules.md), "Pairing".
+
+- **It is unaudited.** The header, the `info` string, the six export contexts and the two tags
+  are lunecrypto's own, and nobody outside this project has reviewed them. `hpke` has no paid
+  audit and `ml-kem` has never been independently audited (rows above).
+- **ML-KEM in HPKE is an Internet-Draft** (draft-ietf-hpke-pq), not an RFC. If a later draft
+  changes the bytes, that is a new suite id; the frozen one is never changed.
+- **ML-KEM-1024 alone, not a hybrid.** See "Unaudited post-quantum crates" above for what the
+  shared secret adds and what it does not.
+- **What is checked.** The `hpke` suite is checked against the hpke-pq draft's vector for these
+  three algorithms, which is in base mode, and PSK mode against RFC 9180's `mode_psk` vectors for
+  X25519. **We found no published PSK-mode vector for ML-KEM-1024**: the hpke-pq vectors vendored
+  here are all base mode.
+- **What the two references prove.** `reference/pairing_v1/` (Go standard library) has its own
+  RFC 9180 PSK key schedule, which first reproduces all 32 `mode_psk` entries of the RFC 9180
+  vectors and, in base mode, gives the same result as Go's `crypto/hpke` for this suite; it then
+  recomputes every value of the pairing goldens with Go's ML-KEM. `reference/pairing_v1_hpkejs/`
+  (hpke-js) is a second implementation of the whole of HPKE PSK mode with ML-KEM-1024, which also
+  recomputes every value. Each also initiates exchanges of its own that the library accepts.
+  Both were written from the format text, not from the Rust code. They show that the bytes match
+  that text and three implementations of HPKE agree; they do not show the composition is secure.
+- **What pairing does not give.** No pairing protocol: not the QR code, not what the transcript
+  holds, no expiry, no approval step, no replay counter. A peer is trusted only as far as the
+  one-time secret and the transcript the application hashes. It authenticates nobody who does not
+  hold the secret, and everybody who does.
+- **A short comparison code can be ground.** Someone who saw the one-time secret (photographed the
+  QR code) can sit between the devices and try keys until a short code matches. The library cannot
+  fix that: the application needs a long code, or a commitment to nonces made before the code is
+  shown. The code's format belongs to the application.
+- **No key before the code is accepted.** In a first pairing, a responder that reaches the
+  confirmed state may be talking to someone who saw the QR code. Until the user accepts the
+  comparison code, use only the comparison secret, and neither use nor store the send, receive or
+  saved key. The types cannot enforce this.
+- **One message per one-time secret.** The responder accepts one message per one-time secret, and
+  does so before it reveals its nonce. The library enforces one message per `Responder`; not making
+  a second `Responder` for the same secret, and the order of the nonce, are the application's job.
+- **A stolen saved key.** A saved key may be used for many reconnects. The application either keeps
+  one and ignores the new ones, or rotates to the new one after each reconnect. Both ways use fresh
+  ML-KEM keys each time (a new `Responder` per reconnect), so a saved key stolen later does not
+  open recorded earlier connections. Keeping one is simple and the two sides cannot get out of
+  step, but a stolen key lets the thief pose as either device until the devices pair again.
+  Rotating makes an old copy useless once both sides have moved on, but if a connection drops at
+  the end one side may hold the new key and the other the old one, so the application must keep the
+  old key until a reconnect with the new one is confirmed. A one-time secret stays limited to one
+  pairing.
 
 ## Sessions: PQXDH and the Double Ratchet (M5)
 
@@ -1855,7 +2078,7 @@ exists is not removed or changed, and a break needs a new major version. Every w
 versioned and frozen: its golden vectors never change, and a change is a new version byte or a new
 suite id that readers of the old one can still tell apart. A raised minimum Rust version is a minor
 release. What the freeze does not do is audit anything: the unaudited rows above and the
-unaudited compositions (D12 sessions, the MLS glue) stay unaudited, and a flaw in a dependency
+unaudited compositions (D12 sessions, the MLS glue, D118 pairing, which was added after 1.0.0) stay unaudited, and a flaw in a dependency
 is fixed by a bump (its own commit and release), never by a quiet change of a format.
 The gate enforces this: `cargo xtask api --check` compares the public Rust items, the C header,
 the Go packages, the TypeScript declarations and the SHA-256 of every golden file with the
@@ -1881,7 +2104,8 @@ depends on `hpke` 0.15. lunecrypto never calls vodozemac's HPKE module.
 The Rust crate `lunecrypto` (`crates/lunecrypto`, used by a path dependency, see [Rust](#rust)), the C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
 and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) are the same
 surface: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
-`kex` and `sealed`, and the stateful `session` (end-to-end sessions, the first objects with a
+`kex` and `sealed`, `pairing` (four handles that step through one exchange; see
+[Pairing](#pairing-handles-and-secrets)), and the stateful `session` (end-to-end sessions, the first objects with a
 lifetime; see [Sessions](#sessions-handles-lifetime-and-threads)). They are thin: none of them
 makes a cryptographic decision, they all call the same Rust code, and they all draw randomness
 from the operating system (a session's ratchet draws some itself, see below). The names per task are
@@ -1899,8 +2123,8 @@ differently in each** (see [What is wiped](#what-is-wiped)).
 
 ## What is not exposed
 
-- The `_with_rng` functions (the 32 of the primitives and those of `session::Account` and
-  `session::Session`) and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are Rust only. A binding never takes a random source from its caller and never takes a nonce;
+- The `_with_rng` functions and methods (of the primitives, of `pairing`, of sessions and of
+  groups) and `rng::Rng` / `rng::OsRng` (task `inject-randomness`) are Rust only. A binding never takes a random source from its caller and never takes a nonce;
   the randomness lunecrypto draws is always the operating system's (`getrandom`; `crypto.getRandomValues` in a
   browser).
 - `Secret` and `SecretVec` become each language's byte value (a caller buffer or a typed struct
@@ -1949,7 +2173,7 @@ edition = "2024"
 
 [dependencies]
 # Features: "session" for end-to-end sessions, "mls" for groups. The primitives (aead, hash,
-# mac, kdf, password, sign, kem, kex, sealed) need none; drop a feature you do not use.
+# mac, kdf, password, sign, kem, kex, sealed, pairing) need none; drop a feature you do not use.
 lunecrypto = { path = "../lunecrypto/crates/lunecrypto", features = ["session", "mls"] }
 ```
 
@@ -2055,7 +2279,7 @@ A browser serves `bindings/js/dist/web/` as ES modules; the tests load it in hea
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
 `kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `session`. The package of a
+`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
 
@@ -2109,6 +2333,49 @@ else. The rules below hold for every `lc_*` function; the header documents each 
   code and NULL otherwise (0 is success and has none); never free it. `lc_wipe(p, n)` zeroes `n`
   bytes in a way the compiler does not remove; `p` NULL, `n` 0 or `n` above `PTRDIFF_MAX` is a
   no-op.
+
+## Pairing: handles and secrets
+
+`pairing` (task `pair-devices`) is for two devices that already share a 48-byte random secret.
+It is not `kex`: `kex` has no shared secret and confirms nothing. Follow the pairing
+[rules](rules.md#pairing) in every language; the bytes are in [formats](formats.md).
+
+One exchange steps through four handles, one per state. Only the last one has keys.
+
+| state | C | Go | TypeScript |
+|---|---|---|---|
+| responder, before the message | `lc_pairing_responder_t` | `*pairing.Responder` | `PairingResponder` |
+| after the message | `lc_pairing_exchange_t` | `*pairing.Exchange` | `PairingExchange` |
+| after the transcript hash | `lc_pairing_unconfirmed_t` | `*pairing.Unconfirmed` | `PairingUnconfirmed` |
+| confirmed | `lc_pairing_confirmed_t` | `*pairing.Confirmed` | `PairingConfirmed` |
+
+The initiator starts at the second state (`lc_pairing_initiate`, `pairing.Initiate`,
+`pairingInitiate`), which also gives the 1572-byte message.
+
+- **A consuming call empties the handle.** `respond`, `respond_reconnect`, `bind_transcript` and
+  `confirm` consume their handle, also when they fail, so one exchange accepts one message and one
+  tag. A later use is `InvalidParameter` (code 3) in all three languages, and you still free the
+  handle once: `lc_pairing_*_free` (NULL is a no-op; freeing twice is undefined behaviour), Go
+  `Close()` (safe to call twice and on nil), TypeScript `free()` (once, in a `finally`; a second
+  call, or a method after `free()`, throws `Error: null pointer passed to rust`, which has no
+  `code`).
+- **A refused caller mistake is different in C and Go.** A NULL pointer in C, or a nil secret or
+  saved key in Go, is refused before the handle is consumed.
+- **One handle, one thread.** In C never use one from two threads at once; Go serializes calls with
+  a mutex per value, so at most one of two concurrent `Confirm` calls succeeds; in TypeScript one
+  thread owns the module's memory.
+- **What leaves the library.** The public key, the message and the confirmation tag are public.
+  The one-time secret, the saved key, the comparison secret and the two direction keys are secret:
+  in C they are plain structs you `lc_wipe`; in Go values you `Wipe()`; in TypeScript each is its
+  own object that you `free()`. The responder's private key never leaves its handle unless you
+  supplied it (`from_key`).
+- **What `exposeSecret()` leaves in JavaScript memory.** The secret bytes of a `PairingOneTimeSecret`,
+  `PairingSavedKey`, `PairingComparisonSecret` or of the `XChaCha20Poly1305Key` returned by
+  `sendKey()` and `receiveKey()` reach the JavaScript heap only through `exposeSecret()`. That
+  `Uint8Array` is a copy the engine may have copied again: `free()` wipes the wasm memory, not the
+  copy, so overwrite it with `fill(0)`. The same holds for the bytes you pass to `fromBytes`.
+- **Keys work inside wasm.** `aeadSeal` and `aeadOpen` take the direction key objects, so no key
+  bytes have to enter JavaScript.
 
 ## Sessions: handles, lifetime and threads
 
@@ -2262,11 +2529,11 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run three vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
+All three bindings run four vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives), `pairing_cross_language_v1.txt` (pairing), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
 from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
 refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of all three. `cargo xtask examples` builds and runs every task's example in all four languages.
+Go and JavaScript runners each check that they ran every line of all four. `cargo xtask examples` builds and runs every task's example in all four languages.
 
 ---
 
@@ -4703,6 +4970,818 @@ try {
   const short = failureOf(() => lc.kexRespond(secret, message.subarray(0, 1119), context));
   check(short.code === lc.ErrorCode.Rejected, 'a short message must be Rejected');
   console.log('exchange-key: ok');
+} finally {
+  for (const copy of secrets) {
+    copy.fill(0);
+  }
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Pair two devices with a shared secret (`pair-devices`)
+
+Source: `examples/pair-devices/rust/main.rs`
+
+```rust
+//! Task `pair-devices`: two devices that share a 48-byte secret agree on keys, confirm each
+//! other and reconnect later (HPKE PSK mode, ML-KEM-1024).
+
+use lunecrypto::pairing::{self, Confirmed, Exchange, Responder};
+use lunecrypto::{Error, aead, hash};
+
+/// The application's transcript: the public key, the message, both sides' nonces and
+/// `psk_id`, each with its length. Its hash is what both sides bind.
+fn transcript(public: &[u8], message: &[u8], nonces: [&[u8]; 2], psk_id: &[u8]) -> [u8; 64] {
+    let mut bytes = b"example pairing v1".to_vec();
+    for part in [public, message, nonces[0], nonces[1], psk_id] {
+        bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(part);
+    }
+    hash::sha512::digest(&bytes)
+}
+
+/// Both sides bind the hash, send each other their tag and check it.
+fn confirm(
+    initiator: Exchange,
+    responder: Exchange,
+    transcript_hash: &[u8; 64],
+) -> Result<(Confirmed, Confirmed), Error> {
+    let initiator = initiator.bind_transcript(transcript_hash)?;
+    let responder = responder.bind_transcript(transcript_hash)?;
+    let initiator_tag = initiator.confirmation_tag();
+    let responder_tag = responder.confirmation_tag();
+    Ok((
+        initiator.confirm(&responder_tag)?,
+        responder.confirm(&initiator_tag)?,
+    ))
+}
+
+fn main() -> Result<(), Error> {
+    let psk_id = b"desktop-1";
+    let context = b"example protocol v1";
+
+    // The responder shows its public key and a one-time secret (a QR code); the initiator
+    // reads both. The nonces are the application's.
+    let secret = pairing::generate_one_time_secret()?;
+    let responder = Responder::generate()?;
+    let public = responder.public_key();
+    let nonces: [&[u8]; 2] = [b"initiator nonce", b"responder nonce"];
+
+    // The initiator sends one message of 1572 bytes; the responder reads it once.
+    let (message, initiator) = pairing::initiate(&public, &secret, psk_id, context)?;
+    assert_eq!(message.len(), 1572);
+    let responder = responder.respond(&message, &secret, psk_id, context)?;
+
+    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let (initiator, responder) = confirm(initiator, responder, &hash)?;
+
+    // In a first pairing, both sides show a code made from the comparison secret, and use
+    // no key until the user accepted it.
+    assert_eq!(initiator.comparison_secret(), responder.comparison_secret());
+
+    // Then the direction keys protect data.
+    let sealed = aead::seal(initiator.send_key(), b"hello", b"")?;
+    let opened = aead::open(responder.receive_key(), &sealed, b"")?;
+    assert_eq!(opened.expose_secret(), b"hello");
+
+    // Later: a reconnect, with a new responder and the saved key both kept.
+    let again = Responder::generate()?;
+    let public = again.public_key();
+    let (message, initiator_again) =
+        pairing::initiate_reconnect(&public, initiator.saved_key(), psk_id, context)?;
+    let responder_again =
+        again.respond_reconnect(&message, responder.saved_key(), psk_id, context)?;
+    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    let (initiator_again, responder_again) = confirm(initiator_again, responder_again, &hash)?;
+    assert_eq!(initiator_again.send_key(), responder_again.receive_key());
+
+    // A wrong secret is no error when the message is read: it fails at `confirm`.
+    let responder = Responder::generate()?;
+    let public = responder.public_key();
+    let (message, initiator) = pairing::initiate(&public, &secret, psk_id, context)?;
+    let wrong = pairing::generate_one_time_secret()?;
+    let responder = responder.respond(&message, &wrong, psk_id, context)?;
+    let hash = transcript(public.as_bytes(), &message, nonces, psk_id);
+    assert_eq!(
+        confirm(initiator, responder, &hash).map(|_| ()),
+        Err(Error::Rejected)
+    );
+    println!("pair-devices: ok");
+    Ok(())
+}
+```
+
+## Pair two devices with a shared secret (`pair-devices`), C
+
+Source: `examples/pair-devices/c/main.c`
+
+```c
+/* Task `pair-devices`: two devices that share a 48-byte secret agree on keys, confirm each
+ * other and reconnect later (HPKE PSK mode, ML-KEM-1024) (C).
+ *
+ * The same scenario as examples/pair-devices/rust/main.rs. Both roles run in one process here;
+ * in a real application the responder shows its public key and the one-time secret over a
+ * channel an attacker cannot read (a QR code), and only public data travels after that.
+ *
+ * Secrets: every secret struct is wiped with `lc_wipe` before exit, every handle is freed and
+ * nothing secret is printed. Keys are never compared with `memcmp`: agreement is shown the way
+ * a protocol would see it, by using the key (an AEAD box sealed by one side opens on the
+ * other).
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+/* The pre-shared key's public name, and the protocol context. */
+#define PSK_ID "desktop-1"
+#define CONTEXT "example protocol v1"
+#define GREETING "hello"
+
+/* A consuming call empties its handle even when it fails, and every free accepts NULL and an
+ * emptied handle: free all four states of both sides on every path. */
+typedef struct {
+    lc_pairing_responder_t *responder;
+    lc_pairing_exchange_t *initiator_exchange, *responder_exchange;
+    lc_pairing_unconfirmed_t *initiator_unconfirmed, *responder_unconfirmed;
+    lc_pairing_confirmed_t *initiator, *responder_confirmed;
+} Pair;
+
+static void free_pair(Pair *pair) {
+    lc_pairing_responder_free(pair->responder);
+    lc_pairing_exchange_free(pair->initiator_exchange);
+    lc_pairing_exchange_free(pair->responder_exchange);
+    lc_pairing_unconfirmed_free(pair->initiator_unconfirmed);
+    lc_pairing_unconfirmed_free(pair->responder_unconfirmed);
+    lc_pairing_confirmed_free(pair->initiator);
+    lc_pairing_confirmed_free(pair->responder_confirmed);
+}
+
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, "pair-devices: %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Appends `len` bytes, preceded by the length, to the transcript. */
+static void append(uint8_t *transcript, size_t *at, const void *part, size_t len) {
+    int i;
+    for (i = 0; i < 8; i++) {
+        transcript[(*at)++] = (uint8_t)((uint64_t)len >> (56 - 8 * i));
+    }
+    memcpy(transcript + *at, part, len);
+    *at += len;
+}
+
+/* The application's transcript: the public key, the message, both sides' nonces and `psk_id`,
+ * each with its length. Its hash is what both sides bind. */
+static int32_t transcript_hash(const lc_pairing_public_key_t *public_key, const uint8_t *message,
+                               size_t message_len, lc_hash_sha512_digest_t *hash) {
+    static const char label[] = "example pairing v1";
+    static const char initiator_nonce[] = "initiator nonce";
+    static const char responder_nonce[] = "responder nonce";
+    uint8_t transcript[LC_PAIRING_PUBLIC_KEY_LEN + LC_PAIRING_MESSAGE_LEN + 128];
+    size_t at = sizeof label - 1;
+    memcpy(transcript, label, at);
+    append(transcript, &at, public_key->bytes, sizeof public_key->bytes);
+    append(transcript, &at, message, message_len);
+    append(transcript, &at, initiator_nonce, sizeof initiator_nonce - 1);
+    append(transcript, &at, responder_nonce, sizeof responder_nonce - 1);
+    append(transcript, &at, PSK_ID, sizeof PSK_ID - 1);
+    return lc_hash_sha512_digest(transcript, at, hash);
+}
+
+/* Both sides bind the hash, send each other their tag and check it. */
+static int32_t confirm(Pair *pair, const lc_hash_sha512_digest_t *hash) {
+    lc_pairing_confirmation_tag_t initiator_tag, responder_tag;
+    int32_t status;
+    status = lc_pairing_exchange_bind_transcript(pair->initiator_exchange, hash,
+                                                 &pair->initiator_unconfirmed);
+    if (status == LC_OK) {
+        status = lc_pairing_exchange_bind_transcript(pair->responder_exchange, hash,
+                                                     &pair->responder_unconfirmed);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_unconfirmed_confirmation_tag(pair->initiator_unconfirmed,
+                                                         &initiator_tag);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_unconfirmed_confirmation_tag(pair->responder_unconfirmed,
+                                                         &responder_tag);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_unconfirmed_confirm(pair->initiator_unconfirmed, responder_tag.bytes,
+                                                sizeof responder_tag.bytes, &pair->initiator);
+    }
+    if (status == LC_OK) {
+        status = lc_pairing_unconfirmed_confirm(pair->responder_unconfirmed, initiator_tag.bytes,
+                                                sizeof initiator_tag.bytes,
+                                                &pair->responder_confirmed);
+    }
+    return status;
+}
+
+/* Seals with the initiator's send key and opens with the responder's receive key. */
+static int32_t use_keys(const Pair *pair) {
+    lc_aead_key_t send, receive;
+    uint8_t box[sizeof GREETING - 1 + LC_AEAD_OVERHEAD];
+    uint8_t opened[sizeof GREETING - 1];
+    size_t box_len = sizeof box, opened_len = sizeof opened;
+    int32_t status;
+    memset(&send, 0, sizeof send);
+    memset(&receive, 0, sizeof receive);
+    status = lc_pairing_confirmed_send_key(pair->initiator, &send);
+    if (status == LC_OK) {
+        status = lc_pairing_confirmed_receive_key(pair->responder_confirmed, &receive);
+    }
+    if (status == LC_OK) {
+        status = lc_aead_seal(&send, (const uint8_t *)GREETING, sizeof GREETING - 1, NULL, 0, box,
+                              &box_len);
+    }
+    if (status == LC_OK) {
+        status = lc_aead_open(&receive, box, box_len, NULL, 0, opened, &opened_len);
+    }
+    lc_wipe(&send, sizeof send);
+    lc_wipe(&receive, sizeof receive);
+    lc_wipe(opened, sizeof opened);
+    return status;
+}
+
+/* A first pairing (`secret`) or a reconnect (`saved`, one copy per side) with a new
+ * responder. `responder_secret` is what the responder believes the one-time secret is. */
+static int32_t pair_up(Pair *pair, const lc_pairing_one_time_secret_t *secret,
+                       const lc_pairing_one_time_secret_t *responder_secret,
+                       const lc_pairing_saved_key_t *initiator_saved,
+                       const lc_pairing_saved_key_t *responder_saved) {
+    lc_pairing_public_key_t public_key;
+    lc_hash_sha512_digest_t hash;
+    uint8_t message[LC_PAIRING_MESSAGE_LEN];
+    size_t message_len = sizeof message; /* in: capacity; out: bytes written */
+    int32_t status;
+
+    /* The responder makes a key pair for this one exchange and shows the public key. */
+    status = lc_pairing_responder_generate(&pair->responder);
+    if (status == LC_OK) {
+        status = lc_pairing_responder_public_key(pair->responder, &public_key);
+    }
+    if (status != LC_OK) {
+        return status;
+    }
+
+    /* The initiator sends one message of 1572 bytes; the responder reads it once. */
+    if (secret != NULL) {
+        status = lc_pairing_initiate(&public_key, secret, (const uint8_t *)PSK_ID,
+                                     sizeof PSK_ID - 1, (const uint8_t *)CONTEXT,
+                                     sizeof CONTEXT - 1, &pair->initiator_exchange, message,
+                                     &message_len);
+    } else {
+        status = lc_pairing_initiate_reconnect(&public_key, initiator_saved,
+                                               (const uint8_t *)PSK_ID, sizeof PSK_ID - 1,
+                                               (const uint8_t *)CONTEXT, sizeof CONTEXT - 1,
+                                               &pair->initiator_exchange, message, &message_len);
+    }
+    if (status != LC_OK) {
+        return status;
+    }
+    if (secret != NULL) {
+        status = lc_pairing_responder_respond(
+            pair->responder, message, message_len, responder_secret, (const uint8_t *)PSK_ID,
+            sizeof PSK_ID - 1, (const uint8_t *)CONTEXT, sizeof CONTEXT - 1,
+            &pair->responder_exchange);
+    } else {
+        status = lc_pairing_responder_respond_reconnect(
+            pair->responder, message, message_len, responder_saved, (const uint8_t *)PSK_ID,
+            sizeof PSK_ID - 1, (const uint8_t *)CONTEXT, sizeof CONTEXT - 1,
+            &pair->responder_exchange);
+    }
+    if (status != LC_OK) {
+        return status;
+    }
+
+    status = transcript_hash(&public_key, message, message_len, &hash);
+    if (status != LC_OK) {
+        return status;
+    }
+    return confirm(pair, &hash);
+}
+
+int main(void) {
+    lc_pairing_one_time_secret_t secret, wrong;
+    lc_pairing_comparison_secret_t initiator_code, responder_code;
+    lc_pairing_saved_key_t initiator_saved, responder_saved;
+    Pair first, again, refused;
+    int32_t status;
+    int result = 0;
+
+    memset(&secret, 0, sizeof secret);
+    memset(&wrong, 0, sizeof wrong);
+    memset(&initiator_code, 0, sizeof initiator_code);
+    memset(&responder_code, 0, sizeof responder_code);
+    memset(&initiator_saved, 0, sizeof initiator_saved);
+    memset(&responder_saved, 0, sizeof responder_saved);
+    memset(&first, 0, sizeof first);
+    memset(&again, 0, sizeof again);
+    memset(&refused, 0, sizeof refused);
+
+    /* The one-time secret, shown with the public key (a QR code). */
+    status = lc_pairing_generate_one_time_secret(&secret);
+    if (status != LC_OK) {
+        return fail("lc_pairing_generate_one_time_secret", status);
+    }
+
+    status = pair_up(&first, &secret, &secret, NULL, NULL);
+    if (status != LC_OK) {
+        result = fail("first pairing", status);
+        goto cleanup;
+    }
+
+    /* In a first pairing, both sides show a short code made from the comparison secret, and
+     * neither uses nor stores a key until the user accepted it. */
+    status = lc_pairing_confirmed_comparison_secret(first.initiator, &initiator_code);
+    if (status == LC_OK) {
+        status = lc_pairing_confirmed_comparison_secret(first.responder_confirmed,
+                                                        &responder_code);
+    }
+    if (status != LC_OK) {
+        result = fail("lc_pairing_confirmed_comparison_secret", status);
+        goto cleanup;
+    }
+
+    /* The user accepted the code: now the direction keys protect data, and each side stores
+     * its saved key somewhere protected. */
+    status = use_keys(&first);
+    if (status != LC_OK) {
+        result = fail("using the direction keys", status);
+        goto cleanup;
+    }
+    status = lc_pairing_confirmed_saved_key(first.initiator, &initiator_saved);
+    if (status == LC_OK) {
+        status = lc_pairing_confirmed_saved_key(first.responder_confirmed, &responder_saved);
+    }
+    if (status != LC_OK) {
+        result = fail("lc_pairing_confirmed_saved_key", status);
+        goto cleanup;
+    }
+
+    /* Later: a reconnect, with a new responder and the saved key both kept. */
+    status = pair_up(&again, NULL, NULL, &initiator_saved, &responder_saved);
+    if (status == LC_OK) {
+        status = use_keys(&again);
+    }
+    if (status != LC_OK) {
+        result = fail("reconnect", status);
+        goto cleanup;
+    }
+
+    /* A wrong secret is no error when the message is read: it fails at `confirm`. */
+    status = lc_pairing_generate_one_time_secret(&wrong);
+    if (status != LC_OK) {
+        result = fail("lc_pairing_generate_one_time_secret", status);
+        goto cleanup;
+    }
+    status = pair_up(&refused, &secret, &wrong, NULL, NULL);
+    if (status != LC_ERROR_REJECTED) {
+        result = fail("a wrong secret was expected to be rejected", status);
+        goto cleanup;
+    }
+    printf("pair-devices: ok\n");
+
+cleanup:
+    free_pair(&first);
+    free_pair(&again);
+    free_pair(&refused);
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&wrong, sizeof wrong);
+    lc_wipe(&initiator_code, sizeof initiator_code);
+    lc_wipe(&responder_code, sizeof responder_code);
+    lc_wipe(&initiator_saved, sizeof initiator_saved);
+    lc_wipe(&responder_saved, sizeof responder_saved);
+    return result;
+}
+```
+
+## Pair two devices with a shared secret (`pair-devices`), Go
+
+Source: `examples/pair-devices/go/main.go`
+
+```go
+// Task `pair-devices`: two devices that share a 48-byte secret agree on keys, confirm each
+// other and reconnect later (HPKE PSK mode, ML-KEM-1024) (Go).
+//
+// The same scenario as examples/pair-devices/rust/main.rs. Both roles run in one process here;
+// in a real application the responder shows its public key and the one-time secret over a
+// channel an attacker cannot read (a QR code), and only public data travels after that.
+//
+// The handles own memory in the C library: Close each one when done, also the consumed ones.
+// Secrets are wiped after use and nothing secret is printed. Secrets are never compared with
+// ==: agreement is shown with a constant-time comparison and by using the keys.
+package main
+
+import (
+	"crypto/subtle"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/aead"
+	"lunecrypto/go/hash/sha512"
+	"lunecrypto/go/pairing"
+)
+
+// The pre-shared key's public name, and the protocol context.
+var (
+	pskID   = []byte("desktop-1")
+	context = []byte("example protocol v1")
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "pair-devices:", err)
+		os.Exit(1)
+	}
+	fmt.Println("pair-devices: ok")
+}
+
+// transcript is the application's transcript: the public key, the message, both sides' nonces
+// and psk_id, each with its length. Its hash is what both sides bind.
+func transcript(public, message []byte) [64]byte {
+	out := []byte("example pairing v1")
+	for _, part := range [][]byte{public, message, []byte("initiator nonce"), []byte("responder nonce"), pskID} {
+		out = binary.BigEndian.AppendUint64(out, uint64(len(part)))
+		out = append(out, part...)
+	}
+	return sha512.Digest(out)
+}
+
+// confirm makes both sides bind the hash, send each other their tag and check it. The caller
+// closes the two results.
+func confirm(initiator, responder *pairing.Exchange, hash [64]byte) (*pairing.Confirmed, *pairing.Confirmed, error) {
+	u1, err := initiator.BindTranscript(hash)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer u1.Close()
+	u2, err := responder.BindTranscript(hash)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer u2.Close()
+	initiatorTag, err := u1.ConfirmationTag()
+	if err != nil {
+		return nil, nil, err
+	}
+	responderTag, err := u2.ConfirmationTag()
+	if err != nil {
+		return nil, nil, err
+	}
+	c1, err := u1.Confirm(responderTag[:])
+	if err != nil {
+		return nil, nil, err
+	}
+	c2, err := u2.Confirm(initiatorTag[:])
+	if err != nil {
+		c1.Close()
+		return nil, nil, err
+	}
+	return c1, c2, nil
+}
+
+// useKeys seals with the sender's send key and opens with the receiver's receive key.
+func useKeys(sender, receiver *pairing.Confirmed) error {
+	send, err := sender.SendKey()
+	if err != nil {
+		return err
+	}
+	defer send.Wipe()
+	receive, err := receiver.ReceiveKey()
+	if err != nil {
+		return err
+	}
+	defer receive.Wipe()
+	sealed, err := aead.Seal(send, []byte("hello"), nil)
+	if err != nil {
+		return err
+	}
+	opened, err := aead.Open(receive, sealed, nil)
+	if err != nil {
+		return err
+	}
+	defer lunecrypto.Wipe(opened)
+	if string(opened) != "hello" {
+		return errors.New("the plaintext is not the one sent")
+	}
+	return nil
+}
+
+// comparisonMatches reports whether both sides would show the same comparison code. A real
+// application shows the code to the user on both devices instead.
+func comparisonMatches(a, b *pairing.Confirmed) (bool, error) {
+	x, err := a.ComparisonSecret()
+	if err != nil {
+		return false, err
+	}
+	defer x.Wipe()
+	y, err := b.ComparisonSecret()
+	if err != nil {
+		return false, err
+	}
+	defer y.Wipe()
+	xb, yb := x.Bytes(), y.Bytes()
+	defer lunecrypto.Wipe(xb)
+	defer lunecrypto.Wipe(yb)
+	return subtle.ConstantTimeCompare(xb, yb) == 1, nil
+}
+
+func run() error {
+	// The responder shows its public key and a one-time secret (a QR code); the initiator
+	// reads both. The nonces are the application's.
+	secret, err := pairing.GenerateOneTimeSecret()
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe()
+	responder, err := pairing.GenerateResponder()
+	if err != nil {
+		return err
+	}
+	defer responder.Close()
+	public, err := responder.PublicKey()
+	if err != nil {
+		return err
+	}
+
+	// The initiator sends one message of pairing.MessageLen bytes; the responder reads it
+	// once.
+	initiator, message, err := pairing.Initiate(public, secret, pskID, context)
+	if err != nil {
+		return err
+	}
+	defer initiator.Close()
+	answer, err := responder.Respond(message, secret, pskID, context)
+	if err != nil {
+		return err
+	}
+	defer answer.Close()
+	first, second, err := confirm(initiator, answer, transcript(public.Bytes(), message))
+	if err != nil {
+		return err
+	}
+	defer first.Close()
+	defer second.Close()
+
+	// In a first pairing, both sides show a code made from the comparison secret, and use no
+	// key until the user accepted it.
+	same, err := comparisonMatches(first, second)
+	if err != nil {
+		return err
+	}
+	if !same {
+		return errors.New("the comparison secrets differ")
+	}
+
+	// Then the direction keys protect data.
+	if err := useKeys(first, second); err != nil {
+		return err
+	}
+
+	// Later: a reconnect, with a new responder and the saved key both kept.
+	initiatorSaved, err := first.SavedKey()
+	if err != nil {
+		return err
+	}
+	defer initiatorSaved.Wipe()
+	responderSaved, err := second.SavedKey()
+	if err != nil {
+		return err
+	}
+	defer responderSaved.Wipe()
+	if err := reconnect(initiatorSaved, responderSaved); err != nil {
+		return fmt.Errorf("reconnect: %w", err)
+	}
+
+	// A wrong secret is no error when the message is read: it fails at Confirm.
+	return wrongSecret(secret)
+}
+
+func reconnect(initiatorSaved, responderSaved *pairing.SavedKey) error {
+	responder, err := pairing.GenerateResponder()
+	if err != nil {
+		return err
+	}
+	defer responder.Close()
+	public, err := responder.PublicKey()
+	if err != nil {
+		return err
+	}
+	initiator, message, err := pairing.InitiateReconnect(public, initiatorSaved, pskID, context)
+	if err != nil {
+		return err
+	}
+	defer initiator.Close()
+	answer, err := responder.RespondReconnect(message, responderSaved, pskID, context)
+	if err != nil {
+		return err
+	}
+	defer answer.Close()
+	first, second, err := confirm(initiator, answer, transcript(public.Bytes(), message))
+	if err != nil {
+		return err
+	}
+	defer first.Close()
+	defer second.Close()
+	return useKeys(first, second)
+}
+
+func wrongSecret(secret *pairing.OneTimeSecret) error {
+	wrong, err := pairing.GenerateOneTimeSecret()
+	if err != nil {
+		return err
+	}
+	defer wrong.Wipe()
+	responder, err := pairing.GenerateResponder()
+	if err != nil {
+		return err
+	}
+	defer responder.Close()
+	public, err := responder.PublicKey()
+	if err != nil {
+		return err
+	}
+	initiator, message, err := pairing.Initiate(public, secret, pskID, context)
+	if err != nil {
+		return err
+	}
+	defer initiator.Close()
+	answer, err := responder.Respond(message, wrong, pskID, context)
+	if err != nil {
+		return err
+	}
+	defer answer.Close()
+	_, _, err = confirm(initiator, answer, transcript(public.Bytes(), message))
+	if !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a wrong secret gave %v, not a rejection", err)
+	}
+	return nil
+}
+```
+
+## Pair two devices with a shared secret (`pair-devices`), TypeScript
+
+Source: `examples/pair-devices/ts/main.ts`
+
+```ts
+// Task `pair-devices`: two devices that share a 48-byte secret agree on keys, confirm each
+// other and reconnect later (HPKE PSK mode, ML-KEM-1024) (TypeScript).
+//
+// The same scenario as examples/pair-devices/rust/main.rs. Both roles run in one process here;
+// in a real application the responder shows its public key and the one-time secret over a
+// channel an attacker cannot read (a QR code), and only public data travels after that.
+//
+// Secrets: every wasm object is freed (zeroized in wasm memory) and every Uint8Array copy of a
+// secret is overwritten with fill(0) before the program ends; nothing secret is printed. A
+// consumed object is freed too.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+const pskId = encoder.encode('desktop-1'); // the pre-shared key's public name
+const context = encoder.encode('example protocol v1'); // the protocol and its version
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`pair-devices: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the error it throws; fails if it does not throw. */
+function failureOf(f: () => unknown): { name: string; code: number } {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    return { name, code };
+  }
+  throw new Error('pair-devices: expected a LunecryptoError, but the call succeeded');
+}
+
+const secrets: Uint8Array[] = []; // copies in JS memory, overwritten at the end
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+
+function own<T extends { free(): void }>(object: T): T {
+  objects.push(object);
+  return object;
+}
+
+/** The application's transcript: the public key, the message, both sides' nonces and
+ * `psk_id`, each with its length. Its SHA-512 is what both sides bind. */
+function transcriptHash(publicKey: Uint8Array, message: Uint8Array): Uint8Array {
+  const parts = [
+    publicKey,
+    message,
+    encoder.encode('initiator nonce'),
+    encoder.encode('responder nonce'),
+    pskId,
+  ];
+  const label = encoder.encode('example pairing v1');
+  const bytes = new Uint8Array(parts.reduce((n, part) => n + 8 + part.length, label.length));
+  bytes.set(label);
+  let at = label.length;
+  for (const part of parts) {
+    new DataView(bytes.buffer).setBigUint64(at, BigInt(part.length));
+    bytes.set(part, at + 8);
+    at += 8 + part.length;
+  }
+  return lc.hashSha512Digest(bytes);
+}
+
+/** A first pairing (`secret`) or a reconnect (`saved`, one copy per side) with a new
+ * responder. `responderSecret` is what the responder believes the one-time secret is. */
+function pairUp(
+  keys:
+    | { secret: lc.PairingOneTimeSecret; responderSecret: lc.PairingOneTimeSecret }
+    | { saved: lc.PairingSavedKey; responderSaved: lc.PairingSavedKey },
+): { initiator: lc.PairingConfirmed; responder: lc.PairingConfirmed } {
+  // The responder makes a key pair for this one exchange and shows the public key.
+  const responder = own(lc.PairingResponder.generate());
+  const publicKey = own(responder.publicKey());
+
+  // The initiator sends one message of 1572 bytes; the responder reads it once.
+  const started = 'secret' in keys
+    ? lc.pairingInitiate(publicKey, keys.secret, pskId, context)
+    : lc.pairingInitiateReconnect(publicKey, keys.saved, pskId, context);
+  const initiatorExchange = own(started.exchange);
+  check(started.message.length === 1572, `message is ${started.message.length} bytes`);
+  const responderExchange = own(
+    'secret' in keys
+      ? responder.respond(started.message, keys.responderSecret, pskId, context)
+      : responder.respondReconnect(started.message, keys.responderSaved, pskId, context),
+  );
+
+  // Both sides bind the transcript hash, send each other their tag and check it.
+  const hash = transcriptHash(publicKey.toBytes(), started.message);
+  const initiator = own(initiatorExchange.bindTranscript(hash));
+  const answerer = own(responderExchange.bindTranscript(hash));
+  const initiatorTag = initiator.confirmationTag();
+  const responderTag = answerer.confirmationTag();
+  return {
+    initiator: own(initiator.confirm(responderTag)),
+    responder: own(answerer.confirm(initiatorTag)),
+  };
+}
+
+/** Seals with one side's send key and opens with the other side's receive key. */
+function useKeys(initiator: lc.PairingConfirmed, responder: lc.PairingConfirmed): void {
+  const sendKey = own(initiator.sendKey());
+  const receiveKey = own(responder.receiveKey());
+  const sealed = lc.aeadSeal(sendKey, encoder.encode('hello'), new Uint8Array(0));
+  const opened = lc.aeadOpen(receiveKey, sealed, new Uint8Array(0));
+  secrets.push(opened);
+  check(opened.length === 5, 'the opened message has the wrong length');
+}
+
+/** The application's comparison code, made from the comparison secret. The format is the
+ * application's; a short code can be ground by an attacker who knows the one-time secret. */
+function comparisonCode(confirmed: lc.PairingConfirmed): number {
+  const comparison = own(confirmed.comparisonSecret()).exposeSecret();
+  secrets.push(comparison);
+  return new DataView(comparison.buffer).getUint32(0) % 1_000_000;
+}
+
+try {
+  // The one-time secret, shown with the public key (a QR code).
+  const secret = own(lc.pairingGenerateOneTimeSecret());
+  const first = pairUp({ secret, responderSecret: secret });
+
+  // In a first pairing, both sides show a short code made from the comparison secret, and
+  // neither uses nor stores a key until the user accepted it.
+  check(comparisonCode(first.initiator) === comparisonCode(first.responder), 'the codes differ');
+
+  // The user accepted the code: now the direction keys protect data, and each side stores its
+  // saved key somewhere protected.
+  useKeys(first.initiator, first.responder);
+  const saved = own(first.initiator.savedKey());
+  const responderSaved = own(first.responder.savedKey());
+
+  // Later: a reconnect, with a new responder and the saved key both kept.
+  const again = pairUp({ saved, responderSaved });
+  useKeys(again.initiator, again.responder);
+
+  // A wrong secret is no error when the message is read: it fails at `confirm`.
+  const wrong = own(lc.pairingGenerateOneTimeSecret());
+  const refused = failureOf(() => pairUp({ secret, responderSecret: wrong }));
+  check(
+    refused.name === 'LunecryptoError' && refused.code === lc.ErrorCode.Rejected,
+    'a wrong secret must be Rejected',
+  );
+  console.log('pair-devices: ok');
 } finally {
   for (const copy of secrets) {
     copy.fill(0);

@@ -25,19 +25,19 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | Crate | Version | License | Purpose | Audit status | Status |
 |---|---|---|---|---|---|
 | `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT | XChaCha20-Poly1305 AEAD (default AEAD); IETF ChaCha20-Poly1305 (96-bit nonce) for the MLS provider's suite `0x0003`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/chacha20poly1305/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
-| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead` | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
-| `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead`; named inside `hpke` as the AEAD of `pairing`'s suite (export only, nothing is sealed) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
+| `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512; SHA-384 inside `hpke`'s HKDF-SHA384 for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
-| `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256; HKDF-SHA384 inside `hpke` for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-25). | in use |
 | `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-25). | in use |
-| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
+| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-25). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
-| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
+| `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only) for `pairing`; DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
 | `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README (the copy published on crates.io, read 2026-11-25) has the same "Audit History" text. Not verified elsewhere. | in use |
 | `vodozemac` | 0.11.2 | Apache-2.0 | Olm Double Ratchet for sessions (`lunecrypto-session` only, in its `olm` module); features `low-level-api` (and `wasm_js` on wasm32-unknown-unknown); `libolm-compat`, `precomputed-tables`, `insecure-pk-encryption` and `experimental-session-config` are off and `cargo xtask boundaries` fails if one comes on | The README states "one security audit by Least Authority, with no significant findings" (the crate README as published on crates.io at 0.11.2, read 2026-11-25). The report was read (https://matrix.org/media/Least%20Authority%20-%20Matrix%20vodozemac%20Final%20Audit%20Report.pdf, read 2026-11-25): Least Authority, final report of 30 March 2022, the vodozemac repository only (revisions 7c11a50 and, for the verification, 57d8d87; the language bindings are out of scope). Its own status table leaves three of 18 items unresolved: issue I (keys in memory not safe against swap access and side channels), issue J (the 8-byte MAC, see D67 below) and suggestion 8. It is four years older than 0.11.2 and `Session::from_root_key_material` (added in 0.11.0, the changelog's PR 341), so the constructor lunecrypto uses is not covered by it. 0.11.2's changelog lists three security fixes (GHSA-pqp6-f7wc-6498, medium; GHSA-mxcm-mrw6-c446 and GHSA-v27v-f96q-qhjq, low); the pinned version has them. The PQXDH composition on top is lunecrypto's own and unaudited (see "Scoped exception to the audited-crates rule (D12)"). | in use |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | ChaCha20 stream cipher and the `ChaCha20Rng` used by the Rng bridge | README states one security audit by NCC Group with no significant findings, citing the same report as the AEAD crates (https://raw.githubusercontent.com/RustCrypto/stream-ciphers/master/chacha20/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): it covers `chacha20` at stream-ciphers git commit 1235638 (December 2019), found no vulnerability, and does not mention a random number generator, so the `rng` feature and this version are not shown to be covered. | in use |
@@ -56,7 +56,7 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 
 openmls's stock providers (`openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_libcrux_crypto`) and the crates behind them (`hpke-rs`, `fpe`) are never dependencies of any lunecrypto crate: `cargo xtask boundaries` fails if one is in the resolved graph. The M6 plan probed `cargo deny check` with `openmls_rust_crypto` added and reports three advisories and the MPL-2.0 licence (decision D14); that probe was not re-run for this page. lunecrypto's own provider for openmls is covered by the primitives' vectors and by the upstream openmls test suite run against it (`scripts/mls-upstream-check.sh`, outside the gate); the section "Groups: MLS (M6)" below says what that evidence is and what it is not.
 
-The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code and its `aes` feature (AES-128-GCM over the same `aes-gcm` 0.11.1 as the row above) serve only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed` or `kex`.
+The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` features are on, so both are enabled. This also brings in `turboshake` 0.7.1 and `shake` (SHAKE-based KDFs that lunecrypto's suites do not use). Its DHKEM(X25519) code serves only the MLS provider's two HPKE suites, which have no lunecrypto suite id and are not offered by `sealed`, `kex` or `pairing`. Its `aes` feature (the same `aes-gcm` 0.11.1 as the row above) serves those MLS suites' AES-128-GCM and, under suite id `0x0006`, the AES-256-GCM of `pairing`'s HPKE suite, which only exports secrets.
 
 ### Newer releases and advisories (read 2026-11-25)
 
@@ -102,8 +102,11 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 audited (rows above). The defaults of `kem` (X-Wing) and `sign` (ML-DSA-65) run on them. What
 that means for a user of the library:
 
-- **`kem` is hybrid, `sign` is not.** If `ml-kem` has a flaw, X-Wing's X25519 half still
-  protects the shared secret. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
+- **`kem` is hybrid, `sign` and `pairing` are not.** If `ml-kem` has a flaw, X-Wing's X25519 half
+  still protects the shared secret. `pairing` has no classical key exchange (it runs ML-KEM-1024
+  alone): its keys also depend on the 48-byte shared secret, so an attacker who does not know that
+  secret still cannot compute them, and one who knows it (saw the QR code) and can break ML-KEM
+  can. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
   choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
   had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
   size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
@@ -217,7 +220,67 @@ vodozemac repository only, and it leaves three of its 18 items unresolved (see t
 https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-25), and
 `from_root_key_material_inbound` is listed under "Unreleased" there, not in 0.11.2. They are not
 covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
-public API is `lunecrypto::session` (feature `session`), described in the next section.
+public API is `lunecrypto::session` (feature `session`), described in "Sessions: PQXDH and the
+Double Ratchet (M5)" below.
+
+## Scoped exception for pairing (D118)
+
+A second lift of the same rule, for one composition, in these words:
+
+> **Exception (D118, user, 2026-12-30).** `lunecrypto_core::pairing` may split the output of RFC 9180 HPKE PSK mode into six keys. The exception covers exactly: the message header and `info` string, the six export contexts (a fixed label and a 64-byte transcript hash) passed to HPKE's own Export, and the two confirmation tags HMAC-SHA-256(confirmation key, transcript hash). It does not cover a new primitive or KDF, a pairing protocol (QR code, transcript contents, expiry, approval, counters), or any change to `kex`, `sealed`, sessions or MLS. The composition is unaudited; the security page and the module docs say so.
+
+## Pairing: HPKE PSK mode with ML-KEM-1024
+
+`lunecrypto::pairing` (task `pair-devices`) lets two devices that share a 48-byte random secret
+agree on keys, confirm each other and keep a key for reconnecting. The exchange and its key
+schedule are HPKE (RFC 9180) in PSK mode, run by the `hpke` crate with ML-KEM-1024 (`0x0042`),
+HKDF-SHA384 (`0x0002`) and the AES-256-GCM id (`0x0002`); nothing is sealed, only HPKE's `Export`
+is used. The bytes are in [formats](formats.md), "Pairing message v1"; the application's duties
+are in [rules](rules.md), "Pairing".
+
+- **It is unaudited.** The header, the `info` string, the six export contexts and the two tags
+  are lunecrypto's own, and nobody outside this project has reviewed them. `hpke` has no paid
+  audit and `ml-kem` has never been independently audited (rows above).
+- **ML-KEM in HPKE is an Internet-Draft** (draft-ietf-hpke-pq), not an RFC. If a later draft
+  changes the bytes, that is a new suite id; the frozen one is never changed.
+- **ML-KEM-1024 alone, not a hybrid.** See "Unaudited post-quantum crates" above for what the
+  shared secret adds and what it does not.
+- **What is checked.** The `hpke` suite is checked against the hpke-pq draft's vector for these
+  three algorithms, which is in base mode, and PSK mode against RFC 9180's `mode_psk` vectors for
+  X25519. **We found no published PSK-mode vector for ML-KEM-1024**: the hpke-pq vectors vendored
+  here are all base mode.
+- **What the two references prove.** `reference/pairing_v1/` (Go standard library) has its own
+  RFC 9180 PSK key schedule, which first reproduces all 32 `mode_psk` entries of the RFC 9180
+  vectors and, in base mode, gives the same result as Go's `crypto/hpke` for this suite; it then
+  recomputes every value of the pairing goldens with Go's ML-KEM. `reference/pairing_v1_hpkejs/`
+  (hpke-js) is a second implementation of the whole of HPKE PSK mode with ML-KEM-1024, which also
+  recomputes every value. Each also initiates exchanges of its own that the library accepts.
+  Both were written from the format text, not from the Rust code. They show that the bytes match
+  that text and three implementations of HPKE agree; they do not show the composition is secure.
+- **What pairing does not give.** No pairing protocol: not the QR code, not what the transcript
+  holds, no expiry, no approval step, no replay counter. A peer is trusted only as far as the
+  one-time secret and the transcript the application hashes. It authenticates nobody who does not
+  hold the secret, and everybody who does.
+- **A short comparison code can be ground.** Someone who saw the one-time secret (photographed the
+  QR code) can sit between the devices and try keys until a short code matches. The library cannot
+  fix that: the application needs a long code, or a commitment to nonces made before the code is
+  shown. The code's format belongs to the application.
+- **No key before the code is accepted.** In a first pairing, a responder that reaches the
+  confirmed state may be talking to someone who saw the QR code. Until the user accepts the
+  comparison code, use only the comparison secret, and neither use nor store the send, receive or
+  saved key. The types cannot enforce this.
+- **One message per one-time secret.** The responder accepts one message per one-time secret, and
+  does so before it reveals its nonce. The library enforces one message per `Responder`; not making
+  a second `Responder` for the same secret, and the order of the nonce, are the application's job.
+- **A stolen saved key.** A saved key may be used for many reconnects. The application either keeps
+  one and ignores the new ones, or rotates to the new one after each reconnect. Both ways use fresh
+  ML-KEM keys each time (a new `Responder` per reconnect), so a saved key stolen later does not
+  open recorded earlier connections. Keeping one is simple and the two sides cannot get out of
+  step, but a stolen key lets the thief pose as either device until the devices pair again.
+  Rotating makes an old copy useless once both sides have moved on, but if a connection drops at
+  the end one side may hold the new key and the other the old one, so the application must keep the
+  old key until a reconnect with the new one is confirmed. A one-time secret stays limited to one
+  pairing.
 
 ## Sessions: PQXDH and the Double Ratchet (M5)
 
@@ -407,7 +470,7 @@ exists is not removed or changed, and a break needs a new major version. Every w
 versioned and frozen: its golden vectors never change, and a change is a new version byte or a new
 suite id that readers of the old one can still tell apart. A raised minimum Rust version is a minor
 release. What the freeze does not do is audit anything: the unaudited rows above and the
-unaudited compositions (D12 sessions, the MLS glue) stay unaudited, and a flaw in a dependency
+unaudited compositions (D12 sessions, the MLS glue, D118 pairing, which was added after 1.0.0) stay unaudited, and a flaw in a dependency
 is fixed by a bump (its own commit and release), never by a quiet change of a format.
 The gate enforces this: `cargo xtask api --check` compares the public Rust items, the C header,
 the Go packages, the TypeScript declarations and the SHA-256 of every golden file with the
