@@ -115,7 +115,14 @@ section_ffi() {
     echo "== ffi: cargo test -p lunecrypto-ffi"
     cargo test -p lunecrypto-ffi
     echo "== ffi: consumed pairing handles keep no secret (release: a debug build does not show it)"
-    cargo test -p lunecrypto-ffi --release --test pairing_wipe
+    local wipe
+    if ! wipe="$(cargo test -p lunecrypto-ffi --release --lib pairing_wipe)"; then
+        printf '%s\n' "$wipe" >&2
+        die "the pairing_wipe test failed"
+    fi
+    printf '%s\n' "$wipe"
+    # A filter that matches no test exits 0, so the count is checked too.
+    grep -q '^test result: ok\. 1 passed;' <<<"$wipe" || die "the pairing_wipe filter did not run exactly one test"
     echo "== ffi: C and C++ suites"
     local lib libs tmp
     lib="$(target_dir)/release/liblunecrypto_ffi.a"

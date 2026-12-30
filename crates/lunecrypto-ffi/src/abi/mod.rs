@@ -33,6 +33,8 @@ pub mod sign;
 pub mod types;
 
 #[cfg(test)]
+mod pairing_wipe;
+#[cfg(test)]
 mod tests;
 
 /// Success status. Every other status is an error code: `LC_ERROR_REJECTED`,

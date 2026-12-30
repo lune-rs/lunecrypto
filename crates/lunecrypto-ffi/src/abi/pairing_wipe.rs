@@ -3,8 +3,9 @@
 //! The consuming calls move the state out of the handle, and a move leaves the old bytes
 //! behind, so this only holds while the states keep their secrets on the heap. An optimized
 //! build is the one that shows it (a debug build also passes with secrets inline):
-//! `cargo test -p lunecrypto-ffi --release --test pairing_wipe`, which
-//! `scripts/check-bindings.sh ffi` runs.
+//! `cargo test -p lunecrypto-ffi --release --lib pairing_wipe`, which
+//! `scripts/check-bindings.sh ffi` runs. It is a unit test because only this module tree may
+//! contain `unsafe` (D15).
 //!
 //! The instrument is an allocator that records, for the blocks made by the calls under test,
 //! which are live and what each held when it was freed. What a handle holds before a call is
@@ -13,10 +14,12 @@
 //! Secrets the test can name (the seed, the keys) are searched for by value. The others (the
 //! HPKE exporter secret, the peer's MAC key) are covered by every 32-byte run of the state
 //! that looks random. Copies on the stack are outside what this measures.
+//!
+//! The allocator serves every unit test of this crate. It records per thread, and outside a
+//! recorded call it only passes each request on to the system allocator.
 
-// A test: it reads memory through raw pointers, and a failed expectation panics.
+// A test: a failed expectation panics.
 #![allow(
-    unsafe_code,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
@@ -30,8 +33,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ptr::null_mut;
 
-use lunecrypto_ffi::abi::pairing::*;
-use lunecrypto_ffi::abi::types::*;
+use super::pairing::*;
+use super::types::*;
 
 /// The blocks of this thread's recorded calls.
 struct Heap {
@@ -51,8 +54,18 @@ struct Recorder;
 // SAFETY: every request goes to `System`; the records change nothing the caller sees.
 unsafe impl GlobalAlloc for Recorder {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // Zeroed, so that every byte of a block can be read.
-        // SAFETY: the caller upholds `alloc`'s contract.
+        if recording() {
+            // Zeroed, so that every byte of a recorded block can be read.
+            // SAFETY: the caller upholds `alloc`'s contract, which is `alloc_zeroed`'s.
+            unsafe { self.alloc_zeroed(layout) }
+        } else {
+            // SAFETY: the caller upholds `alloc`'s contract.
+            unsafe { System.alloc(layout) }
+        }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller upholds `alloc_zeroed`'s contract.
         let block = unsafe { System.alloc_zeroed(layout) };
         if !block.is_null() {
             note(|heap| heap.live.push((block, layout.size())));
@@ -72,10 +85,36 @@ unsafe impl GlobalAlloc for Recorder {
         // SAFETY: the caller upholds `dealloc`'s contract.
         unsafe { System.dealloc(block, layout) };
     }
+
+    unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if !recording() {
+            // SAFETY: the caller upholds `realloc`'s contract.
+            return unsafe { System.realloc(block, layout, new_size) };
+        }
+        // A new block and a free of the old one, so that both are recorded.
+        // SAFETY: the caller guarantees that `new_size` is not 0 and fits a layout of this
+        // alignment.
+        let grown =
+            unsafe { self.alloc(Layout::from_size_align_unchecked(new_size, layout.align())) };
+        if !grown.is_null() {
+            // SAFETY: both blocks are live, distinct and at least this long; the caller gives
+            // up the old one, which came from this allocator with `layout`.
+            unsafe {
+                block.copy_to_nonoverlapping(grown, layout.size().min(new_size));
+                self.dealloc(block, layout);
+            }
+        }
+        grown
+    }
 }
 
 #[global_allocator]
 static ALLOCATOR: Recorder = Recorder;
+
+/// Whether this thread is inside a recorded call.
+fn recording() -> bool {
+    RECORDING.try_with(Cell::get).unwrap_or(false)
+}
 
 /// Runs `f` on the records, with recording off so that its own allocations are not in them.
 fn note(f: impl FnOnce(&mut Heap)) {
