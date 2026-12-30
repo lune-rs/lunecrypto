@@ -1,5 +1,9 @@
 lunecrypto impl Eq for Tag
 lunecrypto impl PartialEq for Tag
+lunecrypto impl fmt::Debug for Confirmed
+lunecrypto impl fmt::Debug for Exchange
+lunecrypto impl fmt::Debug for Responder
+lunecrypto impl fmt::Debug for Unconfirmed
 lunecrypto use lunecrypto_core::Error
 lunecrypto use lunecrypto_core::Secret
 lunecrypto use lunecrypto_core::SecretVec
@@ -34,6 +38,11 @@ lunecrypto::Client::key_packages fn key_packages(&mut self, n: usize) -> Result<
 lunecrypto::Client::key_packages_for_suite fn key_packages_for_suite(&mut self, suite: Suite, n: usize) -> Result<Vec<Vec<u8>>, Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Client::key_packages_for_suite_with_rng fn key_packages_for_suite_with_rng(&mut self, rng: &mut(dyn Rng+Send), suite: Suite, n: usize) -> Result<Vec<Vec<u8>>, Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Client::key_packages_with_rng fn key_packages_with_rng(&mut self, rng: &mut(dyn Rng+Send), n: usize) -> Result<Vec<Vec<u8>>, Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::Confirmed::comparison_secret const fn comparison_secret(&self) -> &ComparisonSecret
+lunecrypto::Confirmed::receive_key const fn receive_key(&self) -> &Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::Confirmed::saved_key const fn saved_key(&self) -> &SavedKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::Confirmed::send_key const fn send_key(&self) -> &Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::Exchange::bind_transcript fn bind_transcript(self, transcript_hash: &[u8;64]) -> Result<Unconfirmed, Error>
 lunecrypto::Group::add fn add(&mut self, key_packages: &[TrustedKeyPackage]) -> Result<Outgoing, Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Group::add_with_rng fn add_with_rng(&mut self, rng: &mut(dyn Rng+Send), key_packages: &[TrustedKeyPackage]) -> Result<Outgoing, Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Group::confirm_commit fn confirm_commit(&mut self) -> Result<(), Error> @cfg(feature = "mls")
@@ -66,6 +75,12 @@ lunecrypto::Group::suite fn suite(&self) -> Suite @cfg(feature = "mls")
 lunecrypto::PendingJoin::accept fn accept(&mut self, client: &mut Client, expected_inviter: &[u8;32]) -> Result<Group, Error> @cfg(feature = "mls")
 lunecrypto::PendingJoin::inviter const fn inviter(&self) -> &Member @cfg(feature = "mls")
 lunecrypto::PendingJoin::members fn members(&self) -> &[Member] @cfg(feature = "mls")
+lunecrypto::Responder::from_key fn from_key(key: mlkem1024::DecapsulationKey) -> Self // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::Responder::generate fn generate() -> Result<Self, Error>
+lunecrypto::Responder::generate_with_rng fn generate_with_rng(rng: &mut dyn Rng) -> Result<Self, Error>
+lunecrypto::Responder::public_key fn public_key(&self) -> PublicKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::Responder::respond fn respond(self, message: &[u8], secret: &OneTimeSecret, psk_id: &[u8], context: &[u8]) -> Result<Exchange, Error>
+lunecrypto::Responder::respond_reconnect fn respond_reconnect(self, message: &[u8], saved: &SavedKey, psk_id: &[u8], context: &[u8]) -> Result<Exchange, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Session::decrypt fn decrypt(&mut self, message: &[u8]) -> Result<SecretVec, Error> @cfg(feature = "session")
 lunecrypto::Session::encrypt fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, Error> @cfg(feature = "session")
 lunecrypto::Session::encrypt_with_rng fn encrypt_with_rng(&mut self, rng: &mut dyn Rng, plaintext: &[u8]) -> Result<Vec<u8>, Error> @cfg(feature = "session")
@@ -77,6 +92,8 @@ lunecrypto::Session::initiate_with_rng fn initiate_with_rng(rng: &mut dyn Rng, a
 lunecrypto::Session::peer_identity const fn peer_identity(&self) -> &IdentityKey @cfg(feature = "session") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Session::session_id const fn session_id(&self) -> [u8;32] @cfg(feature = "session")
 lunecrypto::Tag::as_bytes const fn as_bytes(&self) -> &[u8;32]
+lunecrypto::Unconfirmed::confirm fn confirm(self, peer_tag: &[u8]) -> Result<Confirmed, Error>
+lunecrypto::Unconfirmed::confirmation_tag fn confirmation_tag(&self) -> [u8;32]
 lunecrypto::aead mod
 lunecrypto::aead::Key type = xchacha20poly1305::Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::aead::aes256gcm mod
@@ -205,6 +222,21 @@ lunecrypto::mls::PendingJoin derive Debug
 lunecrypto::mls::PendingJoin struct @cfg(feature = "mls")
 lunecrypto::mls::member_fingerprint fn member_fingerprint(identity: &[u8], signature_key: &[u8;32]) -> Result<[u8;32], Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::mls::parse_key_package fn parse_key_package(bytes: &[u8]) -> Result<KeyPackageInfo, Error> @cfg(feature = "mls") // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::pairing mod
+lunecrypto::pairing::ComparisonSecret type = core_pairing::PairingComparisonSecret
+lunecrypto::pairing::Confirmed struct
+lunecrypto::pairing::Exchange struct
+lunecrypto::pairing::OneTimeSecret type = core_pairing::PairingOneTimeSecret
+lunecrypto::pairing::PublicKey type = mlkem1024::EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::pairing::Responder struct
+lunecrypto::pairing::SavedKey type = core_pairing::PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::pairing::Unconfirmed struct
+lunecrypto::pairing::generate_one_time_secret fn generate_one_time_secret() -> Result<OneTimeSecret, Error>
+lunecrypto::pairing::generate_one_time_secret_with_rng fn generate_one_time_secret_with_rng(rng: &mut dyn Rng) -> Result<OneTimeSecret, Error>
+lunecrypto::pairing::initiate fn initiate(peer: &PublicKey, secret: &OneTimeSecret, psk_id: &[u8], context: &[u8]) -> Result<(Vec<u8>, Exchange), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::pairing::initiate_reconnect fn initiate_reconnect(peer: &PublicKey, saved: &SavedKey, psk_id: &[u8], context: &[u8]) -> Result<(Vec<u8>, Exchange), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::pairing::initiate_reconnect_with_rng fn initiate_reconnect_with_rng(rng: &mut dyn Rng, peer: &PublicKey, saved: &SavedKey, psk_id: &[u8], context: &[u8]) -> Result<(Vec<u8>, Exchange), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::pairing::initiate_with_rng fn initiate_with_rng(rng: &mut dyn Rng, peer: &PublicKey, secret: &OneTimeSecret, psk_id: &[u8], context: &[u8]) -> Result<(Vec<u8>, Exchange), Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::password mod
 lunecrypto::password::argon2id mod
 lunecrypto::password::argon2id::hash fn hash(password: &[u8]) -> Result<String, Error>
@@ -294,6 +326,9 @@ lunecrypto_core impl Eq for MlDsa65SigningKey // gitleaks:allow (an API name or 
 lunecrypto_core impl Eq for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl Eq for PairingComparisonSecret
+lunecrypto_core impl Eq for PairingOneTimeSecret
+lunecrypto_core impl Eq for PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for SecretVec
 lunecrypto_core impl Eq for X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
@@ -316,6 +351,9 @@ lunecrypto_core impl PartialEq for MlDsa65SigningKey // gitleaks:allow (an API n
 lunecrypto_core impl PartialEq for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl PartialEq for PairingComparisonSecret
+lunecrypto_core impl PartialEq for PairingOneTimeSecret
+lunecrypto_core impl PartialEq for PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for SecretVec
 lunecrypto_core impl PartialEq for X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
@@ -346,11 +384,15 @@ lunecrypto_core impl core::fmt::Debug for MlKem1024DecapsulationKey // gitleaks:
 lunecrypto_core impl core::fmt::Debug for MlKem1024EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for MlKem768EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl core::fmt::Debug for PairingComparisonSecret
+lunecrypto_core impl core::fmt::Debug for PairingOneTimeSecret
+lunecrypto_core impl core::fmt::Debug for PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for X25519PublicKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl fmt::Debug for Confirmed
 lunecrypto_core impl fmt::Debug for HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl fmt::Debug for SecretVec
 lunecrypto_core impl fmt::Display for Error
@@ -364,9 +406,15 @@ lunecrypto_core impl zeroize::ZeroizeOnDrop for MlDsa65SigningKey // gitleaks:al
 lunecrypto_core impl zeroize::ZeroizeOnDrop for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for MlKem768DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl zeroize::ZeroizeOnDrop for PairingComparisonSecret
+lunecrypto_core impl zeroize::ZeroizeOnDrop for PairingOneTimeSecret
+lunecrypto_core impl zeroize::ZeroizeOnDrop for PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S: PairingSuite> fmt::Debug for Exchange<S>
+lunecrypto_core impl<S> fmt::Debug for Responder<S>
+lunecrypto_core impl<S> fmt::Debug for Unconfirmed<S>
 lunecrypto_core impl<const N: usize> Drop for Secret<N>
 lunecrypto_core impl<const N: usize> Eq for Secret<N>
 lunecrypto_core impl<const N: usize> PartialEq for Secret<N>
@@ -390,6 +438,10 @@ lunecrypto_core::ChaCha20Poly1305Key::expose_secret const fn expose_secret(&self
 lunecrypto_core::ChaCha20Poly1305Key::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::ChaCha20Poly1305Key::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::ChaCha20Poly1305Key::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::Confirmed::comparison_secret const fn comparison_secret(&self) -> &PairingComparisonSecret
+lunecrypto_core::Confirmed::receive_key const fn receive_key(&self) -> &XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::Confirmed::saved_key const fn saved_key(&self) -> &PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::Confirmed::send_key const fn send_key(&self) -> &XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Ed25519SigningKey::expose_secret const fn expose_secret(&self) -> &[u8;32] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Ed25519SigningKey::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Ed25519SigningKey::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
@@ -399,6 +451,7 @@ lunecrypto_core::Ed25519VerifyingKey::from_bytes const fn from_bytes(bytes: [u8;
 lunecrypto_core::Ed25519VerifyingKey::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Error::code const fn code(self) -> i32
 lunecrypto_core::Error::from_code const fn from_code(code: i32) -> Option<Self>
+lunecrypto_core::Exchange<S>::bind_transcript fn bind_transcript(self, transcript_hash: &[u8;64]) -> Result<Unconfirmed<S>, Error> impl<S: PairingSuite>
 lunecrypto_core::HkdfSha256Prk::expose_secret const fn expose_secret(&self) -> &[u8;32]
 lunecrypto_core::HkdfSha256Prk::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self
 lunecrypto_core::HkdfSha256Prk::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error>
@@ -436,10 +489,27 @@ lunecrypto_core::MlKem768DecapsulationKey::try_from_slice fn try_from_slice(byte
 lunecrypto_core::MlKem768EncapsulationKey::as_bytes const fn as_bytes(&self) -> &[u8;1184] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::MlKem768EncapsulationKey::from_bytes const fn from_bytes(bytes: [u8;1184]) -> Self // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::MlKem768EncapsulationKey::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::PairingComparisonSecret::expose_secret const fn expose_secret(&self) -> &[u8;32]
+lunecrypto_core::PairingComparisonSecret::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self
+lunecrypto_core::PairingComparisonSecret::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error>
+lunecrypto_core::PairingComparisonSecret::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error>
+lunecrypto_core::PairingOneTimeSecret::expose_secret const fn expose_secret(&self) -> &[u8;48]
+lunecrypto_core::PairingOneTimeSecret::from_bytes const fn from_bytes(bytes: [u8;48]) -> Self
+lunecrypto_core::PairingOneTimeSecret::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error>
+lunecrypto_core::PairingOneTimeSecret::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error>
+lunecrypto_core::PairingSavedKey::expose_secret const fn expose_secret(&self) -> &[u8;48] // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::PairingSavedKey::from_bytes const fn from_bytes(bytes: [u8;48]) -> Self // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::PairingSavedKey::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::PairingSavedKey::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::PublicKeyBytes required {as_bytes, try_from_slice} // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::PublicKeyBytes trait: sealed::Sealed+Sized+Clone+Eq+core::fmt::Debug // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::PublicKeyBytes::as_bytes fn as_bytes(&self) -> &[u8] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::PublicKeyBytes::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::Responder<S>::from_key fn from_key(key: MlKem1024DecapsulationKey) -> Self impl<S: PairingSuite> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::Responder<S>::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> impl<S: PairingSuite>
+lunecrypto_core::Responder<S>::public_key fn public_key(&self) -> MlKem1024EncapsulationKey impl<S: PairingSuite> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::Responder<S>::respond fn respond(self, message: &[u8], secret: &PairingOneTimeSecret, psk_id: &[u8], context: &[u8]) -> Result<Exchange<S>, Error> impl<S: PairingSuite>
+lunecrypto_core::Responder<S>::respond_reconnect fn respond_reconnect(self, message: &[u8], saved: &PairingSavedKey, psk_id: &[u8], context: &[u8]) -> Result<Exchange<S>, Error> impl<S: PairingSuite> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Secret<N>::expose_secret const fn expose_secret(&self) -> &[u8;N] impl<const N: usize>
 lunecrypto_core::Secret<N>::expose_secret_mut const fn expose_secret_mut(&mut self) -> &mut[u8;N] impl<const N: usize>
 lunecrypto_core::Secret<N>::from_bytes const fn from_bytes(bytes: [u8;N]) -> Self impl<const N: usize>
@@ -460,6 +530,8 @@ lunecrypto_core::SuiteId::SEALED_XWING_HKDFSHA256_CHACHA20POLY1305 const: Self
 lunecrypto_core::SuiteId::SESSION_PQXDH_V1 const: Self
 lunecrypto_core::SuiteId::get const fn get(self) -> u16
 lunecrypto_core::SuiteId::to_be_bytes const fn to_be_bytes(self) -> [u8;2]
+lunecrypto_core::Unconfirmed<S>::confirm fn confirm(self, peer_tag: &[u8]) -> Result<Confirmed, Error> impl<S: PairingSuite>
+lunecrypto_core::Unconfirmed<S>::confirmation_tag fn confirmation_tag(&self) -> [u8;32] impl<S: PairingSuite>
 lunecrypto_core::VerifyBounds::DEFAULT const: Self
 lunecrypto_core::X25519PublicKey::as_bytes const fn as_bytes(&self) -> &[u8;32] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::X25519PublicKey::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
@@ -635,6 +707,20 @@ lunecrypto_core::mls_primitives::MlsPrimitives::HmacSha256 type: Mac<Key = HmacS
 lunecrypto_core::mls_primitives::MlsPrimitives::HpkeX25519Aes128Gcm type: DeriveKeyPair<DecapsulationKey = X25519SecretKey, EncapsulationKey = X25519PublicKey> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::mls_primitives::MlsPrimitives::HpkeX25519ChaCha20Poly1305 type: DeriveKeyPair<DecapsulationKey = X25519SecretKey, EncapsulationKey = X25519PublicKey> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::mls_primitives::MlsPrimitives::Sha256 type: Hash<Output = [u8;32]>
+lunecrypto_core::pairing mod
+lunecrypto_core::pairing::Confirmed struct
+lunecrypto_core::pairing::Exchange struct<S: PairingSuite>
+lunecrypto_core::pairing::PairingComparisonSecret struct
+lunecrypto_core::pairing::PairingOneTimeSecret struct
+lunecrypto_core::pairing::PairingSavedKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::pairing::PairingSuite required {type HmacSha256, type Hpke}
+lunecrypto_core::pairing::PairingSuite trait
+lunecrypto_core::pairing::PairingSuite::HmacSha256 type: Mac<Key = HmacSha256Key> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::pairing::PairingSuite::Hpke type: PskHpkeSuite<DecapsulationKey = MlKem1024DecapsulationKey, EncapsulationKey = MlKem1024EncapsulationKey> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::pairing::Responder struct<S>
+lunecrypto_core::pairing::Unconfirmed struct<S>
+lunecrypto_core::pairing::initiate fn initiate<S: PairingSuite>(rng: &mut dyn Rng, peer: &MlKem1024EncapsulationKey, secret: &PairingOneTimeSecret, psk_id: &[u8], context: &[u8]) -> Result<(Vec<u8>, Exchange<S>), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::pairing::initiate_reconnect fn initiate_reconnect<S: PairingSuite>(rng: &mut dyn Rng, peer: &MlKem1024EncapsulationKey, saved: &PairingSavedKey, psk_id: &[u8], context: &[u8]) -> Result<(Vec<u8>, Exchange<S>), Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::password mod
 lunecrypto_core::password::Argon2Params derive Clone
 lunecrypto_core::password::Argon2Params derive Copy

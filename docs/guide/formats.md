@@ -662,6 +662,93 @@ application message or envelope that a run produced.
   MLS byte string in it comes from the fixture, and every `mls_key_package_info` line is a
   refusal.
 
+## Pairing message v1 (suite `0x0006`)
+
+`lunecrypto::pairing` lets two devices that already share a 48-byte random secret agree on keys
+through ML-KEM-1024, confirm that both hold the same keys, and keep a new secret for a later
+reconnect. The exchange is RFC 9180 HPKE in PSK mode (`mode_psk`) followed by six standard HPKE
+secret exports (§5.3). lunecrypto defines no key schedule or KDF of its own here. It defines only
+the message header, the HPKE `info` string, the six export contexts and the two confirmation tags.
+The composition is unaudited.
+
+All strings below are ASCII with no length prefix and no terminating byte; `||` is concatenation.
+
+### HPKE suite
+
+| Part | HPKE id | Sizes |
+|---|---|---|
+| KEM ML-KEM-1024 (draft-ietf-hpke-pq) | `0x0042` | public key 1568 bytes; private key the 64-byte seed `d \|\| z`; `enc` 1568 bytes (the ML-KEM ciphertext); the KEM shared secret is ML-KEM's 32-byte secret |
+| KDF HKDF-SHA384 | `0x0002` | |
+| AEAD AES-256-GCM | `0x0002` | nothing is sealed: only `Export` is used, and the AEAD key HPKE also derives is unused and wiped |
+
+The mode is `mode_psk`. `psk` is the 48-byte secret; `psk_id` is 1 to 255 bytes that the
+application chooses and both sides must agree on.
+
+### Message
+
+```
+message = 0x01 || 0x00 0x06 || kind || enc                                  (1572 bytes)
+```
+
+- The first byte is the format version, `0x01`. The next two bytes are the suite id, `0x0006`,
+  big-endian.
+- `kind` is `0x01` for a first pairing (`psk` is the one-time secret) and `0x02` for a reconnect
+  (`psk` is the saved key of an earlier exchange).
+- `enc` is the encapsulated key, exactly as the KEM defines it.
+
+The one message goes from the initiator to the responder, who holds the ML-KEM private key.
+
+### Key schedule
+
+```
+info      = "lunecrypto pairing v1" || 0x01 || 0x00 0x06 || kind || context
+initiator : (enc, ctx) = SetupPSKS(pk, info, psk, psk_id)
+responder : ctx = SetupPSKR(enc, sk, info, psk, psk_id)
+both      : x(label, L) = ctx.Export(exporter_context = "lunecrypto pairing v1 " || label || transcript_hash,
+                                     L)
+```
+
+- `context` is 0 to 65,000 bytes that the application chooses. It is bound into the key schedule
+  through `info`.
+- `transcript_hash` is exactly 64 bytes (for example SHA-512 of the application's transcript).
+- Note the space after `v1` in the exporter context; `info` has none.
+
+| `label` | `L` | Use |
+|---|---|---|
+| `initiator key` | 32 | XChaCha20-Poly1305 key, initiator to responder |
+| `responder key` | 32 | XChaCha20-Poly1305 key, responder to initiator |
+| `initiator confirmation` | 32 | HMAC key of the initiator's tag |
+| `responder confirmation` | 32 | HMAC key of the responder's tag |
+| `comparison secret` | 32 | input for the application's comparison code |
+| `saved key` | 48 | `psk` of a later reconnect |
+
+The hash has a fixed length and labels of equal length differ, so no two `(label, hash)` pairs
+give the same exporter context.
+
+The initiator sends with the `initiator key` and receives with the `responder key`; the responder
+does the opposite.
+
+### Confirmation
+
+```
+initiator tag = HMAC-SHA-256(initiator confirmation, transcript_hash)
+responder tag = HMAC-SHA-256(responder confirmation, transcript_hash)
+```
+
+Each side sends its own 32-byte tag to the other and checks the peer's tag, in constant time,
+against the key of the peer's role. A side's own tag sent back to it is therefore refused. The
+library defines no framing for the tags.
+
+### What is refused
+
+- A `psk_id` of 0 or more than 255 bytes, or a `context` of more than 65,000 bytes, is
+  `InvalidParameter`, checked before anything else.
+- A message that is not 1572 bytes, or whose first four bytes are not `0x01 0x00 0x06` and the
+  `kind` of the function called (first pairing or reconnect), is `Rejected`.
+- A modified `enc`, or a wrong secret, `psk_id`, `context` or `transcript_hash`, gives **no error**
+  when the message is read: the two sides hold different keys, and the confirmation tags fail with
+  `Rejected`.
+
 ## The suite registry
 
 Suite ids form one registry for every lunecrypto wire format, in
@@ -680,6 +767,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
 | `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
+| `0x0006` | Pairing: HPKE PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only); header of the pairing message | Pairing message v1 |
 
-M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts are frozen at 1.0. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout is frozen at 1.0. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. `kex` writes no id (its message is the bare
+M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts are frozen at 1.0. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout is frozen at 1.0. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. Id `0x0006` is assigned to the pairing message ("Pairing message v1" above); like every v1 layout it only gains, never changes. `kex` writes no id (its message is the bare
 KEM ciphertext). Later milestones add ids here in the same commit that adds the algorithm.
