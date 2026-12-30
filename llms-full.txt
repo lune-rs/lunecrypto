@@ -2384,7 +2384,10 @@ The initiator starts at the second state (`lc_pairing_initiate`, `pairing.Initia
   call, or a method after `free()`, throws `Error: null pointer passed to rust`, which has no
   `code`).
 - **A refused caller mistake is different in C and Go.** A NULL pointer in C, or a nil secret or
-  saved key in Go, is refused before the handle is consumed.
+  saved key in Go, is refused before the handle is consumed. In TypeScript a value that is not a
+  `Uint8Array` passed to `respond`, `respondReconnect`, `bindTranscript` or `confirm` consumes the
+  object; only an argument object of the wrong class, or one already freed, is refused before the
+  object is consumed and leaves it usable.
 - **One handle, one thread.** In C never use one from two threads at once; Go serializes calls with
   a mutex per value, so at most one of two concurrent `Confirm` calls succeeds; in TypeScript one
   thread owns the module's memory.

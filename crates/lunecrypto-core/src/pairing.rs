@@ -816,8 +816,8 @@ impl fmt::Debug for Confirmed {
 
 #[cfg(test)]
 mod tests {
-    //! The order of checks and the bytes handed to the suite, over a recording fake. The
-    //! exchange over the real backend is tested in `lunecrypto::pairing`.
+    //! The order of checks, over a fake suite, and the header and `info` bytes. The exchange
+    //! over the real backend is tested in `lunecrypto::pairing`.
 
     use alloc::vec;
     use core::cell::Cell;
@@ -825,8 +825,8 @@ mod tests {
     use super::*;
     use crate::PublicKeyBytes;
 
-    /// What the fake suite reports: the `info` and `psk_id` it got, and the export contexts.
-    /// The exporter fills its output from the context, so both sides of a fake exchange agree.
+    /// A fake exporter: it fills its output from the context, so both sides of a fake
+    /// exchange agree. It keeps nothing of what it is handed.
     struct FakeExporter;
 
     impl PskExporter for FakeExporter {
