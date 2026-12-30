@@ -48,6 +48,12 @@
 #define LC_MLS_SUITE_X25519_AES128GCM_SHA256_ED25519 1
 #define LC_MLS_SUITE_X25519_CHACHA20POLY1305_SHA256_ED25519 3
 #define LC_OK 0
+#define LC_PAIRING_COMPARISON_SECRET_LEN 32
+#define LC_PAIRING_CONFIRMATION_TAG_LEN 32
+#define LC_PAIRING_MESSAGE_LEN 1572
+#define LC_PAIRING_ONE_TIME_SECRET_LEN 48
+#define LC_PAIRING_PUBLIC_KEY_LEN LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN // gitleaks:allow (an API name or signature, not a secret)
+#define LC_PAIRING_SAVED_KEY_LEN 48 // gitleaks:allow (an API name or signature, not a secret)
 #define LC_PASSWORD_HASH_LEN 97
 #define LC_SEALED_OVERHEAD 1139
 #define LC_SESSION_BUNDLE_LEN 1909
@@ -171,6 +177,21 @@ int32_t lc_mls_pending_join_inviter_identity(const lc_mls_pending_join_t *pendin
 int32_t lc_mls_pending_join_member(const lc_mls_pending_join_t *pending, size_t i, lc_mls_member_t *member)
 int32_t lc_mls_pending_join_member_count(const lc_mls_pending_join_t *pending, size_t *count)
 int32_t lc_mls_pending_join_member_identity(const lc_mls_pending_join_t *pending, size_t i, uint8_t *out, size_t *out_len)
+int32_t lc_pairing_confirmed_comparison_secret(const lc_pairing_confirmed_t *confirmed, lc_pairing_comparison_secret_t *secret)
+int32_t lc_pairing_confirmed_receive_key(const lc_pairing_confirmed_t *confirmed, lc_aead_key_t *key) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_confirmed_saved_key(const lc_pairing_confirmed_t *confirmed, lc_pairing_saved_key_t *saved) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_confirmed_send_key(const lc_pairing_confirmed_t *confirmed, lc_aead_key_t *key) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_exchange_bind_transcript(lc_pairing_exchange_t *exchange, const lc_hash_sha512_digest_t *transcript_hash, lc_pairing_unconfirmed_t **unconfirmed)
+int32_t lc_pairing_generate_one_time_secret(lc_pairing_one_time_secret_t *secret)
+int32_t lc_pairing_initiate(const lc_pairing_public_key_t *peer, const lc_pairing_one_time_secret_t *secret, const uint8_t *psk_id, size_t psk_id_len, const uint8_t *context, size_t context_len, lc_pairing_exchange_t **exchange, uint8_t *message, size_t *message_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_initiate_reconnect(const lc_pairing_public_key_t *peer, const lc_pairing_saved_key_t *saved, const uint8_t *psk_id, size_t psk_id_len, const uint8_t *context, size_t context_len, lc_pairing_exchange_t **exchange, uint8_t *message, size_t *message_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_responder_from_key(const lc_kem_mlkem1024_decapsulation_key_t *key, lc_pairing_responder_t **responder) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_responder_generate(lc_pairing_responder_t **responder)
+int32_t lc_pairing_responder_public_key(const lc_pairing_responder_t *responder, lc_pairing_public_key_t *public_key) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_responder_respond(lc_pairing_responder_t *responder, const uint8_t *message, size_t message_len, const lc_pairing_one_time_secret_t *secret, const uint8_t *psk_id, size_t psk_id_len, const uint8_t *context, size_t context_len, lc_pairing_exchange_t **exchange)
+int32_t lc_pairing_responder_respond_reconnect(lc_pairing_responder_t *responder, const uint8_t *message, size_t message_len, const lc_pairing_saved_key_t *saved, const uint8_t *psk_id, size_t psk_id_len, const uint8_t *context, size_t context_len, lc_pairing_exchange_t **exchange) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_pairing_unconfirmed_confirm(lc_pairing_unconfirmed_t *unconfirmed, const uint8_t *peer_tag, size_t peer_tag_len, lc_pairing_confirmed_t **confirmed)
+int32_t lc_pairing_unconfirmed_confirmation_tag(const lc_pairing_unconfirmed_t *unconfirmed, lc_pairing_confirmation_tag_t *tag)
 int32_t lc_password_argon2id_hash(const uint8_t *password, size_t password_len, uint8_t *out, size_t *out_len)
 int32_t lc_password_argon2id_verify(const uint8_t *password, size_t password_len, const uint8_t *phc, size_t phc_len)
 int32_t lc_password_hash(const uint8_t *password, size_t password_len, uint8_t *out, size_t *out_len)
@@ -217,6 +238,7 @@ int32_t lc_sign_verify(const lc_sign_verifying_key_t *key, const uint8_t *msg, s
 int32_t lc_sign_verifying_key(const lc_sign_signing_key_t *key, lc_sign_verifying_key_t *verifying_key) // gitleaks:allow (an API name or signature, not a secret)
 typedef lc_aead_xchacha20poly1305_key_t lc_aead_key_t // gitleaks:allow (an API name or signature, not a secret)
 typedef lc_hash_sha256_digest_t lc_hash_digest_t
+typedef lc_kem_mlkem1024_encapsulation_key_t lc_pairing_public_key_t // gitleaks:allow (an API name or signature, not a secret)
 typedef lc_kem_xwing_decapsulation_key_t lc_kem_decapsulation_key_t // gitleaks:allow (an API name or signature, not a secret)
 typedef lc_kem_xwing_decapsulation_key_t lc_kex_secret_key_t // gitleaks:allow (an API name or signature, not a secret)
 typedef lc_kem_xwing_decapsulation_key_t lc_sealed_secret_key_t // gitleaks:allow (an API name or signature, not a secret)
@@ -254,6 +276,14 @@ typedef struct lc_mls_group_t lc_mls_group_t
 typedef struct lc_mls_key_package_info_t {uint8_t fingerprint[LC_MLS_FINGERPRINT_LEN]; uint8_t signature_key[LC_MLS_SIGNATURE_KEY_LEN]; lc_mls_suite_t suite} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_mls_member_t {uint32_t leaf_index; uint8_t fingerprint[LC_MLS_FINGERPRINT_LEN]; uint8_t signature_key[LC_MLS_SIGNATURE_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_mls_pending_join_t lc_mls_pending_join_t
+typedef struct lc_pairing_comparison_secret_t {uint8_t bytes[LC_PAIRING_COMPARISON_SECRET_LEN]}
+typedef struct lc_pairing_confirmation_tag_t {uint8_t bytes[LC_PAIRING_CONFIRMATION_TAG_LEN]}
+typedef struct lc_pairing_confirmed_t lc_pairing_confirmed_t
+typedef struct lc_pairing_exchange_t lc_pairing_exchange_t
+typedef struct lc_pairing_one_time_secret_t {uint8_t bytes[LC_PAIRING_ONE_TIME_SECRET_LEN]}
+typedef struct lc_pairing_responder_t lc_pairing_responder_t
+typedef struct lc_pairing_saved_key_t {uint8_t bytes[LC_PAIRING_SAVED_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
+typedef struct lc_pairing_unconfirmed_t lc_pairing_unconfirmed_t
 typedef struct lc_session_account_t lc_session_account_t
 typedef struct lc_session_fingerprint_t {uint8_t bytes[LC_SESSION_FINGERPRINT_LEN]}
 typedef struct lc_session_id_t {uint8_t bytes[LC_SESSION_ID_LEN]}
@@ -270,6 +300,10 @@ typedef uint32_t lc_mls_processed_t
 void lc_mls_client_free(lc_mls_client_t *client)
 void lc_mls_group_free(lc_mls_group_t *group)
 void lc_mls_pending_join_free(lc_mls_pending_join_t *pending)
+void lc_pairing_confirmed_free(lc_pairing_confirmed_t *confirmed)
+void lc_pairing_exchange_free(lc_pairing_exchange_t *exchange)
+void lc_pairing_responder_free(lc_pairing_responder_t *responder)
+void lc_pairing_unconfirmed_free(lc_pairing_unconfirmed_t *unconfirmed)
 void lc_session_account_free(lc_session_account_t *account)
 void lc_session_free(lc_session_t *session)
 void lc_wipe(void *p, size_t n)

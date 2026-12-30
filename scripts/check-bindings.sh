@@ -129,12 +129,13 @@ section_ffi() {
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Ibindings/c/include bindings/c/tests/cpp_smoke.cpp "$lib" "${libs[@]}" -o "$tmp/cpp_smoke"
     "$tmp/abi"
     "$tmp/cpp_smoke"
-    # The primitives file (D63), the session file (D78) and the MLS file (D97), each with the
-    # op its instrument checks start from.
+    # The primitives file (D63), the session file (D78), the MLS file (D97) and the pairing
+    # file, each with the op its instrument checks start from.
     local vectors op lines ran
     for vectors in crates/lunecrypto-testkit/goldens/cross_language_v1.txt:hash_sha256_digest \
         crates/lunecrypto-testkit/goldens/session_cross_language_v1.txt:session_message_session_id \
-        crates/lunecrypto-testkit/goldens/mls_cross_language_v1.txt:mls_member_fingerprint; do
+        crates/lunecrypto-testkit/goldens/mls_cross_language_v1.txt:mls_member_fingerprint \
+        crates/lunecrypto-testkit/goldens/pairing_cross_language_v1.txt:pairing_respond; do
         op="${vectors##*:}"
         vectors="${vectors%:*}"
         lines="$(grep -vc '^#' "$vectors")"

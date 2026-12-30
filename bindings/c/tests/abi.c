@@ -1054,6 +1054,418 @@ done:
     lc_mls_client_free(carol);
 }
 
+/* ---------------------------------------------------------------------------------------
+ * Pairing: the four states as handles. A consuming call checks its pointers first (handle
+ * intact), then empties the handle whatever the result; every free accepts NULL and an
+ * emptied handle.
+ * ------------------------------------------------------------------------------------- */
+
+static const uint8_t pairing_id[] = {'d', 'e', 'v', '1'};
+static const uint8_t pairing_context[] = {'t', 'e', 's', 't'};
+
+#define SENTINEL_RESPONDER ((lc_pairing_responder_t *)(void *)&sentinel_target)
+#define SENTINEL_EXCHANGE ((lc_pairing_exchange_t *)(void *)&sentinel_target)
+#define SENTINEL_UNCONFIRMED ((lc_pairing_unconfirmed_t *)(void *)&sentinel_target)
+#define SENTINEL_CONFIRMED ((lc_pairing_confirmed_t *)(void *)&sentinel_target)
+
+typedef struct {
+    lc_aead_key_t send, receive;
+    lc_pairing_comparison_secret_t comparison;
+    lc_pairing_saved_key_t saved;
+} PairingKeys;
+
+static void pairing_hash(const uint8_t *message, lc_hash_sha512_digest_t *hash) {
+    CHECK(st(lc_hash_sha512_digest(message, LC_PAIRING_MESSAGE_LEN, hash)) == LC_OK);
+}
+
+static void pairing_read(const lc_pairing_confirmed_t *c, PairingKeys *keys) {
+    CHECK(st(lc_pairing_confirmed_send_key(c, &keys->send)) == LC_OK);
+    CHECK(st(lc_pairing_confirmed_receive_key(c, &keys->receive)) == LC_OK);
+    CHECK(st(lc_pairing_confirmed_comparison_secret(c, &keys->comparison)) == LC_OK);
+    CHECK(st(lc_pairing_confirmed_saved_key(c, &keys->saved)) == LC_OK);
+}
+
+/* From two exchange handles to the keys of both sides; every handle is freed here. */
+static void pairing_finish(const uint8_t *message, lc_pairing_exchange_t *a,
+                           lc_pairing_exchange_t *b, PairingKeys *ka, PairingKeys *kb) {
+    lc_hash_sha512_digest_t hash;
+    lc_pairing_unconfirmed_t *ua = NULL, *ub = NULL, *again = SENTINEL_UNCONFIRMED;
+    lc_pairing_confirmed_t *ca = NULL, *cb = NULL, *more = SENTINEL_CONFIRMED;
+    lc_pairing_confirmation_tag_t tag_a, tag_b, tag_c;
+
+    pairing_hash(message, &hash);
+    CHECK(st(lc_pairing_exchange_bind_transcript(a, &hash, &ua)) == LC_OK && ua != NULL);
+    CHECK(st(lc_pairing_exchange_bind_transcript(b, &hash, &ub)) == LC_OK && ub != NULL);
+    /* The exchange is consumed. */
+    CHECK(st(lc_pairing_exchange_bind_transcript(a, &hash, &again)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(again == SENTINEL_UNCONFIRMED);
+    CHECK(st(lc_pairing_unconfirmed_confirmation_tag(ua, &tag_a)) == LC_OK);
+    CHECK(st(lc_pairing_unconfirmed_confirmation_tag(ub, &tag_b)) == LC_OK);
+    CHECK(memcmp(&tag_a, &tag_b, sizeof tag_a) != 0);
+    CHECK(st(lc_pairing_unconfirmed_confirm(ua, tag_b.bytes, sizeof tag_b.bytes, &ca)) == LC_OK &&
+          ca != NULL);
+    CHECK(st(lc_pairing_unconfirmed_confirm(ub, tag_a.bytes, sizeof tag_a.bytes, &cb)) == LC_OK &&
+          cb != NULL);
+    /* The unconfirmed state is consumed. */
+    CHECK(st(lc_pairing_unconfirmed_confirm(ua, tag_b.bytes, sizeof tag_b.bytes, &more)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(more == SENTINEL_CONFIRMED);
+    memset(&tag_c, CANARY, sizeof tag_c);
+    CHECK(st(lc_pairing_unconfirmed_confirmation_tag(ua, &tag_c)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(all_canary(tag_c.bytes, sizeof tag_c.bytes));
+    if (ca != NULL && cb != NULL) {
+        pairing_read(ca, ka);
+        pairing_read(cb, kb);
+        CHECK(memcmp(&ka->send, &kb->receive, sizeof ka->send) == 0);
+        CHECK(memcmp(&ka->receive, &kb->send, sizeof ka->receive) == 0);
+        CHECK(memcmp(&ka->send, &ka->receive, sizeof ka->send) != 0);
+        CHECK(memcmp(&ka->comparison, &kb->comparison, sizeof ka->comparison) == 0);
+        CHECK(memcmp(&ka->saved, &kb->saved, sizeof ka->saved) == 0);
+    }
+    lc_pairing_exchange_free(a);
+    lc_pairing_exchange_free(b);
+    lc_pairing_unconfirmed_free(ua);
+    lc_pairing_unconfirmed_free(ub);
+    lc_pairing_confirmed_free(ca);
+    lc_pairing_confirmed_free(cb);
+}
+
+/* A new responder and an initiator's message for it: first pairing with `secret`, or a
+ * reconnect with `saved` when `saved` is not NULL. */
+static void pairing_start(const lc_pairing_one_time_secret_t *secret,
+                          const lc_pairing_saved_key_t *saved, lc_pairing_responder_t **r,
+                          lc_pairing_exchange_t **x, uint8_t *message) {
+    lc_pairing_public_key_t public_key;
+    size_t len = LC_PAIRING_MESSAGE_LEN;
+    int status;
+    CHECK(st(lc_pairing_responder_generate(r)) == LC_OK && *r != NULL);
+    CHECK(st(lc_pairing_responder_public_key(*r, &public_key)) == LC_OK);
+    if (saved != NULL) {
+        status = lc_pairing_initiate_reconnect(&public_key, saved, pairing_id, sizeof pairing_id,
+                                               pairing_context, sizeof pairing_context, x,
+                                               message, &len);
+    } else {
+        status = lc_pairing_initiate(&public_key, secret, pairing_id, sizeof pairing_id,
+                                     pairing_context, sizeof pairing_context, x, message, &len);
+    }
+    CHECK(st(status) == LC_OK && len == LC_PAIRING_MESSAGE_LEN && *x != NULL);
+}
+
+static int pairing_respond(lc_pairing_responder_t *r, const uint8_t *message, size_t len,
+                           const lc_pairing_one_time_secret_t *secret,
+                           lc_pairing_exchange_t **x) {
+    return st(lc_pairing_responder_respond(r, message, len, secret, pairing_id, sizeof pairing_id,
+                                           pairing_context, sizeof pairing_context, x));
+}
+
+static int pairing_reconnect(lc_pairing_responder_t *r, const uint8_t *message, size_t len,
+                             const lc_pairing_saved_key_t *saved, lc_pairing_exchange_t **x) {
+    return st(lc_pairing_responder_respond_reconnect(r, message, len, saved, pairing_id,
+                                                     sizeof pairing_id, pairing_context,
+                                                     sizeof pairing_context, x));
+}
+
+/* A first pairing and two reconnects with one saved key, which stays byte-identical. */
+static void test_pairing_flow(void) {
+    lc_pairing_one_time_secret_t secret;
+    lc_pairing_saved_key_t saved, saved_before;
+    lc_pairing_responder_t *r = NULL;
+    lc_pairing_exchange_t *a = NULL, *b = NULL;
+    PairingKeys first_a, first_b, next_a, next_b, last_a;
+    uint8_t message[LC_PAIRING_MESSAGE_LEN];
+    int i;
+
+    CHECK(LC_PAIRING_MESSAGE_LEN == 1572 && LC_PAIRING_PUBLIC_KEY_LEN == 1568);
+    CHECK(st(lc_pairing_generate_one_time_secret(&secret)) == LC_OK);
+    pairing_start(&secret, NULL, &r, &a, message);
+    CHECK(pairing_respond(r, message, sizeof message, &secret, &b) == LC_OK);
+    memset(&first_a, 0, sizeof first_a);
+    memset(&first_b, 0, sizeof first_b);
+    pairing_finish(message, a, b, &first_a, &first_b);
+    lc_pairing_responder_free(r);
+
+    saved = first_a.saved;
+    saved_before = saved;
+    last_a = first_a;
+    for (i = 0; i < 2; i++) {
+        r = NULL;
+        a = NULL;
+        b = NULL;
+        memset(&next_a, 0, sizeof next_a);
+        memset(&next_b, 0, sizeof next_b);
+        pairing_start(NULL, &saved, &r, &a, message);
+        CHECK(pairing_reconnect(r, message, sizeof message, &saved, &b) == LC_OK);
+        pairing_finish(message, a, b, &next_a, &next_b);
+        CHECK(memcmp(&next_a.send, &last_a.send, sizeof next_a.send) != 0);
+        CHECK(memcmp(&next_a.saved, &first_a.saved, sizeof next_a.saved) != 0);
+        last_a = next_a;
+        lc_pairing_responder_free(r);
+    }
+    CHECK(memcmp(&saved, &saved_before, sizeof saved) == 0);
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&saved, sizeof saved);
+}
+
+/* Use after consumption, failed calls, wrong tags, and freeing every state unused. */
+static void test_pairing_states(void) {
+    lc_pairing_one_time_secret_t secret;
+    lc_pairing_saved_key_t saved;
+    lc_pairing_public_key_t public_key;
+    lc_pairing_responder_t *r = NULL, *r2 = NULL;
+    lc_pairing_exchange_t *a = NULL, *a2 = NULL, *b = SENTINEL_EXCHANGE;
+    lc_pairing_unconfirmed_t *u = NULL;
+    lc_pairing_confirmed_t *c = SENTINEL_CONFIRMED;
+    lc_pairing_confirmation_tag_t tag;
+    lc_hash_sha512_digest_t hash;
+    uint8_t message[LC_PAIRING_MESSAGE_LEN], other[LC_PAIRING_MESSAGE_LEN];
+
+    CHECK(st(lc_pairing_generate_one_time_secret(&secret)) == LC_OK);
+    memcpy(saved.bytes, secret.bytes, sizeof saved.bytes);
+    pairing_start(&secret, NULL, &r, &a, message);
+    /* A caller mistake leaves the responder usable. */
+    CHECK(pairing_respond(r, NULL, sizeof message, &secret, &b) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(b == SENTINEL_EXCHANGE);
+    CHECK(st(lc_pairing_responder_public_key(r, &public_key)) == LC_OK);
+    /* A rejected message consumes it, whichever call comes next. */
+    CHECK(pairing_respond(r, message, sizeof message - 1, &secret, &b) == LC_ERROR_REJECTED);
+    CHECK(pairing_respond(r, message, sizeof message, &secret, &b) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(pairing_reconnect(r, message, sizeof message, &saved, &b) == LC_ERROR_INVALID_PARAMETER);
+    memset(&public_key, CANARY, sizeof public_key);
+    CHECK(st(lc_pairing_responder_public_key(r, &public_key)) == LC_ERROR_INVALID_PARAMETER);
+    CHECK(all_canary(public_key.bytes, sizeof public_key.bytes));
+    CHECK(b == SENTINEL_EXCHANGE);
+    lc_pairing_responder_free(r);
+
+    /* A reconnect message in the first-pairing call, and the reverse, is rejected. */
+    pairing_start(NULL, &saved, &r2, &a2, other);
+    CHECK(pairing_respond(r2, other, sizeof other, &secret, &b) == LC_ERROR_REJECTED);
+    CHECK(b == SENTINEL_EXCHANGE);
+    lc_pairing_responder_free(r2);
+    lc_pairing_exchange_free(a2); /* an exchange, unused */
+    pairing_start(&secret, NULL, &r2, &a2, other);
+    CHECK(pairing_reconnect(r2, other, sizeof other, &saved, &b) == LC_ERROR_REJECTED);
+    CHECK(b == SENTINEL_EXCHANGE);
+    lc_pairing_responder_free(r2);
+    lc_pairing_exchange_free(a2);
+
+    /* A side's own tag is rejected and consumes the unconfirmed state: one guess. */
+    pairing_hash(message, &hash);
+    CHECK(st(lc_pairing_exchange_bind_transcript(a, &hash, &u)) == LC_OK);
+    CHECK(st(lc_pairing_unconfirmed_confirmation_tag(u, &tag)) == LC_OK);
+    CHECK(st(lc_pairing_unconfirmed_confirm(u, tag.bytes, sizeof tag.bytes, &c)) ==
+          LC_ERROR_REJECTED);
+    CHECK(st(lc_pairing_unconfirmed_confirm(u, tag.bytes, sizeof tag.bytes, &c)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(c == SENTINEL_CONFIRMED);
+    lc_pairing_unconfirmed_free(u); /* emptied */
+    lc_pairing_exchange_free(a);    /* emptied */
+
+    /* Every state unused, and NULL. */
+    pairing_start(&secret, NULL, &r, &a, message);
+    lc_pairing_responder_free(r);
+    u = NULL;
+    CHECK(st(lc_pairing_exchange_bind_transcript(a, &hash, &u)) == LC_OK);
+    lc_pairing_exchange_free(a);
+    lc_pairing_unconfirmed_free(u);
+    lc_pairing_responder_free(NULL);
+    lc_pairing_exchange_free(NULL);
+    lc_pairing_unconfirmed_free(NULL);
+    lc_pairing_confirmed_free(NULL);
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&saved, sizeof saved);
+}
+
+/* The message buffer: a short capacity reports the length and changes nothing. */
+static void test_pairing_buffer(void) {
+    lc_pairing_one_time_secret_t secret;
+    lc_pairing_saved_key_t saved;
+    lc_pairing_public_key_t public_key, bad;
+    lc_pairing_responder_t *r = NULL;
+    lc_pairing_exchange_t *x = SENTINEL_EXCHANGE;
+    uint8_t message[LC_PAIRING_MESSAGE_LEN];
+    size_t len;
+    int reconnect;
+
+    CHECK(st(lc_pairing_generate_one_time_secret(&secret)) == LC_OK);
+    memcpy(saved.bytes, secret.bytes, sizeof saved.bytes);
+    memset(bad.bytes, 0xFF, sizeof bad.bytes);
+    CHECK(st(lc_pairing_responder_generate(&r)) == LC_OK);
+    CHECK(st(lc_pairing_responder_public_key(r, &public_key)) == LC_OK);
+    memset(message, CANARY, sizeof message);
+
+#define PAIRING_INITIATE(PEER, ID_LEN)                                                      \
+    st(reconnect ? lc_pairing_initiate_reconnect(PEER, &saved, pairing_id, ID_LEN,          \
+                                                 pairing_context, sizeof pairing_context,   \
+                                                 &x, message, &len)                         \
+                 : lc_pairing_initiate(PEER, &secret, pairing_id, ID_LEN, pairing_context,  \
+                                       sizeof pairing_context, &x, message, &len))
+
+    for (reconnect = 0; reconnect < 2; reconnect++) {
+        len = LC_PAIRING_MESSAGE_LEN - 1;
+        CHECK(PAIRING_INITIATE(&public_key, sizeof pairing_id) == LC_ERROR_INVALID_PARAMETER);
+        CHECK(len == LC_PAIRING_MESSAGE_LEN);
+        len = 0;
+        CHECK(PAIRING_INITIATE(&public_key, sizeof pairing_id) == LC_ERROR_INVALID_PARAMETER);
+        CHECK(len == LC_PAIRING_MESSAGE_LEN);
+        len = LC_PAIRING_MESSAGE_LEN;
+        CHECK(PAIRING_INITIATE(&public_key, 0) == LC_ERROR_INVALID_PARAMETER && len == 0);
+        len = LC_PAIRING_MESSAGE_LEN;
+        CHECK(PAIRING_INITIATE(&bad, sizeof pairing_id) == LC_ERROR_REJECTED && len == 0);
+        CHECK(x == SENTINEL_EXCHANGE && all_canary(message, sizeof message));
+    }
+#undef PAIRING_INITIATE
+    lc_pairing_responder_free(r);
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&saved, sizeof saved);
+}
+
+/* NULL for each pointer of each function; no output is written and no handle is emptied. */
+static void test_pairing_null(void) {
+    lc_pairing_one_time_secret_t secret;
+    lc_pairing_saved_key_t saved;
+    lc_pairing_public_key_t public_key;
+    lc_kem_mlkem1024_decapsulation_key_t key;
+    lc_pairing_responder_t *r = NULL, *out_r = SENTINEL_RESPONDER;
+    lc_pairing_exchange_t *x = NULL, *peer = NULL, *out_x = SENTINEL_EXCHANGE;
+    lc_pairing_unconfirmed_t *u = NULL, *pu = NULL, *out_u = SENTINEL_UNCONFIRMED;
+    lc_pairing_confirmed_t *c = NULL, *out_c = SENTINEL_CONFIRMED;
+    lc_pairing_public_key_t out_public;
+    lc_pairing_confirmation_tag_t out_tag, peer_tag;
+    lc_aead_key_t out_key;
+    lc_pairing_comparison_secret_t out_comparison;
+    lc_pairing_saved_key_t out_saved;
+    lc_hash_sha512_digest_t hash;
+    uint8_t message[LC_PAIRING_MESSAGE_LEN], buffer[LC_PAIRING_MESSAGE_LEN];
+    size_t len;
+    const size_t mn = sizeof message, idn = sizeof pairing_id, cxn = sizeof pairing_context;
+    const uint8_t *id = pairing_id, *cx = pairing_context;
+
+    CHECK(st(lc_pairing_generate_one_time_secret(&secret)) == LC_OK);
+    memcpy(saved.bytes, secret.bytes, sizeof saved.bytes);
+    memset(key.bytes, 1, sizeof key.bytes);
+    pairing_start(&secret, NULL, &r, &x, message);
+    CHECK(st(lc_pairing_responder_public_key(r, &public_key)) == LC_OK);
+    memset(buffer, CANARY, sizeof buffer);
+    memset(&out_public, CANARY, sizeof out_public);
+    memset(&out_tag, CANARY, sizeof out_tag);
+    memset(&out_key, CANARY, sizeof out_key);
+    memset(&out_comparison, CANARY, sizeof out_comparison);
+    memset(&out_saved, CANARY, sizeof out_saved);
+
+#define REFUSED(call) CHECK(st(call) == LC_ERROR_INVALID_PARAMETER)
+    REFUSED(lc_pairing_generate_one_time_secret(NULL));
+    REFUSED(lc_pairing_responder_generate(NULL));
+    REFUSED(lc_pairing_responder_from_key(NULL, &out_r));
+    REFUSED(lc_pairing_responder_from_key(&key, NULL));
+    REFUSED(lc_pairing_responder_public_key(NULL, &out_public));
+    REFUSED(lc_pairing_responder_public_key(r, NULL));
+
+    REFUSED(lc_pairing_responder_respond(NULL, message, mn, &secret, id, idn, cx, cxn, &out_x));
+    REFUSED(lc_pairing_responder_respond(r, NULL, mn, &secret, id, idn, cx, cxn, &out_x));
+    REFUSED(lc_pairing_responder_respond(r, message, mn, NULL, id, idn, cx, cxn, &out_x));
+    REFUSED(lc_pairing_responder_respond(r, message, mn, &secret, NULL, idn, cx, cxn, &out_x));
+    REFUSED(lc_pairing_responder_respond(r, message, mn, &secret, id, idn, NULL, cxn, &out_x));
+    REFUSED(lc_pairing_responder_respond(r, message, mn, &secret, id, idn, cx, cxn, NULL));
+    REFUSED(lc_pairing_responder_respond_reconnect(NULL, message, mn, &saved, id, idn, cx, cxn,
+                                                   &out_x));
+    REFUSED(lc_pairing_responder_respond_reconnect(r, NULL, mn, &saved, id, idn, cx, cxn,
+                                                   &out_x));
+    REFUSED(lc_pairing_responder_respond_reconnect(r, message, mn, NULL, id, idn, cx, cxn,
+                                                   &out_x));
+    REFUSED(lc_pairing_responder_respond_reconnect(r, message, mn, &saved, NULL, idn, cx, cxn,
+                                                   &out_x));
+    REFUSED(lc_pairing_responder_respond_reconnect(r, message, mn, &saved, id, idn, NULL, cxn,
+                                                   &out_x));
+    REFUSED(lc_pairing_responder_respond_reconnect(r, message, mn, &saved, id, idn, cx, cxn,
+                                                   NULL));
+
+    /* Each call gets a full capacity: a failing call resets `len`. */
+#define REFUSED_LEN(call)                                                                   \
+    do {                                                                                    \
+        len = sizeof buffer;                                                                \
+        REFUSED(call);                                                                      \
+    } while (0)
+    REFUSED_LEN(lc_pairing_initiate(NULL, &secret, id, idn, cx, cxn, &out_x, buffer, &len));
+    REFUSED_LEN(lc_pairing_initiate(&public_key, NULL, id, idn, cx, cxn, &out_x, buffer, &len));
+    REFUSED_LEN(
+        lc_pairing_initiate(&public_key, &secret, NULL, idn, cx, cxn, &out_x, buffer, &len));
+    REFUSED_LEN(
+        lc_pairing_initiate(&public_key, &secret, id, idn, NULL, cxn, &out_x, buffer, &len));
+    REFUSED_LEN(lc_pairing_initiate(&public_key, &secret, id, idn, cx, cxn, NULL, buffer, &len));
+    REFUSED_LEN(lc_pairing_initiate(&public_key, &secret, id, idn, cx, cxn, &out_x, NULL, &len));
+    REFUSED_LEN(lc_pairing_initiate(&public_key, &secret, id, idn, cx, cxn, &out_x, buffer, NULL));
+    REFUSED_LEN(
+        lc_pairing_initiate_reconnect(NULL, &saved, id, idn, cx, cxn, &out_x, buffer, &len));
+    REFUSED_LEN(
+        lc_pairing_initiate_reconnect(&public_key, NULL, id, idn, cx, cxn, &out_x, buffer, &len));
+    REFUSED_LEN(lc_pairing_initiate_reconnect(&public_key, &saved, NULL, idn, cx, cxn, &out_x,
+                                              buffer, &len));
+    REFUSED_LEN(lc_pairing_initiate_reconnect(&public_key, &saved, id, idn, NULL, cxn, &out_x,
+                                              buffer, &len));
+    REFUSED_LEN(lc_pairing_initiate_reconnect(&public_key, &saved, id, idn, cx, cxn, NULL, buffer,
+                                              &len));
+    REFUSED_LEN(lc_pairing_initiate_reconnect(&public_key, &saved, id, idn, cx, cxn, &out_x, NULL,
+                                              &len));
+    REFUSED_LEN(lc_pairing_initiate_reconnect(&public_key, &saved, id, idn, cx, cxn, &out_x,
+                                              buffer, NULL));
+#undef REFUSED_LEN
+
+    pairing_hash(message, &hash);
+    REFUSED(lc_pairing_exchange_bind_transcript(NULL, &hash, &out_u));
+    REFUSED(lc_pairing_exchange_bind_transcript(x, NULL, &out_u));
+    REFUSED(lc_pairing_exchange_bind_transcript(x, &hash, NULL));
+    /* The mistakes above left both handles usable. */
+    CHECK(st(lc_pairing_exchange_bind_transcript(x, &hash, &u)) == LC_OK);
+    CHECK(pairing_respond(r, message, sizeof message, &secret, &peer) == LC_OK);
+    CHECK(st(lc_pairing_exchange_bind_transcript(peer, &hash, &pu)) == LC_OK);
+    CHECK(st(lc_pairing_unconfirmed_confirmation_tag(pu, &peer_tag)) == LC_OK);
+
+    REFUSED(lc_pairing_unconfirmed_confirmation_tag(NULL, &out_tag));
+    REFUSED(lc_pairing_unconfirmed_confirmation_tag(u, NULL));
+    REFUSED(lc_pairing_unconfirmed_confirm(NULL, peer_tag.bytes, sizeof peer_tag.bytes, &out_c));
+    REFUSED(lc_pairing_unconfirmed_confirm(u, NULL, sizeof peer_tag.bytes, &out_c));
+    REFUSED(lc_pairing_unconfirmed_confirm(u, peer_tag.bytes, sizeof peer_tag.bytes, NULL));
+    CHECK(st(lc_pairing_unconfirmed_confirm(u, peer_tag.bytes, sizeof peer_tag.bytes, &c)) ==
+          LC_OK);
+
+    REFUSED(lc_pairing_confirmed_send_key(NULL, &out_key));
+    REFUSED(lc_pairing_confirmed_send_key(c, NULL));
+    REFUSED(lc_pairing_confirmed_receive_key(NULL, &out_key));
+    REFUSED(lc_pairing_confirmed_receive_key(c, NULL));
+    REFUSED(lc_pairing_confirmed_comparison_secret(NULL, &out_comparison));
+    REFUSED(lc_pairing_confirmed_comparison_secret(c, NULL));
+    REFUSED(lc_pairing_confirmed_saved_key(NULL, &out_saved));
+    REFUSED(lc_pairing_confirmed_saved_key(c, NULL));
+#undef REFUSED
+
+    /* Nothing was written by any refused call. */
+    CHECK(out_r == SENTINEL_RESPONDER && out_x == SENTINEL_EXCHANGE);
+    CHECK(out_u == SENTINEL_UNCONFIRMED && out_c == SENTINEL_CONFIRMED);
+    CHECK(all_canary(out_public.bytes, sizeof out_public.bytes));
+    CHECK(all_canary(out_tag.bytes, sizeof out_tag.bytes));
+    CHECK(all_canary(out_key.bytes, sizeof out_key.bytes));
+    CHECK(all_canary(out_comparison.bytes, sizeof out_comparison.bytes));
+    CHECK(all_canary(out_saved.bytes, sizeof out_saved.bytes));
+    CHECK(all_canary(buffer, sizeof buffer));
+
+    lc_pairing_responder_free(r);
+    lc_pairing_exchange_free(x);
+    lc_pairing_exchange_free(peer);
+    lc_pairing_unconfirmed_free(u);
+    lc_pairing_unconfirmed_free(pu);
+    lc_pairing_confirmed_free(c);
+    lc_wipe(&secret, sizeof secret);
+    lc_wipe(&saved, sizeof saved);
+}
+
+static void test_pairing(void) {
+    test_pairing_flow();
+    test_pairing_states();
+    test_pairing_buffer();
+    test_pairing_null();
+}
+
 int main(void) {
     test_basics();
     test_aead();
@@ -1065,6 +1477,7 @@ int main(void) {
     test_password();
     test_session();
     test_mls();
+    test_pairing();
     if (failures != 0) {
         fprintf(stderr, "abi: %d check(s) failed\n", failures);
         return 1;

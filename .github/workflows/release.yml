@@ -267,11 +267,13 @@ jobs:
           exe=""
           [ "$RUNNER_OS" = Windows ] && exe=.exe
           "$t/abi$exe"
-          # The primitives file, the session file and the MLS file, each with the op its
-          # instrument checks start from (as scripts/check-bindings.sh ffi runs them).
+          # The primitives file, the session file, the MLS file and the pairing file, each
+          # with the op its instrument checks start from (as scripts/check-bindings.sh ffi
+          # runs them).
           for entry in cross_language_v1.txt:hash_sha256_digest \
             session_cross_language_v1.txt:session_message_session_id \
-            mls_cross_language_v1.txt:mls_member_fingerprint; do
+            mls_cross_language_v1.txt:mls_member_fingerprint \
+            pairing_cross_language_v1.txt:pairing_respond; do
             op="${entry##*:}"
             vectors="crates/lunecrypto-testkit/goldens/${entry%:*}"
             lines="$(grep -vc '^#' "$vectors")"

@@ -710,3 +710,126 @@ pub struct lc_mls_group_t {
 pub struct lc_mls_pending_join_t {
     pub(crate) pending: lunecrypto::mls::PendingJoin,
 }
+
+// ---- pairing ----
+
+/// Length in bytes of a pairing one-time secret.
+pub const LC_PAIRING_ONE_TIME_SECRET_LEN: usize = 48;
+
+/// Length in bytes of a pairing saved key, the pre-shared key of a reconnect.
+pub const LC_PAIRING_SAVED_KEY_LEN: usize = 48;
+
+/// Length in bytes of the input for the application's comparison code.
+pub const LC_PAIRING_COMPARISON_SECRET_LEN: usize = 32;
+
+/// Length in bytes of a pairing confirmation tag.
+pub const LC_PAIRING_CONFIRMATION_TAG_LEN: usize = 32;
+
+/// Length in bytes of a pairing public key (an ML-KEM-1024 encapsulation key).
+pub const LC_PAIRING_PUBLIC_KEY_LEN: usize = LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN;
+
+/// Length in bytes of the message `lc_pairing_initiate` and `lc_pairing_initiate_reconnect`
+/// write: a 4-byte header and the 1568-byte ML-KEM-1024 ciphertext.
+pub const LC_PAIRING_MESSAGE_LEN: usize = 1572;
+
+/// The secret of a first pairing: 48 random bytes both devices learn over a channel an
+/// attacker cannot read, such as a QR code one shows and the other scans. Make it with
+/// `lc_pairing_generate_one_time_secret` and use it for one pairing only. The responder
+/// accepts one message per one-time secret, and does so before it reveals its nonce; the
+/// library enforces one message per `lc_pairing_responder_t`, and not making a second one for
+/// the same secret is the application's job. Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_pairing_one_time_secret_t {
+    /// The raw secret bytes.
+    pub bytes: [u8; LC_PAIRING_ONE_TIME_SECRET_LEN],
+}
+secret_impls!(lc_pairing_one_time_secret_t);
+
+/// The 48-byte key both sides keep after a confirmed exchange, the pre-shared key of a later
+/// reconnect. Store it somewhere protected. Secret: wipe C copies with `lc_wipe`.
+///
+/// It may be used for many reconnects: the application either keeps one and ignores the new
+/// ones, or rotates to the new one after each reconnect. Both ways use fresh ML-KEM keys each
+/// time (a new responder per reconnect), so a saved key stolen later does not open recorded
+/// earlier connections. Keeping one is simple and the two sides cannot get out of step, but a
+/// stolen key lets the thief pose as either device until the devices pair again. Rotating makes
+/// an old copy useless once both sides have moved on, but if a connection drops at the end one
+/// side may hold the new key and the other the old one, so the application must keep the old
+/// key until a reconnect with the new one is confirmed. A one-time secret stays limited to one
+/// pairing.
+#[repr(C)]
+pub struct lc_pairing_saved_key_t {
+    /// The raw key bytes.
+    pub bytes: [u8; LC_PAIRING_SAVED_KEY_LEN],
+}
+secret_impls!(lc_pairing_saved_key_t);
+
+/// The input for the application's comparison code: both sides derive the same one. Show only
+/// the short code made from it; a short code can be ground by an attacker who knows the
+/// one-time secret, so use a long code or a commitment to nonces. Secret: wipe C copies with
+/// `lc_wipe`.
+#[repr(C)]
+pub struct lc_pairing_comparison_secret_t {
+    /// The raw secret bytes.
+    pub bytes: [u8; LC_PAIRING_COMPARISON_SECRET_LEN],
+}
+secret_impls!(lc_pairing_comparison_secret_t);
+
+/// A side's confirmation tag (32 bytes): send it to the peer, who passes it to
+/// `lc_pairing_unconfirmed_confirm`. It is no key. Public.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct lc_pairing_confirmation_tag_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_PAIRING_CONFIRMATION_TAG_LEN],
+}
+public_impls!(lc_pairing_confirmation_tag_t);
+
+/// The responder's public key: an ML-KEM-1024 encapsulation key. Public; validated when used.
+pub type lc_pairing_public_key_t = lc_kem_mlkem1024_encapsulation_key_t; // gitleaks:allow (a type name, not a key)
+
+/// An opaque responder handle (D76): an ML-KEM-1024 key pair that reads one message. Made by
+/// `lc_pairing_responder_generate` or `lc_pairing_responder_from_key`, freed by
+/// `lc_pairing_responder_free`. `lc_pairing_responder_respond` and
+/// `lc_pairing_responder_respond_reconnect` empty it: a later use is
+/// `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds a secret key, zeroized when
+/// emptied or freed. Make a new one for every pairing and reconnect. Not for two threads at
+/// once.
+#[derive(Debug)]
+pub struct lc_pairing_responder_t {
+    pub(crate) responder: Option<lunecrypto::pairing::Responder>,
+}
+
+/// An opaque exchange handle (D76): one side after the message, with no keys. Made by
+/// `lc_pairing_initiate`, `lc_pairing_initiate_reconnect` and the two `respond` calls, freed
+/// by `lc_pairing_exchange_free`. `lc_pairing_exchange_bind_transcript` empties it: a later
+/// use is `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds secrets, wiped when
+/// emptied or freed as far as the HPKE crate does. Not for two threads at once.
+#[derive(Debug)]
+pub struct lc_pairing_exchange_t {
+    pub(crate) exchange: Option<lunecrypto::pairing::Exchange>,
+}
+
+/// An opaque unconfirmed-exchange handle (D76): one side after the transcript step, with its
+/// tag and no keys. Made by `lc_pairing_exchange_bind_transcript`, freed by
+/// `lc_pairing_unconfirmed_free`. `lc_pairing_unconfirmed_confirm` empties it: a later use is
+/// `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds secrets, zeroized when
+/// emptied or freed. Not for two threads at once.
+#[derive(Debug)]
+pub struct lc_pairing_unconfirmed_t {
+    pub(crate) unconfirmed: Option<lunecrypto::pairing::Unconfirmed>,
+}
+
+/// An opaque confirmed-exchange handle (D76): the keys of each direction, the comparison
+/// secret and the saved key. Made by `lc_pairing_unconfirmed_confirm`, freed by
+/// `lc_pairing_confirmed_free`; reading it does not empty it. Holds secrets, zeroized when
+/// freed. Not for two threads at once.
+///
+/// No key before the code is accepted. In a first pairing, a responder that reaches this
+/// state may be talking to someone who saw the QR code. Until the user accepts the comparison
+/// code, the application uses only the comparison secret, and neither uses nor stores the send,
+/// receive or saved key. The types cannot enforce this.
+#[derive(Debug)]
+pub struct lc_pairing_confirmed_t {
+    pub(crate) confirmed: lunecrypto::pairing::Confirmed,
+}

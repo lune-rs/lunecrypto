@@ -227,6 +227,25 @@
 // The staged commit's list of members it removes.
 #define LC_MLS_STAGED_REMOVED 3
 
+// Length in bytes of a pairing one-time secret.
+#define LC_PAIRING_ONE_TIME_SECRET_LEN 48
+
+// Length in bytes of a pairing saved key, the pre-shared key of a reconnect.
+#define LC_PAIRING_SAVED_KEY_LEN 48
+
+// Length in bytes of the input for the application's comparison code.
+#define LC_PAIRING_COMPARISON_SECRET_LEN 32
+
+// Length in bytes of a pairing confirmation tag.
+#define LC_PAIRING_CONFIRMATION_TAG_LEN 32
+
+// Length in bytes of a pairing public key (an ML-KEM-1024 encapsulation key).
+#define LC_PAIRING_PUBLIC_KEY_LEN LC_KEM_MLKEM1024_ENCAPSULATION_KEY_LEN
+
+// Length in bytes of the message `lc_pairing_initiate` and `lc_pairing_initiate_reconnect`
+// write: a 4-byte header and the 1568-byte ML-KEM-1024 ciphertext.
+#define LC_PAIRING_MESSAGE_LEN 1572
+
 // An opaque MLS client handle (D92, D76): one identity, its signing key and its unused key
 // packages, plus its outbox. Made by `lc_mls_client_generate` or `lc_mls_client_import`,
 // freed by `lc_mls_client_free`. Holds a private signing key, zeroized when freed. Not for
@@ -244,6 +263,40 @@ typedef struct lc_mls_group_t lc_mls_group_t;
 // accepted. Made by `lc_mls_client_join`, freed by `lc_mls_pending_join_free`. Not for two
 // threads at once.
 typedef struct lc_mls_pending_join_t lc_mls_pending_join_t;
+
+// An opaque confirmed-exchange handle (D76): the keys of each direction, the comparison
+// secret and the saved key. Made by `lc_pairing_unconfirmed_confirm`, freed by
+// `lc_pairing_confirmed_free`; reading it does not empty it. Holds secrets, zeroized when
+// freed. Not for two threads at once.
+//
+// No key before the code is accepted. In a first pairing, a responder that reaches this
+// state may be talking to someone who saw the QR code. Until the user accepts the comparison
+// code, the application uses only the comparison secret, and neither uses nor stores the send,
+// receive or saved key. The types cannot enforce this.
+typedef struct lc_pairing_confirmed_t lc_pairing_confirmed_t;
+
+// An opaque exchange handle (D76): one side after the message, with no keys. Made by
+// `lc_pairing_initiate`, `lc_pairing_initiate_reconnect` and the two `respond` calls, freed
+// by `lc_pairing_exchange_free`. `lc_pairing_exchange_bind_transcript` empties it: a later
+// use is `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds secrets, wiped when
+// emptied or freed as far as the HPKE crate does. Not for two threads at once.
+typedef struct lc_pairing_exchange_t lc_pairing_exchange_t;
+
+// An opaque responder handle (D76): an ML-KEM-1024 key pair that reads one message. Made by
+// `lc_pairing_responder_generate` or `lc_pairing_responder_from_key`, freed by
+// `lc_pairing_responder_free`. `lc_pairing_responder_respond` and
+// `lc_pairing_responder_respond_reconnect` empty it: a later use is
+// `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds a secret key, zeroized when
+// emptied or freed. Make a new one for every pairing and reconnect. Not for two threads at
+// once.
+typedef struct lc_pairing_responder_t lc_pairing_responder_t;
+
+// An opaque unconfirmed-exchange handle (D76): one side after the transcript step, with its
+// tag and no keys. Made by `lc_pairing_exchange_bind_transcript`, freed by
+// `lc_pairing_unconfirmed_free`. `lc_pairing_unconfirmed_confirm` empties it: a later use is
+// `LC_ERROR_INVALID_PARAMETER`, and it is still freed once. Holds secrets, zeroized when
+// emptied or freed. Not for two threads at once.
+typedef struct lc_pairing_unconfirmed_t lc_pairing_unconfirmed_t;
 
 // An opaque account handle (D76): a party's identity, prekeys and replay sets. Made by
 // `lc_session_account_generate` or `lc_session_account_import`, freed by
@@ -441,6 +494,53 @@ typedef struct {
 
 // What `lc_mls_group_process` found in a message (`LC_MLS_PROCESSED_*`).
 typedef uint32_t lc_mls_processed_t;
+
+// The secret of a first pairing: 48 random bytes both devices learn over a channel an
+// attacker cannot read, such as a QR code one shows and the other scans. Make it with
+// `lc_pairing_generate_one_time_secret` and use it for one pairing only. The responder
+// accepts one message per one-time secret, and does so before it reveals its nonce; the
+// library enforces one message per `lc_pairing_responder_t`, and not making a second one for
+// the same secret is the application's job. Secret: wipe C copies with `lc_wipe`.
+typedef struct {
+  // The raw secret bytes.
+  uint8_t bytes[LC_PAIRING_ONE_TIME_SECRET_LEN];
+} lc_pairing_one_time_secret_t;
+
+// The responder's public key: an ML-KEM-1024 encapsulation key. Public; validated when used.
+typedef lc_kem_mlkem1024_encapsulation_key_t lc_pairing_public_key_t;
+
+// The 48-byte key both sides keep after a confirmed exchange, the pre-shared key of a later
+// reconnect. Store it somewhere protected. Secret: wipe C copies with `lc_wipe`.
+//
+// It may be used for many reconnects: the application either keeps one and ignores the new
+// ones, or rotates to the new one after each reconnect. Both ways use fresh ML-KEM keys each
+// time (a new responder per reconnect), so a saved key stolen later does not open recorded
+// earlier connections. Keeping one is simple and the two sides cannot get out of step, but a
+// stolen key lets the thief pose as either device until the devices pair again. Rotating makes
+// an old copy useless once both sides have moved on, but if a connection drops at the end one
+// side may hold the new key and the other the old one, so the application must keep the old
+// key until a reconnect with the new one is confirmed. A one-time secret stays limited to one
+// pairing.
+typedef struct {
+  // The raw key bytes.
+  uint8_t bytes[LC_PAIRING_SAVED_KEY_LEN];
+} lc_pairing_saved_key_t;
+
+// A side's confirmation tag (32 bytes): send it to the peer, who passes it to
+// `lc_pairing_unconfirmed_confirm`. It is no key. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_PAIRING_CONFIRMATION_TAG_LEN];
+} lc_pairing_confirmation_tag_t;
+
+// The input for the application's comparison code: both sides derive the same one. Show only
+// the short code made from it; a short code can be ground by an attacker who knows the
+// one-time secret, so use a long code or a commitment to nonces. Secret: wipe C copies with
+// `lc_wipe`.
+typedef struct {
+  // The raw secret bytes.
+  uint8_t bytes[LC_PAIRING_COMPARISON_SECRET_LEN];
+} lc_pairing_comparison_secret_t;
 
 // The secret key of a sealed box, used by `lc_sealed_*`: an X-Wing decapsulation key.
 typedef lc_kem_xwing_decapsulation_key_t lc_sealed_secret_key_t;
@@ -2627,6 +2727,399 @@ int32_t lc_mls_group_import(const lc_aead_key_t *key,
                             const uint8_t *envelope,
                             size_t envelope_len,
                             lc_mls_group_t **group);
+
+// Generates a fresh one-time secret from the operating system's randomness and writes it to
+// `*secret`. Give it to the peer over a channel an attacker cannot read, and use it for one
+// pairing only.
+//
+// # Safety
+//
+// `secret` must be valid for writes of `sizeof(lc_pairing_one_time_secret_t)` bytes. It is
+// written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `*secret` is untouched.
+// - `LC_ERROR_INVALID_PARAMETER`: `secret` is NULL.
+int32_t lc_pairing_generate_one_time_secret(lc_pairing_one_time_secret_t *secret);
+
+// Makes a responder with a fresh ML-KEM-1024 key pair and stores its handle in
+// `*responder`. Give the initiator `lc_pairing_responder_public_key` of it. The secret key
+// stays inside the handle and cannot be read.
+//
+// # Safety
+//
+// `responder` must be valid for writes of one pointer. It is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `*responder` is untouched.
+// - `LC_ERROR_INVALID_PARAMETER`: `responder` is NULL.
+int32_t lc_pairing_responder_generate(lc_pairing_responder_t **responder);
+
+// Makes a responder from a key the caller holds, for an application that must survive a
+// restart between showing the public key and reading the message, and stores its handle in
+// `*responder`. Use the key for one pairing only, and never also for the raw `lc_kem_*`
+// calls.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_kem_mlkem1024_decapsulation_key_t)` bytes.
+// - `responder` must be valid for writes of one pointer. It is written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `key` or `responder` is NULL.
+int32_t lc_pairing_responder_from_key(const lc_kem_mlkem1024_decapsulation_key_t *key,
+                                      lc_pairing_responder_t **responder);
+
+// Writes the responder's public key to `*public_key`. It is public: give it to the
+// initiator.
+//
+// # Safety
+//
+// - `responder` must be a live responder handle, not used by another thread during the call.
+// - `public_key` must be valid for writes of `sizeof(lc_pairing_public_key_t)` bytes; it is
+//   written only on success.
+// - Overlap: `public_key` must not overlap the responder's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `responder` or `public_key` is NULL, or the handle was
+//   emptied by a `respond` call.
+int32_t lc_pairing_responder_public_key(const lc_pairing_responder_t *responder,
+                                        lc_pairing_public_key_t *public_key);
+
+// Reads the initiator's first-pairing `message` and stores this side's exchange handle in
+// `*exchange`. A wrong `secret`, `psk_id` or `context`, or a modified message of the right
+// shape, gives no error here: it fails at `lc_pairing_unconfirmed_confirm`.
+//
+// The call consumes the responder. It checks every pointer first: if one is not allowed it
+// returns `LC_ERROR_INVALID_PARAMETER` and the handle is unchanged. Otherwise the handle is
+// emptied whatever the result, and a later use of it is `LC_ERROR_INVALID_PARAMETER`; free it
+// with `lc_pairing_responder_free` all the same.
+//
+// # Safety
+//
+// - `responder` must be a live responder handle, not used by another thread during the call.
+// - `message`, `psk_id` and `context` must each be NULL with length 0, or valid for reads of
+//   their length.
+// - `secret` must be valid for reads of `sizeof(lc_pairing_one_time_secret_t)` bytes.
+// - `exchange` must be valid for writes of one pointer. It is written only on success.
+// - Overlap: `exchange` must not overlap any input or the responder's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `message` is not a first-pairing message of
+//   `LC_PAIRING_MESSAGE_LEN` bytes.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL input with a
+//   non-zero length, a length above `PTRDIFF_MAX`, an emptied handle, `psk_id` not 1 to 255
+//   bytes, or `context` over 65000 bytes.
+int32_t lc_pairing_responder_respond(lc_pairing_responder_t *responder,
+                                     const uint8_t *message,
+                                     size_t message_len,
+                                     const lc_pairing_one_time_secret_t *secret,
+                                     const uint8_t *psk_id,
+                                     size_t psk_id_len,
+                                     const uint8_t *context,
+                                     size_t context_len,
+                                     lc_pairing_exchange_t **exchange);
+
+// Reads the initiator's reconnect `message`, with the saved key of an earlier exchange, and
+// stores this side's exchange handle in `*exchange`. The saved key is read, never changed.
+// Make a new responder for every reconnect.
+//
+// The call consumes the responder, as `lc_pairing_responder_respond` does: a caller mistake
+// with a pointer leaves the handle unchanged, and every other outcome empties it.
+//
+// # Safety
+//
+// - `responder` must be a live responder handle, not used by another thread during the call.
+// - `message`, `psk_id` and `context` must each be NULL with length 0, or valid for reads of
+//   their length.
+// - `saved` must be valid for reads of `sizeof(lc_pairing_saved_key_t)` bytes.
+// - `exchange` must be valid for writes of one pointer. It is written only on success.
+// - Overlap: `exchange` must not overlap any input or the responder's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `message` is not a reconnect message of `LC_PAIRING_MESSAGE_LEN`
+//   bytes.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL input with a
+//   non-zero length, a length above `PTRDIFF_MAX`, an emptied handle, `psk_id` not 1 to 255
+//   bytes, or `context` over 65000 bytes.
+int32_t lc_pairing_responder_respond_reconnect(lc_pairing_responder_t *responder,
+                                               const uint8_t *message,
+                                               size_t message_len,
+                                               const lc_pairing_saved_key_t *saved,
+                                               const uint8_t *psk_id,
+                                               size_t psk_id_len,
+                                               const uint8_t *context,
+                                               size_t context_len,
+                                               lc_pairing_exchange_t **exchange);
+
+// Frees a responder handle, emptied or not; its secret key is zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `responder` must be NULL or a live handle from `lc_pairing_responder_generate` or
+// `lc_pairing_responder_from_key` that is not used by anyone during or after this call. A
+// double free or a use after free is undefined behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_pairing_responder_free(lc_pairing_responder_t *responder);
+
+// Starts a first pairing with the responder that owns `peer`: writes the message to send to
+// it, exactly `LC_PAIRING_MESSAGE_LEN` bytes (R), to `message`, and stores this side's
+// exchange handle in `*exchange`. Nothing is authenticated until
+// `lc_pairing_unconfirmed_confirm`.
+//
+// Buffer protocol for `message`: on entry `*message_len` is its capacity. If it is below R,
+// the call returns `LC_ERROR_INVALID_PARAMETER` with `*message_len = R` before any
+// cryptographic work. On success `message` is written and `*message_len = R`. On any other
+// failure `message` and `*exchange` are untouched and `*message_len = 0`.
+//
+// # Safety
+//
+// - `peer` must be valid for reads of `sizeof(lc_pairing_public_key_t)` bytes.
+// - `secret` must be valid for reads of `sizeof(lc_pairing_one_time_secret_t)` bytes.
+// - `psk_id` and `context` must each be NULL with length 0, or valid for reads of their
+//   length.
+// - `exchange` must be valid for writes of one pointer.
+// - `message_len` must be valid for reads and writes of a `size_t`; `message` must be NULL
+//   or valid for writes of `*message_len` bytes.
+// - Overlap: `message` may overlap `psk_id` or `context` (every input is read before
+//   anything is written). `exchange` and `message_len` must not overlap each other,
+//   `message` or any input.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `peer` is not a valid ML-KEM-1024 key.
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is written.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL input with a
+//   non-zero length, a length above `PTRDIFF_MAX`, `psk_id` not 1 to 255 bytes, `context`
+//   over 65000 bytes, or a capacity below R (`*message_len = R`).
+int32_t lc_pairing_initiate(const lc_pairing_public_key_t *peer,
+                            const lc_pairing_one_time_secret_t *secret,
+                            const uint8_t *psk_id,
+                            size_t psk_id_len,
+                            const uint8_t *context,
+                            size_t context_len,
+                            lc_pairing_exchange_t **exchange,
+                            uint8_t *message,
+                            size_t *message_len);
+
+// Starts a reconnect with the saved key of an earlier exchange. The responder makes a new
+// responder and calls `lc_pairing_responder_respond_reconnect`. The saved key is read, never
+// changed; the confirmed exchange has a new one, which the application may use or ignore.
+// A stolen saved key lets the thief pose as either device until the devices pair again.
+//
+// Buffer protocol for `message`: as `lc_pairing_initiate`.
+//
+// # Safety
+//
+// - `peer` must be valid for reads of `sizeof(lc_pairing_public_key_t)` bytes.
+// - `saved` must be valid for reads of `sizeof(lc_pairing_saved_key_t)` bytes.
+// - `psk_id` and `context` must each be NULL with length 0, or valid for reads of their
+//   length.
+// - `exchange` must be valid for writes of one pointer.
+// - `message_len` must be valid for reads and writes of a `size_t`; `message` must be NULL
+//   or valid for writes of `*message_len` bytes.
+// - Overlap: `message` may overlap `psk_id` or `context` (every input is read before
+//   anything is written). `exchange` and `message_len` must not overlap each other,
+//   `message` or any input.
+//
+// # Errors
+//
+// As `lc_pairing_initiate`.
+int32_t lc_pairing_initiate_reconnect(const lc_pairing_public_key_t *peer,
+                                      const lc_pairing_saved_key_t *saved,
+                                      const uint8_t *psk_id,
+                                      size_t psk_id_len,
+                                      const uint8_t *context,
+                                      size_t context_len,
+                                      lc_pairing_exchange_t **exchange,
+                                      uint8_t *message,
+                                      size_t *message_len);
+
+// Binds the SHA-512 hash of the application's transcript: derives the keys and this side's
+// confirmation tag and stores the unconfirmed handle in `*unconfirmed`. The transcript must
+// cover the public key, the message, both sides' nonces and `psk_id`; a hash that differs
+// between the sides gives no error here, `lc_pairing_unconfirmed_confirm` refuses it.
+//
+// The call consumes the exchange: a caller mistake with a pointer leaves the handle
+// unchanged, and every other outcome empties it. A later use of an emptied handle is
+// `LC_ERROR_INVALID_PARAMETER`; free it with `lc_pairing_exchange_free` all the same.
+//
+// # Safety
+//
+// - `exchange` must be a live exchange handle, not used by another thread during the call.
+// - `transcript_hash` must be valid for reads of `sizeof(lc_hash_sha512_digest_t)` bytes.
+// - `unconfirmed` must be valid for writes of one pointer. It is written only on success.
+// - Overlap: `unconfirmed` must not overlap `transcript_hash` or the exchange's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the backend refused an export or a MAC key; neither happens with the
+//   lunecrypto backend.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer, or an emptied handle.
+int32_t lc_pairing_exchange_bind_transcript(lc_pairing_exchange_t *exchange,
+                                            const lc_hash_sha512_digest_t *transcript_hash,
+                                            lc_pairing_unconfirmed_t **unconfirmed);
+
+// Frees an exchange handle, emptied or not; its secrets are wiped as far as the HPKE crate
+// does. NULL is a no-op.
+//
+// # Safety
+//
+// `exchange` must be NULL or a live exchange handle of this library that is not used by
+// anyone during or after this call. A double free or a use after free is undefined
+// behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_pairing_exchange_free(lc_pairing_exchange_t *exchange);
+
+// Writes this side's confirmation tag to `*tag`. Send it to the peer. It is safe to send; it
+// is no key.
+//
+// # Safety
+//
+// - `unconfirmed` must be a live unconfirmed handle, not used by another thread during the
+//   call.
+// - `tag` must be valid for writes of `sizeof(lc_pairing_confirmation_tag_t)` bytes; it is
+//   written only on success.
+// - Overlap: `tag` must not overlap the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `unconfirmed` or `tag` is NULL, or the handle was emptied by
+//   `lc_pairing_unconfirmed_confirm`.
+int32_t lc_pairing_unconfirmed_confirmation_tag(const lc_pairing_unconfirmed_t *unconfirmed,
+                                                lc_pairing_confirmation_tag_t *tag);
+
+// Checks the peer's tag, in constant time, and stores the confirmed handle in `*confirmed`.
+// In a first pairing, use no key of it before the comparison code is accepted (see
+// `lc_pairing_confirmed_t`).
+//
+// The call consumes the unconfirmed state, also on failure: one guess per exchange. A caller
+// mistake with a pointer leaves the handle unchanged, and every other outcome empties it. A
+// later use of an emptied handle is `LC_ERROR_INVALID_PARAMETER`; free it with
+// `lc_pairing_unconfirmed_free` all the same.
+//
+// # Safety
+//
+// - `unconfirmed` must be a live unconfirmed handle, not used by another thread during the
+//   call.
+// - `peer_tag` must be NULL with length 0, or valid for reads of `peer_tag_len` bytes.
+// - `confirmed` must be valid for writes of one pointer. It is written only on success.
+// - Overlap: `confirmed` must not overlap `peer_tag` or the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: every cause: a tag of the wrong length or a wrong tag, whether the
+//   two sides differ in the secret, `psk_id`, context, transcript hash or message, or the tag
+//   is this side's own sent back.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, `peer_tag` NULL with a
+//   non-zero length, a length above `PTRDIFF_MAX`, or an emptied handle.
+int32_t lc_pairing_unconfirmed_confirm(lc_pairing_unconfirmed_t *unconfirmed,
+                                       const uint8_t *peer_tag,
+                                       size_t peer_tag_len,
+                                       lc_pairing_confirmed_t **confirmed);
+
+// Frees an unconfirmed handle, emptied or not; its secrets are zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `unconfirmed` must be NULL or a live unconfirmed handle of this library that is not used by
+// anyone during or after this call. A double free or a use after free is undefined
+// behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_pairing_unconfirmed_free(lc_pairing_unconfirmed_t *unconfirmed);
+
+// Writes the XChaCha20-Poly1305 key for what this side sends, the peer's receive key, to
+// `*key`. Use it with `lc_aead_seal`. Not before the comparison code is accepted in a first
+// pairing.
+//
+// # Safety
+//
+// - `confirmed` must be a live confirmed handle, not used by another thread during the call.
+// - `key` must be valid for writes of `sizeof(lc_aead_key_t)` bytes; it is written only on
+//   success.
+// - Overlap: `key` must not overlap the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `confirmed` or `key` is NULL.
+int32_t lc_pairing_confirmed_send_key(const lc_pairing_confirmed_t *confirmed, lc_aead_key_t *key);
+
+// Writes the XChaCha20-Poly1305 key for what this side receives, the peer's send key, to
+// `*key`. Use it with `lc_aead_open`. Not before the comparison code is accepted in a first
+// pairing.
+//
+// # Safety
+//
+// - `confirmed` must be a live confirmed handle, not used by another thread during the call.
+// - `key` must be valid for writes of `sizeof(lc_aead_key_t)` bytes; it is written only on
+//   success.
+// - Overlap: `key` must not overlap the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `confirmed` or `key` is NULL.
+int32_t lc_pairing_confirmed_receive_key(const lc_pairing_confirmed_t *confirmed,
+                                         lc_aead_key_t *key);
+
+// Writes the input for the application's comparison code, the same on both sides, to
+// `*secret`. Show only the short code made from it.
+//
+// # Safety
+//
+// - `confirmed` must be a live confirmed handle, not used by another thread during the call.
+// - `secret` must be valid for writes of `sizeof(lc_pairing_comparison_secret_t)` bytes; it
+//   is written only on success.
+// - Overlap: `secret` must not overlap the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `confirmed` or `secret` is NULL.
+int32_t lc_pairing_confirmed_comparison_secret(const lc_pairing_confirmed_t *confirmed,
+                                               lc_pairing_comparison_secret_t *secret);
+
+// Writes the pre-shared key of a later reconnect, the same on both sides, to `*saved`. Store
+// it protected, and in a first pairing only after the comparison code is accepted.
+//
+// # Safety
+//
+// - `confirmed` must be a live confirmed handle, not used by another thread during the call.
+// - `saved` must be valid for writes of `sizeof(lc_pairing_saved_key_t)` bytes; it is written
+//   only on success.
+// - Overlap: `saved` must not overlap the handle's memory.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `confirmed` or `saved` is NULL.
+int32_t lc_pairing_confirmed_saved_key(const lc_pairing_confirmed_t *confirmed,
+                                       lc_pairing_saved_key_t *saved);
+
+// Frees a confirmed handle; its keys and secrets are zeroized. NULL is a no-op.
+//
+// # Safety
+//
+// `confirmed` must be NULL or a live confirmed handle of this library that is not used by
+// anyone during or after this call. A double free or a use after free is undefined
+// behaviour.
+//
+// # Errors
+//
+// None; the function returns nothing.
+void lc_pairing_confirmed_free(lc_pairing_confirmed_t *confirmed);
 
 // Hashes `password` for storage with Argon2id (m = 19456 KiB, t = 2, p = 1) and a fresh
 // random 16-byte salt. Writes the PHC string to store, exactly `LC_PASSWORD_HASH_LEN`
