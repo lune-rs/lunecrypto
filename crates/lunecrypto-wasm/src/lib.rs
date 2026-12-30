@@ -17,6 +17,9 @@
 //! four state classes (`PairingResponder`, `PairingExchange`, `PairingUnconfirmed`,
 //! `PairingConfirmed`) and three secret classes; `free()` wipes each of them.
 //!
+//! The crate features `session` and `mls`, both on by default, hold the session and group
+//! classes and functions. A build without them has none of their exports.
+//!
 //! The `_with_rng` twins (the 32 of M4 and those of `session`) and `rng::*` of the Rust API are
 //! not exported (D59).
 
@@ -39,10 +42,12 @@ mod kdf;
 mod kem;
 mod kex;
 mod mac;
+#[cfg(feature = "mls")]
 mod mls;
 mod pairing;
 mod password;
 mod sealed;
+#[cfg(feature = "session")]
 mod session;
 mod sign;
 
@@ -53,9 +58,11 @@ pub use kdf::*;
 pub use kem::*;
 pub use kex::*;
 pub use mac::*;
+#[cfg(feature = "mls")]
 pub use mls::*;
 pub use pairing::*;
 pub use password::*;
 pub use sealed::*;
+#[cfg(feature = "session")]
 pub use session::*;
 pub use sign::*;

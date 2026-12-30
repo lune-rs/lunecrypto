@@ -2138,7 +2138,7 @@ the repository):
 
 ```
 scripts/check-bindings.sh build     # the static library and the wasm package only
-scripts/check-bindings.sh           # build, then the C/C++, Go, JS, browser and mobile checks
+scripts/check-bindings.sh           # build, then the C/C++, Go, JS, reduced-wasm, browser and mobile checks
 ```
 
 `build` makes `target/release/liblunecrypto_ffi.a` (the C ABI, a static library) and
@@ -2266,6 +2266,30 @@ await init(); // loads the wasm module; a no-op under Node, so the code is the s
 Node 22.18 or later runs TypeScript files directly (type stripping); `tsc --noEmit` checks them.
 A browser serves `bindings/js/dist/web/` as ES modules; the tests load it in headless Chromium
 (never a system browser).
+
+#### A smaller build without sessions and groups
+
+The wasm crate has two features, `session` and `mls`, both on by default. The package above, and
+the committed `lunecrypto.d.ts`, have both. An application that needs neither can build without
+them: the session and group classes and functions are then not exported, and the module is much
+smaller. Everything else, pairing included, is the same. The first release tag that has these
+features is the next release; v1.0.0 does not have them.
+
+Build from a pinned tag, with `wasm-bindgen-cli` 0.2.130 (it must match the `wasm-bindgen`
+version in `Cargo.lock`):
+
+```
+cargo install --locked wasm-bindgen-cli@0.2.130
+git clone --depth 1 --branch <tag> https://github.com/lune-rs/lunecrypto
+cd lunecrypto
+cargo build --locked -p lunecrypto-wasm --release --target wasm32-unknown-unknown --no-default-features
+wasm-bindgen --target web --out-dir pkg --out-name lunecrypto_wasm \
+  target/wasm32-unknown-unknown/release/lunecrypto_wasm.wasm
+```
+
+`--features session` or `--features mls` adds one of the two back. `pkg/` then holds the module
+for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build for Node.
+`scripts/check-bindings.sh js-reduced` builds the reduced package and runs its test.
 
 ## Naming
 

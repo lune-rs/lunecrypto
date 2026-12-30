@@ -10,8 +10,15 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# Both on by default: the released package has everything. A build without them is smaller and
+# has no session or MLS export (docs/guide/bindings.md).
+[features]
+default = ["session", "mls"]
+session = ["lunecrypto/session"]
+mls = ["lunecrypto/mls"]
+
 [dependencies]
-lunecrypto = { workspace = true, features = ["session", "mls"] }
+lunecrypto.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 
