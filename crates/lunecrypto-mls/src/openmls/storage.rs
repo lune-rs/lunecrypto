@@ -206,6 +206,20 @@ impl Entries {
             }
         }
     }
+
+    /// Removes every entry of `table` at `version` whose key starts with `prefix`, keeping
+    /// the totals.
+    fn remove_prefix(&mut self, version: u16, table: Table, prefix: &[u8]) {
+        let slots: Vec<Slot> = self
+            .map
+            .range((version, table, prefix.to_vec())..)
+            .take_while(|((v, t, key), _)| *v == version && *t == table && key.starts_with(prefix))
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        for slot in &slots {
+            self.remove(slot);
+        }
+    }
 }
 
 /// The D86 store. `Clone` is a deep copy (writes through one copy are not seen by the
@@ -409,7 +423,7 @@ impl MlsStore {
     /// `Client` to its new `Group` (D87). The bytes are copied as stored. `Ok(false)` if
     /// `from` holds no such bundle; on an error, `self` is unchanged.
     ///
-    /// openmls 0.9.2 keeps a key package's private leaf encryption key inside the bundle
+    /// openmls 0.10.0 keeps a key package's private leaf encryption key inside the bundle
     /// and writes no separate encryption key pair for it; the pair is copied when present
     /// so a later openmls that writes one still moves both.
     ///
@@ -1107,6 +1121,19 @@ impl<const V: u16> StorageProvider<V> for MlsStore {
         )
     }
 
+    /// Every epoch and leaf of one group (openmls 0.10 calls it on leaving, deleting and
+    /// replacing a group). The key is `group_id_json ‖ epoch_json ‖ leaf_index_json`, and
+    /// openmls's `GroupId` serializes to a JSON object, which is never a proper prefix of
+    /// another one, so the prefix match takes exactly the named group's entries.
+    fn delete_all_encryption_epoch_key_pairs<GroupId: traits::GroupId<V>>(
+        &self,
+        group_id: &GroupId,
+    ) -> Result<(), StoreError> {
+        let prefix = key_json(group_id)?;
+        self.lock()?.remove_prefix(V, Table::EpochKeyPairs, &prefix);
+        Ok(())
+    }
+
     fn write_key_package<
         HashReference: traits::HashReference<V>,
         KeyPackage: traits::KeyPackage<V>,
@@ -1335,6 +1362,89 @@ mod tests {
         let shown = format!("{original:?} {copy:?}");
         assert_eq!(shown, "MlsStore { .. } MlsStore { .. }");
         assert!(!shown.contains("SENTINEL"));
+        Ok(())
+    }
+
+    #[test]
+    fn delete_all_epoch_key_pairs_takes_exactly_one_group() -> TestResult {
+        use openmls::group::{GroupEpoch, GroupId};
+
+        let store = MlsStore::default();
+        // The raw id of the first group is a prefix of the second's.
+        let short = GroupId::from_slice(b"ab");
+        let long = GroupId::from_slice(b"abc");
+        let other_table = |id: &GroupId| key_json::<CURRENT_VERSION>(id).map_err(e("key"));
+        let put = |table: Table, key: Vec<u8>| {
+            store
+                .write::<CURRENT_VERSION>(table, key, Zeroizing::new(vec![1, 2, 3]))
+                .map_err(e("write"))
+        };
+        let mut keys = Vec::new();
+        for id in [&short, &long] {
+            for epoch in [0u64, 1, 10] {
+                for leaf in [0u32, 1, 12] {
+                    let key = epoch_key::<CURRENT_VERSION>(id, &GroupEpoch::from(epoch), leaf)
+                        .map_err(e("key"))?;
+                    put(Table::EpochKeyPairs, key.clone())?;
+                    keys.push((id == &short, key));
+                }
+            }
+            // The same key bytes in the tables either side of `EpochKeyPairs`.
+            put(Table::GroupContext, other_table(id)?)?;
+            put(Table::Psk, other_table(id)?)?;
+        }
+        // A second storage version of the first group's entry.
+        let versioned =
+            epoch_key::<CURRENT_VERSION>(&short, &GroupEpoch::from(0), 0).map_err(e("key"))?;
+        store
+            .write::<2>(
+                Table::EpochKeyPairs,
+                versioned.clone(),
+                Zeroizing::new(vec![9]),
+            )
+            .map_err(e("write"))?;
+        let present = |table: Table, key: &[u8]| -> Result<bool, String> {
+            Ok(store
+                .read_value::<CURRENT_VERSION>(table, key.to_vec())
+                .map_err(e("read"))?
+                .is_some())
+        };
+
+        StorageProvider::<CURRENT_VERSION>::delete_all_encryption_epoch_key_pairs(&store, &short)
+            .map_err(e("delete"))?;
+        for (is_short, key) in &keys {
+            assert_eq!(present(Table::EpochKeyPairs, key)?, !is_short);
+        }
+        for id in [&short, &long] {
+            assert!(present(Table::GroupContext, &other_table(id)?)?);
+            assert!(present(Table::Psk, &other_table(id)?)?);
+        }
+        assert!(
+            store
+                .read_value::<2>(Table::EpochKeyPairs, versioned)
+                .map_err(e("read"))?
+                .is_some()
+        );
+        // The running totals follow the removals.
+        let entries = store.lock().map_err(e("lock"))?;
+        let sum: usize = entries
+            .map
+            .iter()
+            .map(|((_, _, key), value)| entry_len(key, value))
+            .sum();
+        assert_eq!(entries.bytes, sum);
+        assert_eq!(entries.map.len(), 9 + 4 + 1);
+        drop(entries);
+
+        // A group with nothing stored is a no-op; deleting the longer id takes its own.
+        StorageProvider::<CURRENT_VERSION>::delete_all_encryption_epoch_key_pairs(&store, &short)
+            .map_err(e("delete"))?;
+        StorageProvider::<CURRENT_VERSION>::delete_all_encryption_epoch_key_pairs(&store, &long)
+            .map_err(e("delete"))?;
+        for (_, key) in &keys {
+            assert!(!present(Table::EpochKeyPairs, key)?);
+        }
+        assert_eq!(store.lock().map_err(e("lock"))?.map.len(), 4 + 1);
         Ok(())
     }
 

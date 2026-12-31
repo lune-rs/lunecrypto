@@ -1348,6 +1348,23 @@ mod harness {
     }
 
     #[test]
+    fn same_records_sees_every_difference() -> TestResult {
+        let original = Harness::new(Box::new(OsRng));
+        store_index(&original, b"before", 1)?;
+        let copy = original.clone();
+        assert!(original.storage().harness_same_records(copy.storage()));
+        assert!(original.storage().harness_same_records(original.storage()));
+        // A changed value, then an added record, each seen from both sides.
+        for (group, index) in [(&b"before"[..], 2), (b"added", 1)] {
+            let changed = original.clone();
+            store_index(&changed, group, index)?;
+            assert!(!original.storage().harness_same_records(changed.storage()));
+            assert!(!changed.storage().harness_same_records(original.storage()));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn clone_shares_the_one_rng() -> TestResult {
         let delivered = Arc::new(AtomicUsize::new(0));
         let original = Harness::new(Box::new(Counted(

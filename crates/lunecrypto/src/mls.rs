@@ -15,7 +15,7 @@
 //! ([`Client::export`], [`Group::export`]) is lunecrypto's own encrypted envelope, suite id
 //! `0x0005`.
 //!
-//! The protocol engine is `openmls` 0.9.2, run over a provider built on lunecrypto's own
+//! The protocol engine is `openmls` 0.10.0, run over a provider built on lunecrypto's own
 //! primitives. The default cipher suite is `0x0003`
 //! (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`, the suite RFC 9420
 //! requires every implementation to support, is accepted to join and interoperate with groups
@@ -34,8 +34,8 @@
 //! - **It is unaudited glue over a library with a reported audit.** The provider that connects
 //!   openmls to lunecrypto's primitives, the trust gates and the state envelopes are
 //!   lunecrypto's own and have had no outside review. openmls's project reports an independent
-//!   audit (SRLabs, published 2026-05-27); lunecrypto has not read the report, so whether it
-//!   covers 0.9.2 is not verified (`docs/guide/security.md`).
+//!   audit (SRLabs, published 2026-05-27) of a commit from October 2025, so it is not shown
+//!   to cover 0.10.0 (`docs/guide/security.md`).
 //! - **Fingerprints are yours to bring.** MLS authenticates keys, not people. Every trust
 //!   decision here takes the fingerprint of the other party that you learned out of band (in
 //!   person, from a directory you trust) and lunecrypto compares it: [`TrustedKeyPackage::verify`]

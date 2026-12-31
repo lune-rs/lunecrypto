@@ -934,7 +934,7 @@ fn a_key_package_moves_between_stores_by_type() -> TestResult {
             .count())
     };
     assert_eq!(count(client, Table::KeyPackage)?, 2);
-    // openmls 0.9.2 keeps the leaf's private encryption key inside the bundle; no separate
+    // openmls 0.10.0 keeps the leaf's private encryption key inside the bundle; no separate
     // encryption key pair is written for a key package.
     assert_eq!(count(client, Table::EncryptionKeyPair)?, 0);
 

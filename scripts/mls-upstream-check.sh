@@ -10,7 +10,7 @@
 #   --cache      where everything is cloned, generated and built
 #                (default: ${XDG_CACHE_HOME:-$HOME/.cache}/lunecrypto/mls-upstream)
 #
-# It runs openmls v0.9.2's own test suite (every KAT included) twice: once as released
+# It runs openmls 0.10.0's own test suite (every KAT included) twice: once as released
 # (the baseline) and once with a generated `openmls_rust_crypto` shim whose provider is
 # `lunecrypto_mls::HarnessProvider<RustCryptoMls>`. Then a two-provider interop crate runs
 # the stock provider against lunecrypto's, in both roles, for suites 0x0001 and 0x0003, and
@@ -42,8 +42,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-TAG=v0.9.2
-TAG_SHA=8a8f83b4b61fc45f28facec25e914992b3465de6
+TAG=openmls-v0.10.0
+TAG_SHA=b6ba93c45caede1161d2397e1d346b819ba53d1c
 P256=DHKEMP256_AES128GCM_SHA256_P256
 SUITE1=DHKEMX25519_AES128GCM_SHA256_Ed25519
 SUITE3=DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519
@@ -59,7 +59,7 @@ unset CARGO_TARGET_DIR
 
 mkdir -p "$cache"
 cache="$(cd "$cache" && pwd -P)"
-clone="$cache/openmls-src"
+clone="$cache/openmls-src-$TAG" # per tag: a cache from an older pin is never reused
 harness="$cache/harness"
 interop="$cache/interop"
 probe="$cache/registry-probe"
@@ -82,8 +82,8 @@ head_sha="$(git -C "$clone" rev-parse HEAD)"
 [ -z "$(git -C "$clone" status --porcelain --untracked-files=no)" ] || fail "the pristine clone has local edits"
 echo "mls-upstream: openmls $TAG at $head_sha"
 
-# 2. The clone's sources equal the crates.io packages (openmls 0.9.2, openmls_traits 0.6.0,
-#    openmls_test 0.3.0), whose paths cargo metadata gives.
+# 2. The clone's sources equal the crates.io packages (openmls 0.10.0, openmls_traits 0.7.0,
+#    openmls_test 0.4.0), whose paths cargo metadata gives.
 rm -rf "$probe"
 mkdir -p "$probe/src"
 cat > "$probe/Cargo.toml" <<'EOF'
@@ -94,17 +94,17 @@ edition = "2021"
 publish = false
 [workspace]
 [dependencies]
-openmls = { version = "=0.9.2", default-features = false }
-openmls_traits = { version = "=0.6.0", default-features = false }
-openmls_test = { version = "=0.3.0", default-features = false }
+openmls = { version = "=0.10.0", default-features = false }
+openmls_traits = { version = "=0.7.0", default-features = false }
+openmls_test = { version = "=0.4.0", default-features = false }
 EOF
 : > "$probe/src/lib.rs"
 "${cargo[@]}" metadata --format-version 1 --manifest-path "$probe/Cargo.toml" > "$logs/probe-metadata.json"
 python3 - "$logs/probe-metadata.json" > "$logs/registry-sources.txt" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1]))
-want = {("openmls", "0.9.2"): "openmls", ("openmls_traits", "0.6.0"): "traits",
-        ("openmls_test", "0.3.0"): "openmls_test"}
+want = {("openmls", "0.10.0"): "openmls", ("openmls_traits", "0.7.0"): "traits",
+        ("openmls_test", "0.4.0"): "openmls_test"}
 found = {}
 for p in meta["packages"]:
     key = (p["name"], p["version"])
@@ -119,7 +119,7 @@ while read -r dir registry; do
   diff -r "$clone/$dir/src" "$registry/src" > /dev/null || fail "$dir/src differs from the crates.io package"
 done < "$logs/registry-sources.txt"
 [ "$(wc -l < "$logs/registry-sources.txt")" -eq 3 ] || fail "expected 3 registry sources"
-echo "mls-upstream: clone sources equal crates.io openmls 0.9.2, openmls_traits 0.6.0, openmls_test 0.3.0"
+echo "mls-upstream: clone sources equal crates.io openmls 0.10.0, openmls_traits 0.7.0, openmls_test 0.4.0"
 
 render() { # render <template> <output>: substitute the workspace path
   python3 - "$1" "$2" "$workspace" <<'PY'
@@ -137,12 +137,17 @@ mkdir -p "$harness/shim/src"
 render "$templates/shim.Cargo.toml.in" "$harness/shim/Cargo.toml"
 cp "$templates/shim.lib.rs" "$harness/shim/src/lib.rs"
 
-# 4. The one test-source edit: kat_encryption gets the supports() filter every other KAT
-#    loop has, and counts its vectors.
-(cd "$harness" && patch -p1 -s < "$templates/kat_encryption.patch")
-kat_file="$harness/openmls/src/tree/tests_and_kats/kats/kat_encryption.rs"
-[ "$(shasum -a 256 "$kat_file" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < "$templates/kat_encryption.patched.sha256")" ] \
-  || fail "the patched kat_encryption.rs does not have the recorded sha256"
+# 4. The two test-source edits, each checked by the patched file's sha256. kat_encryption
+#    gets the supports() filter every other KAT loop has, and counts its vectors. One test
+#    of mls_group compares the whole store through MemoryStorage's public `values` map,
+#    which no other store has: it compares through MlsStore::harness_same_records instead.
+patched() { # patched <patch name> <file in the harness>
+  (cd "$harness" && patch -p1 -s < "$templates/$1.patch")
+  [ "$(shasum -a 256 "$harness/$2" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < "$templates/$1.patched.sha256")" ] \
+    || fail "the patched $1.rs does not have the recorded sha256"
+}
+patched kat_encryption openmls/src/tree/tests_and_kats/kats/kat_encryption.rs
+patched mls_group openmls/src/group/mls_group/tests_and_kats/tests/mls_group.rs
 
 # 5. The root manifest: members, the shim as openmls_rust_crypto, openmls_traits patched to
 #    the clone's (the only one in the graph). openmls itself cannot be patched (a cycle:
@@ -157,10 +162,10 @@ new, n = re.subn(r'members = \[.*?\]', 'members = [\n' + ''.join('    "%s",\n' %
                  text, count=1, flags=re.S)
 if n != 1:
     sys.exit("no members list")
-old = 'openmls_rust_crypto = { version = "0.6.0", path = "openmls_rust_crypto" }'
+old = 'openmls_rust_crypto = { version = "0.7.0", path = "openmls_rust_crypto" }'
 if new.count(old) != 1:
     sys.exit("no openmls_rust_crypto workspace dependency")
-new = new.replace(old, 'openmls_rust_crypto = { version = "0.6.0", path = "shim" }')
+new = new.replace(old, 'openmls_rust_crypto = { version = "0.7.0", path = "shim" }')
 if "[patch.crates-io]" in new:
     sys.exit("the manifest already has a [patch.crates-io]")
 new += '\n[patch.crates-io]\nopenmls_traits = { path = "traits" }\n'

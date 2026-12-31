@@ -9,17 +9,17 @@
       "file": "licenses/Apache-2.0.txt",
       "note": "The crate declares Apache-2.0 and its package carries no licence file; this is the standard Apache License 2.0 text (a copy of LICENSE-APACHE of the lunecrypto repository). Source: https://github.com/matrix-org/matrix-pickle"
     },
-    "openmls@0.9.2": {
+    "openmls@0.10.0": {
       "file": "licenses/openmls-MIT.txt",
-      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at v0.9.2 (commit 8a8f83b4), as vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
+      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at openmls-v0.10.0 (commit b6ba93c4), byte-equal to the copy vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
     },
-    "openmls_serialization_helpers@0.1.0": {
+    "openmls_serialization_helpers@0.1.1": {
       "file": "licenses/openmls-MIT.txt",
-      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at v0.9.2 (commit 8a8f83b4), as vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
+      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at openmls-v0.10.0 (commit b6ba93c4), byte-equal to the copy vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
     },
-    "openmls_traits@0.6.0": {
+    "openmls_traits@0.7.0": {
       "file": "licenses/openmls-MIT.txt",
-      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at v0.9.2 (commit 8a8f83b4), as vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
+      "note": "The crate declares MIT and its package carries no licence file; this is the MIT LICENSE of the openmls repository at openmls-v0.10.0 (commit b6ba93c4), byte-equal to the copy vendored at crates/lunecrypto-testkit/vectors/mlswg/LICENSE of the lunecrypto tag. Source: https://github.com/openmls/openmls"
     }
   }
 }

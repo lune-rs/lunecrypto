@@ -1404,7 +1404,7 @@ mod tests {
 
     #[test]
     fn the_openmls_defaults_d90_leaves_open() -> TestResult {
-        // Recorded for D90: what openmls 0.9.2 uses where lunecrypto sets nothing, read from
+        // Recorded for D90: what openmls 0.10.0 uses where lunecrypto sets nothing, read from
         // the configurations' own serialization (their fields are crate-private).
         let created = serde_json::to_value(create_config(Suite::default()).join_config())
             .map_err(e("json"))?;

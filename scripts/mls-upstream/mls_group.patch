@@ -1,0 +1,20 @@
+--- a/openmls/src/group/mls_group/tests_and_kats/tests/mls_group.rs
++++ b/openmls/src/group/mls_group/tests_and_kats/tests/mls_group.rs
+@@ -4675,7 +4675,7 @@
+     let ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+     let provider = &openmls_rust_crypto::OpenMlsRustCrypto::default();
+     let (mut group, _credential, signer, _pk) = setup_alice_group(ciphersuite, provider);
+-    let stored_before = provider.storage().values.read().unwrap().clone();
++    let stored_before = provider.storage().clone();
+ 
+     let failing_storage = TestStorageProvider {
+         delegate: provider.storage(),
+@@ -4694,7 +4694,7 @@
+         .expect_err("injected storage error should surface");
+ 
+     assert!(
+-        *provider.storage().values.read().unwrap() == stored_before,
++        provider.storage().harness_same_records(&stored_before),
+         "a failed self-update proposal changed storage"
+     );
+ }

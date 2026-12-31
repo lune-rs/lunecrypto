@@ -1,6 +1,6 @@
 //! lunecrypto-mls: RFC 9420 (MLS) groups through the upstream group engine (milestone M6).
 //!
-//! The engine is openmls 0.9.2, named only in the private `openmls` module (boundary table,
+//! The engine is openmls 0.10.0, named only in the private `openmls` module (boundary table,
 //! vendor rows `openmls` and `openmls_traits`). Its cryptography comes from a provider built
 //! on lunecrypto's own primitives over [`lunecrypto_core::MlsPrimitives`] (D14, D85), never
 //! from the engine's stock providers.
