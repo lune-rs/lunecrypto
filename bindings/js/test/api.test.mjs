@@ -155,6 +155,8 @@ const keyClasses = [
   ['HkdfSha256Prk', 32, true],
   ['Ed25519SigningKey', 32, true],
   ['Ed25519VerifyingKey', 32, false],
+  ['MlDsa44SigningKey', 32, true],
+  ['MlDsa44VerifyingKey', 1312, false],
   ['MlDsa65SigningKey', 32, true],
   ['MlDsa65VerifyingKey', 1952, false],
   ['MlDsa87SigningKey', 32, true],
@@ -189,6 +191,22 @@ test('fromBytes: any other length throws code 1; the input is copied; the output
   const hmac = lc.HmacSha256Key.fromBytes(new Uint8Array(100).fill(7));
   assert.equal(hmac.exposeSecret().length, 100);
   hmac.free();
+});
+
+test('ML-DSA-44: sizes, a round trip and a refusal', () => {
+  const key = lc.signMldsa44GenerateKey();
+  const verifyingKey = lc.signMldsa44VerifyingKey(key);
+  const message = enc.encode('m');
+  const signature = lc.signMldsa44Sign(key, message);
+  assert.equal(signature.length, 2420);
+  assert.equal(verifyingKey.toBytes().length, 1312);
+  lc.signMldsa44Verify(verifyingKey, message, signature);
+  assert.throws(
+    () => lc.signMldsa44Verify(verifyingKey, enc.encode('n'), signature),
+    (e) => isLunecryptoError(e, 1),
+  );
+  key.free();
+  verifyingKey.free();
 });
 
 test('inputs of a function are copied: mutating them after the call changes nothing', () => {

@@ -282,6 +282,53 @@ export class HmacSha256Key {
 }
 
 /**
+ * An ML-DSA-44 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.
+ */
+export class MlDsa44SigningKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy when it is secret).
+     * Throws `LunecryptoError` with code 1 when the length is not exactly the key's.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong length.
+     */
+    static fromBytes(bytes: Uint8Array): MlDsa44SigningKey;
+}
+
+/**
+ * An ML-DSA-44 verifying key (1312 bytes). Public data.
+ */
+export class MlDsa44VerifyingKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The key with these bytes (copied). Throws `LunecryptoError` with code 1 when
+     * the length is not exactly the key's; a key of the right length that is not a
+     * valid key is refused by the operation that uses it.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong length.
+     */
+    static fromBytes(bytes: Uint8Array): MlDsa44VerifyingKey;
+    /**
+     * A copy of the key bytes. Public data.
+     */
+    toBytes(): Uint8Array;
+}
+
+/**
  * An ML-DSA-65 signing key (32 bytes, the seed): the key of the default signature scheme (`sign::SigningKey`). Zeroized in wasm memory when freed.
  */
 export class MlDsa65SigningKey {
@@ -2096,6 +2143,39 @@ export function signGenerateKey(): MlDsa65SigningKey;
  *
  * `Rng` (code 2) if the randomness source failed.
  */
+export function signMldsa44GenerateKey(): MlDsa44SigningKey;
+
+/**
+ * Signs `msg` and returns the signature. The message may be empty.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signMldsa44Sign(key: MlDsa44SigningKey, msg: Uint8Array): Uint8Array;
+
+/**
+ * Checks `sig` as a signature of `msg` under `key`. Returns nothing on success.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) for any signature that does not match (wrong key, wrong
+ * message, modified or truncated signature), without saying which.
+ */
+export function signMldsa44Verify(key: MlDsa44VerifyingKey, msg: Uint8Array, sig: Uint8Array): void;
+
+/**
+ * The verifying key that matches a signing key; it cannot fail.
+ */
+export function signMldsa44VerifyingKey(key: MlDsa44SigningKey): MlDsa44VerifyingKey;
+
+/**
+ * Generates a fresh signing key from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
 export function signMldsa65GenerateKey(): MlDsa65SigningKey;
 
 /**
@@ -2188,6 +2268,8 @@ export interface InitOutput {
     readonly __wbg_ed25519verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_hkdfsha256prk_free: (a: number, b: number) => void;
     readonly __wbg_hmacsha256key_free: (a: number, b: number) => void;
+    readonly __wbg_mldsa44signingkey_free: (a: number, b: number) => void;
+    readonly __wbg_mldsa44verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa65signingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa65verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa87signingkey_free: (a: number, b: number) => void;
@@ -2273,6 +2355,10 @@ export interface InitOutput {
     readonly macHmacSha256GenerateKey: () => [number, number, number];
     readonly macHmacSha256Verify: (a: number, b: any, c: any) => [number, number];
     readonly macVerify: (a: number, b: any, c: any) => [number, number];
+    readonly mldsa44signingkey_exposeSecret: (a: number) => any;
+    readonly mldsa44signingkey_fromBytes: (a: any) => [number, number, number];
+    readonly mldsa44verifyingkey_fromBytes: (a: any) => [number, number, number];
+    readonly mldsa44verifyingkey_toBytes: (a: number) => any;
     readonly mldsa65signingkey_exposeSecret: (a: number) => any;
     readonly mldsa65signingkey_fromBytes: (a: any) => [number, number, number];
     readonly mldsa65verifyingkey_fromBytes: (a: any) => [number, number, number];
@@ -2382,6 +2468,10 @@ export interface InitOutput {
     readonly signEd25519Verify: (a: number, b: any, c: any) => [number, number];
     readonly signEd25519VerifyingKey: (a: number) => number;
     readonly signGenerateKey: () => [number, number, number];
+    readonly signMldsa44GenerateKey: () => [number, number, number];
+    readonly signMldsa44Sign: (a: number, b: any) => [number, number, number];
+    readonly signMldsa44Verify: (a: number, b: any, c: any) => [number, number];
+    readonly signMldsa44VerifyingKey: (a: number) => number;
     readonly signMldsa65GenerateKey: () => [number, number, number];
     readonly signMldsa65Sign: (a: number, b: any) => [number, number, number];
     readonly signMldsa65Verify: (a: number, b: any, c: any) => [number, number];

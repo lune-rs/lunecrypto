@@ -89,6 +89,30 @@ sha256 = "ea80ffebac085e21cb9d3e903e7fa2b448d96702da5b31f061d0b83b430b74b3"
 license = "Apache-2.0"
 
 [[file]]
+path = "wycheproof/mldsa_44_sign_noseed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_44_sign_noseed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "82191a3caf22c00a2c0686ca7e29dbf45b91b6d1c361bdd5687fb228d423d442"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_44_sign_seed_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_44_sign_seed_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "cc12df1c6c7dd5591195151ed2ae98708bf5de2df24bb06dc00b031f7c60b8cd"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/mldsa_44_verify_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_44_verify_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "f70759c95146ff3057ae9708438f6e8d25ba822e3af11d2e87bb20d9a9c39d0e"
+license = "Apache-2.0"
+
+[[file]]
 path = "wycheproof/mldsa_65_sign_noseed_test.json"
 source = "wycheproof"
 url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/mldsa_65_sign_noseed_test.json"

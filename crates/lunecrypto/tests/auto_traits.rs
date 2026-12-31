@@ -44,6 +44,8 @@ assert_send_sync! {
         lunecrypto::pairing::ComparisonSecret,
         lunecrypto::sign::ed25519::SigningKey,
         lunecrypto::sign::ed25519::VerifyingKey,
+        lunecrypto::sign::mldsa44::SigningKey,
+        lunecrypto::sign::mldsa44::VerifyingKey,
         lunecrypto::sign::mldsa65::SigningKey,
         lunecrypto::sign::mldsa65::VerifyingKey,
         lunecrypto::sign::mldsa87::SigningKey,

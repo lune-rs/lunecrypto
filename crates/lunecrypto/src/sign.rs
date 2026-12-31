@@ -16,7 +16,8 @@
 //! 5. There is no hybrid signature in this version.
 //!
 //! [`mldsa65`] is the explicit form of the default, [`mldsa87`] the security category 5
-//! variant, and [`ed25519`] the classical signature. Signatures made here are the standard
+//! variant, [`mldsa44`] the smallest and weakest variant (category 2, for protocols that name
+//! it), and [`ed25519`] the classical signature. Signatures made here are the standard
 //! FIPS 204 encoding with the empty context.
 //!
 //! # When to use
@@ -54,6 +55,7 @@ use crate::Error;
 use crate::rng::Rng;
 
 pub mod ed25519;
+pub mod mldsa44;
 pub mod mldsa65;
 pub mod mldsa87;
 

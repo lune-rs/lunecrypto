@@ -245,6 +245,15 @@ pub const LC_SIGN_ED25519_VERIFYING_KEY_LEN: usize = 32;
 /// Length in bytes of an Ed25519 signature.
 pub const LC_SIGN_ED25519_SIGNATURE_LEN: usize = 64;
 
+/// Length in bytes of an ML-DSA-44 signing (secret) key, its 32-byte seed.
+pub const LC_SIGN_MLDSA44_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an ML-DSA-44 verifying (public) key.
+pub const LC_SIGN_MLDSA44_VERIFYING_KEY_LEN: usize = 1312;
+
+/// Length in bytes of an ML-DSA-44 signature.
+pub const LC_SIGN_MLDSA44_SIGNATURE_LEN: usize = 2420;
+
 /// Length in bytes of an ML-DSA-65 signing (secret) key, its 32-byte seed.
 pub const LC_SIGN_MLDSA65_SIGNING_KEY_LEN: usize = 32;
 
@@ -288,6 +297,23 @@ pub struct lc_sign_ed25519_verifying_key_t {
     pub bytes: [u8; LC_SIGN_ED25519_VERIFYING_KEY_LEN],
 }
 public_impls!(lc_sign_ed25519_verifying_key_t);
+
+/// An ML-DSA-44 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_sign_mldsa44_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA44_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_mldsa44_signing_key_t);
+
+/// An ML-DSA-44 verifying key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_mldsa44_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA44_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_mldsa44_verifying_key_t);
 
 /// An ML-DSA-65 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
 #[repr(C)]

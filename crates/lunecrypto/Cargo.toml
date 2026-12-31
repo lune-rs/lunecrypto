@@ -62,6 +62,10 @@ name = "sign"
 path = "../../examples/sign/rust/main.rs"
 
 [[example]]
+name = "sign-mldsa44"
+path = "../../examples/sign-mldsa44/rust/main.rs"
+
+[[example]]
 name = "sign-mldsa87"
 path = "../../examples/sign-mldsa87/rust/main.rs"
 

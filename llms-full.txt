@@ -527,7 +527,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with a key pair (post-quantum default)
 
 - **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
-- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
 - **Items:**
   - `lunecrypto::sign::SigningKey`
   - `lunecrypto::sign::VerifyingKey`
@@ -548,6 +548,27 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/sign/c/main.c`](../../examples/sign/c/main.c)
 - **Example (Go):** [`examples/sign/go/main.go`](../../examples/sign/go/main.go)
 - **Example (TypeScript):** [`examples/sign/ts/main.ts`](../../examples/sign/ts/main.ts)
+
+<a id="sign-mldsa44"></a>
+
+## Sign data with ML-DSA-44
+
+- **Use when:** A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa44::SigningKey`
+  - `lunecrypto::sign::mldsa44::VerifyingKey`
+  - `lunecrypto::sign::mldsa44::generate_key`
+  - `lunecrypto::sign::mldsa44::verifying_key`
+  - `lunecrypto::sign::mldsa44::sign`
+  - `lunecrypto::sign::mldsa44::verify`
+- **C:** `LC_SIGN_MLDSA44_SIGNATURE_LEN`, `LC_SIGN_MLDSA44_SIGNING_KEY_LEN`, `LC_SIGN_MLDSA44_VERIFYING_KEY_LEN`, `lc_sign_mldsa44_generate_key`, `lc_sign_mldsa44_sign`, `lc_sign_mldsa44_signing_key_t`, `lc_sign_mldsa44_verify`, `lc_sign_mldsa44_verifying_key`, `lc_sign_mldsa44_verifying_key_t`
+- **Go:** `sign/mldsa44.GenerateKey`, `sign/mldsa44.Sign`, `sign/mldsa44.SigningKey`, `sign/mldsa44.SigningKeyFromBytes`, `sign/mldsa44.Verify`, `sign/mldsa44.VerifyingKey`, `sign/mldsa44.VerifyingKeyFromBytes`
+- **TypeScript:** `MlDsa44SigningKey`, `MlDsa44VerifyingKey`, `signMldsa44GenerateKey`, `signMldsa44Sign`, `signMldsa44Verify`, `signMldsa44VerifyingKey`
+- **Example:** [`examples/sign-mldsa44/rust/main.rs`](../../examples/sign-mldsa44/rust/main.rs)
+- **Example (C):** [`examples/sign-mldsa44/c/main.c`](../../examples/sign-mldsa44/c/main.c)
+- **Example (Go):** [`examples/sign-mldsa44/go/main.go`](../../examples/sign-mldsa44/go/main.go)
+- **Example (TypeScript):** [`examples/sign-mldsa44/ts/main.ts`](../../examples/sign-mldsa44/ts/main.ts)
 
 <a id="sign-mldsa87"></a>
 
@@ -749,6 +770,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::sign_with_rng`
   - `lunecrypto::sign::mldsa65::generate_key_with_rng`
   - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa44::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa44::sign_with_rng`
   - `lunecrypto::sign::mldsa87::generate_key_with_rng`
   - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
@@ -961,6 +984,7 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 | Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
 |---|---|---|---|---|
 | `sign::ed25519` | 32-byte seed | 32 bytes | 64 bytes, `R ‖ S` | RFC 8032 (empty context) |
+| `sign::mldsa44` | 32-byte seed `ξ` | 1312 bytes | 2420 bytes | FIPS 204, ML-DSA-44 |
 | `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
 | `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
 | `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
@@ -2317,7 +2341,7 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
+`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519}`,
 `kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
@@ -7187,6 +7211,300 @@ try {
   objects.push(received);
   lc.signVerify(received, message, signature);
   console.log('sign: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`)
+
+Source: `examples/sign-mldsa44/rust/main.rs`
+
+```rust
+//! Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+//! passkey with COSE algorithm -48. It is the smallest and weakest ML-DSA parameter set.
+
+use lunecrypto::Error;
+use lunecrypto::sign::mldsa44;
+
+fn main() -> Result<(), Error> {
+    let key = mldsa44::generate_key()?;
+    let verifying_key = mldsa44::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = mldsa44::sign(&key, message)?;
+    // An ML-DSA-44 signature is 2420 bytes and a verifying key 1312.
+    assert_eq!(signature.len(), 2420);
+    assert_eq!(verifying_key.as_bytes().len(), 1312);
+    mldsa44::verify(&verifying_key, message, &signature)?;
+
+    // Signing is hedged: a second signature differs, and verifies too.
+    let second = mldsa44::sign(&key, message)?;
+    assert_ne!(signature, second);
+    mldsa44::verify(&verifying_key, message, &second)?;
+
+    // A changed message is refused, with no detail.
+    assert_eq!(
+        mldsa44::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    println!("sign-mldsa44: ok");
+    Ok(())
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`), C
+
+Source: `examples/sign-mldsa44/c/main.c`
+
+```c
+/* Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+ * passkey with COSE algorithm -48 (C). It is the smallest and weakest ML-DSA parameter set.
+ *
+ * The same scenario as examples/sign-mldsa44/rust/main.rs.
+ *
+ * Secrets: the signing key is wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public; the one `memcmp` below compares two public
+ * signatures to show that signing is hedged.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign-mldsa44"
+#define MESSAGE "release v1.2.3"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_mldsa44_signing_key_t key;
+    lc_sign_mldsa44_verifying_key_t verifying_key;
+    uint8_t signature[LC_SIGN_MLDSA44_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    uint8_t second[LC_SIGN_MLDSA44_SIGNATURE_LEN];
+    size_t second_len = sizeof second;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+
+    TRY(lc_sign_mldsa44_generate_key(&key));
+    TRY(lc_sign_mldsa44_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_mldsa44_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    /* An ML-DSA-44 signature is 2420 bytes and a verifying key 1312. */
+    if (signature_len != 2420 || sizeof verifying_key.bytes != 1312) {
+        fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_mldsa44_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* Signing is hedged: a second signature differs, and verifies too. */
+    TRY(lc_sign_mldsa44_sign(&key, BYTES(MESSAGE), second, &second_len));
+    if (second_len == signature_len && memcmp(signature, second, signature_len) == 0) {
+        fprintf(stderr, TASK ": two signatures of one message are equal\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_mldsa44_verify(&verifying_key, BYTES(MESSAGE), second, second_len));
+
+    /* A changed message is refused, with no detail. */
+    EXPECT(lc_sign_mldsa44_verify(&verifying_key, BYTES("release v1.2.4"), signature,
+                                  signature_len),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    return result;
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`), Go
+
+Source: `examples/sign-mldsa44/go/main.go`
+
+```go
+// Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+// passkey with COSE algorithm -48 (Go). It is the smallest and weakest ML-DSA parameter set.
+//
+// The same scenario as examples/sign-mldsa44/rust/main.rs.
+//
+// Secrets: the signing key is wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public; the one comparison of two signatures (bytes.Equal)
+// is of public values, to show that signing is hedged.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign/mldsa44"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign-mldsa44:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := mldsa44.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey := key.VerifyingKey()
+
+	message := []byte("release v1.2.3")
+	signature, err := mldsa44.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// An ML-DSA-44 signature is 2420 bytes and a verifying key 1312.
+	if len(signature) != 2420 || len(verifyingKey.Bytes()) != 1312 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := mldsa44.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// Signing is hedged: a second signature differs, and verifies too.
+	second, err := mldsa44.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign (second): %w", err)
+	}
+	if bytes.Equal(signature, second) {
+		return fmt.Errorf("two signatures of one message are equal")
+	}
+	if err := mldsa44.Verify(verifyingKey, message, second); err != nil {
+		return fmt.Errorf("Verify (second): %w", err)
+	}
+
+	// A changed message is refused, with no detail.
+	if err := mldsa44.Verify(verifyingKey, []byte("release v1.2.4"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("sign-mldsa44: ok")
+	return nil
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`), TypeScript
+
+Source: `examples/sign-mldsa44/ts/main.ts`
+
+```ts
+// Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+// passkey with COSE algorithm -48 (TypeScript). It is the smallest and weakest ML-DSA
+// parameter set.
+//
+// The same scenario as examples/sign-mldsa44/rust/main.rs. signMldsa44Verify returns nothing
+// and throws on a bad signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public; the one comparison of
+// two signatures is of public values, to show that signing is hedged.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign-mldsa44: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign-mldsa44: expected a LunecryptoError, but the call succeeded');
+}
+
+/** True when two public signatures are equal byte for byte. */
+function sameSignature(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const key = lc.signMldsa44GenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signMldsa44VerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('release v1.2.3');
+  const signature = lc.signMldsa44Sign(key, message);
+  // An ML-DSA-44 signature is 2420 bytes and a verifying key 1312.
+  check(signature.length === 2420, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 1312, 'the verifying key must be 1312 bytes');
+  lc.signMldsa44Verify(verifyingKey, message, signature);
+
+  // Signing is hedged: a second signature differs, and verifies too.
+  const second = lc.signMldsa44Sign(key, message);
+  check(!sameSignature(signature, second), 'two signatures of one message are equal');
+  lc.signMldsa44Verify(verifyingKey, message, second);
+
+  // A changed message is refused, with no detail.
+  check(
+    codeOf(() => lc.signMldsa44Verify(verifyingKey, encoder.encode('release v1.2.4'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  console.log('sign-mldsa44: ok');
 } finally {
   for (const object of objects) {
     object.free();

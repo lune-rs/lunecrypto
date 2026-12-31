@@ -263,7 +263,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with a key pair (post-quantum default)
 
 - **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
-- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
 - **Items:**
   - `lunecrypto::sign::SigningKey`
   - `lunecrypto::sign::VerifyingKey`
@@ -284,6 +284,27 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/sign/c/main.c`](../../examples/sign/c/main.c)
 - **Example (Go):** [`examples/sign/go/main.go`](../../examples/sign/go/main.go)
 - **Example (TypeScript):** [`examples/sign/ts/main.ts`](../../examples/sign/ts/main.ts)
+
+<a id="sign-mldsa44"></a>
+
+## Sign data with ML-DSA-44
+
+- **Use when:** A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa44::SigningKey`
+  - `lunecrypto::sign::mldsa44::VerifyingKey`
+  - `lunecrypto::sign::mldsa44::generate_key`
+  - `lunecrypto::sign::mldsa44::verifying_key`
+  - `lunecrypto::sign::mldsa44::sign`
+  - `lunecrypto::sign::mldsa44::verify`
+- **C:** `LC_SIGN_MLDSA44_SIGNATURE_LEN`, `LC_SIGN_MLDSA44_SIGNING_KEY_LEN`, `LC_SIGN_MLDSA44_VERIFYING_KEY_LEN`, `lc_sign_mldsa44_generate_key`, `lc_sign_mldsa44_sign`, `lc_sign_mldsa44_signing_key_t`, `lc_sign_mldsa44_verify`, `lc_sign_mldsa44_verifying_key`, `lc_sign_mldsa44_verifying_key_t`
+- **Go:** `sign/mldsa44.GenerateKey`, `sign/mldsa44.Sign`, `sign/mldsa44.SigningKey`, `sign/mldsa44.SigningKeyFromBytes`, `sign/mldsa44.Verify`, `sign/mldsa44.VerifyingKey`, `sign/mldsa44.VerifyingKeyFromBytes`
+- **TypeScript:** `MlDsa44SigningKey`, `MlDsa44VerifyingKey`, `signMldsa44GenerateKey`, `signMldsa44Sign`, `signMldsa44Verify`, `signMldsa44VerifyingKey`
+- **Example:** [`examples/sign-mldsa44/rust/main.rs`](../../examples/sign-mldsa44/rust/main.rs)
+- **Example (C):** [`examples/sign-mldsa44/c/main.c`](../../examples/sign-mldsa44/c/main.c)
+- **Example (Go):** [`examples/sign-mldsa44/go/main.go`](../../examples/sign-mldsa44/go/main.go)
+- **Example (TypeScript):** [`examples/sign-mldsa44/ts/main.ts`](../../examples/sign-mldsa44/ts/main.ts)
 
 <a id="sign-mldsa87"></a>
 
@@ -485,6 +506,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::sign_with_rng`
   - `lunecrypto::sign::mldsa65::generate_key_with_rng`
   - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa44::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa44::sign_with_rng`
   - `lunecrypto::sign::mldsa87::generate_key_with_rng`
   - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`

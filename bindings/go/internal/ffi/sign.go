@@ -15,6 +15,7 @@ const (
 	SignMLDSA65 SignAlg = iota
 	SignMLDSA87
 	SignEd25519
+	SignMLDSA44
 )
 
 // SignGenerateKey writes a fresh signing key into key.
@@ -26,6 +27,8 @@ func SignGenerateKey(alg SignAlg, key []byte) int32 {
 		return int32(C.lc_sign_mldsa87_generate_key(st[C.lc_sign_mldsa87_signing_key_t](key)))
 	case SignEd25519:
 		return int32(C.lc_sign_ed25519_generate_key(st[C.lc_sign_ed25519_signing_key_t](key)))
+	case SignMLDSA44:
+		return int32(C.lc_sign_mldsa44_generate_key(st[C.lc_sign_mldsa44_signing_key_t](key)))
 	}
 	return ErrorInvalidParameter
 }
@@ -39,6 +42,8 @@ func SignVerifyingKey(alg SignAlg, key, verifying []byte) int32 {
 		return int32(C.lc_sign_mldsa87_verifying_key(st[C.lc_sign_mldsa87_signing_key_t](key), st[C.lc_sign_mldsa87_verifying_key_t](verifying)))
 	case SignEd25519:
 		return int32(C.lc_sign_ed25519_verifying_key(st[C.lc_sign_ed25519_signing_key_t](key), st[C.lc_sign_ed25519_verifying_key_t](verifying)))
+	case SignMLDSA44:
+		return int32(C.lc_sign_mldsa44_verifying_key(st[C.lc_sign_mldsa44_signing_key_t](key), st[C.lc_sign_mldsa44_verifying_key_t](verifying)))
 	}
 	return ErrorInvalidParameter
 }
@@ -55,6 +60,8 @@ func SignSign(alg SignAlg, key, msg, sig []byte) int32 {
 		code = int32(C.lc_sign_mldsa87_sign(st[C.lc_sign_mldsa87_signing_key_t](key), bp(msg), sz(msg), bp(sig), &n))
 	case SignEd25519:
 		code = int32(C.lc_sign_ed25519_sign(st[C.lc_sign_ed25519_signing_key_t](key), bp(msg), sz(msg), bp(sig), &n))
+	case SignMLDSA44:
+		code = int32(C.lc_sign_mldsa44_sign(st[C.lc_sign_mldsa44_signing_key_t](key), bp(msg), sz(msg), bp(sig), &n))
 	default:
 		return ErrorInvalidParameter
 	}
@@ -73,6 +80,8 @@ func SignVerify(alg SignAlg, verifying, msg, sig []byte) int32 {
 		return int32(C.lc_sign_mldsa87_verify(st[C.lc_sign_mldsa87_verifying_key_t](verifying), bp(msg), sz(msg), bp(sig), sz(sig)))
 	case SignEd25519:
 		return int32(C.lc_sign_ed25519_verify(st[C.lc_sign_ed25519_verifying_key_t](verifying), bp(msg), sz(msg), bp(sig), sz(sig)))
+	case SignMLDSA44:
+		return int32(C.lc_sign_mldsa44_verify(st[C.lc_sign_mldsa44_verifying_key_t](verifying), bp(msg), sz(msg), bp(sig), sz(sig)))
 	}
 	return ErrorInvalidParameter
 }

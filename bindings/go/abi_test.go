@@ -41,6 +41,7 @@ import (
 	"lunecrypto/go/sealed"
 	"lunecrypto/go/sign"
 	"lunecrypto/go/sign/ed25519"
+	"lunecrypto/go/sign/mldsa44"
 	"lunecrypto/go/sign/mldsa65"
 	"lunecrypto/go/sign/mldsa87"
 )
@@ -220,6 +221,7 @@ func TestFailuresHaveTheOneErrorForm(t *testing.T) {
 	mustBeError(t, "empty signature", mldsa65.Verify(vk, []byte("m"), nil), rej)
 	mustBeError(t, "signature of another message", sign.Verify(vk, []byte("n"), sig), rej)
 	mustBeError(t, "ed25519 signature of the wrong length", ed25519.Verify(&ed25519.VerifyingKey{}, nil, []byte{1}), rej)
+	mustBeError(t, "mldsa44 nil key", mldsa44.Verify(nil, nil, nil), inv)
 	mustBeError(t, "mldsa87 nil key", mldsa87.Verify(nil, nil, nil), inv)
 	_, err = mldsa65.Sign(nil, []byte("m"))
 	mustBeError(t, "sign with a nil key", err, inv)
@@ -298,6 +300,8 @@ func TestFromBytesLengths(t *testing.T) {
 		wrap("sign.VerifyingKey", 1952, func(b []byte) (interface{ Bytes() []byte }, error) { return sign.VerifyingKeyFromBytes(b) }),
 		wrap("mldsa65.SigningKey", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return mldsa65.SigningKeyFromBytes(b) }),
 		wrap("mldsa65.VerifyingKey", 1952, func(b []byte) (interface{ Bytes() []byte }, error) { return mldsa65.VerifyingKeyFromBytes(b) }),
+		wrap("mldsa44.SigningKey", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return mldsa44.SigningKeyFromBytes(b) }),
+		wrap("mldsa44.VerifyingKey", 1312, func(b []byte) (interface{ Bytes() []byte }, error) { return mldsa44.VerifyingKeyFromBytes(b) }),
 		wrap("mldsa87.SigningKey", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return mldsa87.SigningKeyFromBytes(b) }),
 		wrap("mldsa87.VerifyingKey", 2592, func(b []byte) (interface{ Bytes() []byte }, error) { return mldsa87.VerifyingKeyFromBytes(b) }),
 		wrap("ed25519.SigningKey", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return ed25519.SigningKeyFromBytes(b) }),

@@ -2,7 +2,8 @@
 //!
 //! ML-DSA-65 is the NIST-standardized lattice signature at security category 3. The seed is 32
 //! bytes, the verifying key 1952 bytes and the signature 3309 bytes (against 32 and 64 for
-//! Ed25519). The functions of the parent [`sign`](crate::sign) module are these, unchanged.
+//! Ed25519). The functions of the parent [`sign`](crate::sign) module are these, unchanged. Its
+//! COSE algorithm number is -49 (RFC 9964).
 //!
 //! The `ml-dsa` crate it runs on has never been independently audited (see
 //! `docs/guide/security.md`). Signing is hedged (FIPS 204's randomized variant): it draws fresh

@@ -2,9 +2,10 @@
 
 use lunecrypto_backend_rustcrypto::{
     Aes128Gcm, Aes256Gcm, Argon2id, Blake3, ChaCha20Poly1305, Ed25519, HkdfSha256, HmacSha256,
-    MlDsa65, MlDsa87, MlKem768, MlKem1024, MlKem1024HkdfSha384Aes256GcmPsk, Sha3_256, Sha256,
-    Sha512, X25519, XChaCha20Poly1305, XWing, XWingHkdfSha256ChaCha20Poly1305,
+    MlDsa44, MlDsa65, MlDsa87, MlKem768, MlKem1024, MlKem1024HkdfSha384Aes256GcmPsk, Sha3_256,
+    Sha256, Sha512, X25519, XChaCha20Poly1305, XWing, XWingHkdfSha256ChaCha20Poly1305,
 };
+use lunecrypto_core::Error;
 use lunecrypto_core::aead::{
     Aes128GcmKey, Aes256GcmKey, ChaCha20Poly1305Key, XChaCha20Poly1305Key,
 };
@@ -13,7 +14,10 @@ use lunecrypto_core::kem::{
 };
 use lunecrypto_core::kex::X25519SecretKey;
 use lunecrypto_core::mac::HmacSha256Key;
-use lunecrypto_core::sign::{Ed25519SigningKey, MlDsa65SigningKey, MlDsa87SigningKey};
+use lunecrypto_core::sign::{
+    Ed25519SigningKey, MlDsa44SigningKey, MlDsa65SigningKey, MlDsa87SigningKey,
+    SignatureScheme as _,
+};
 use lunecrypto_testkit::contract::{self, SignRandomness};
 
 #[test]
@@ -93,6 +97,36 @@ fn mlkem1024() -> Result<(), String> {
 #[test]
 fn xwing() -> Result<(), String> {
     contract::kem::<XWing>(|b| XWingDecapsulationKey::from_bytes([b; 32]))
+}
+
+#[test]
+fn mldsa44() -> Result<(), String> {
+    contract::sign::<MlDsa44>(
+        |b| MlDsa44SigningKey::from_bytes([b; 32]),
+        SignRandomness::Hedged,
+    )
+}
+
+#[test]
+fn mldsa44_the_facade_verifies_under_the_empty_context_only() -> Result<(), String> {
+    let key = MlDsa44SigningKey::from_bytes([9u8; 32]);
+    let verifying_key = MlDsa44::verifying_key(&key);
+    let sign = |ctx: &[u8]| {
+        MlDsa44::sign(&key, b"m", ctx, &mut lunecrypto::rng::OsRng).map_err(|e| format!("{e}"))
+    };
+    let with_context = sign(b"ctx")?;
+    // The signature is good under its own context, so the facade refuses it for the context.
+    if MlDsa44::verify(&verifying_key, b"m", b"ctx", &with_context) != Ok(()) {
+        return Err("the signature does not verify under its own context".into());
+    }
+    if lunecrypto::sign::mldsa44::verify(&verifying_key, b"m", &with_context)
+        != Err(Error::Rejected)
+    {
+        return Err("the facade accepted a signature made with a context".into());
+    }
+    let without_context = sign(b"")?;
+    lunecrypto::sign::mldsa44::verify(&verifying_key, b"m", &without_context)
+        .map_err(|e| format!("the facade refused an empty-context signature: {e}"))
 }
 
 #[test]

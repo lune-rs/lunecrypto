@@ -40,6 +40,7 @@ Read before you use it:
 - [Send a shared secret to a public key](docs/guide/choose.md#encapsulate): You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design.
 - [Send a shared secret to a public key with ML-KEM](docs/guide/choose.md#encapsulate-mlkem): A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568).
 - [Sign data with a key pair (post-quantum default)](docs/guide/choose.md#sign): A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes.
+- [Sign data with ML-DSA-44](docs/guide/choose.md#sign-mldsa44): A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures).
 - [Sign data with ML-DSA-87](docs/guide/choose.md#sign-mldsa87): A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures).
 - [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation.
 - [Agree a shared secret with X25519](docs/guide/choose.md#agree-x25519): A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret.
@@ -102,6 +103,10 @@ Read before you use it:
 - [sign (C)](examples/sign/c/main.c): runnable C example
 - [sign (Go)](examples/sign/go/main.go): runnable Go example
 - [sign (TypeScript)](examples/sign/ts/main.ts): runnable TypeScript example
+- [sign-mldsa44](examples/sign-mldsa44/rust/main.rs): runnable Rust example
+- [sign-mldsa44 (C)](examples/sign-mldsa44/c/main.c): runnable C example
+- [sign-mldsa44 (Go)](examples/sign-mldsa44/go/main.go): runnable Go example
+- [sign-mldsa44 (TypeScript)](examples/sign-mldsa44/ts/main.ts): runnable TypeScript example
 - [sign-mldsa87](examples/sign-mldsa87/rust/main.rs): runnable Rust example
 - [sign-mldsa87 (C)](examples/sign-mldsa87/c/main.c): runnable C example
 - [sign-mldsa87 (Go)](examples/sign-mldsa87/go/main.go): runnable Go example

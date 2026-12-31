@@ -1,8 +1,8 @@
-//! Signatures: `sign` (ML-DSA-65, the default), `sign::mldsa65`, `sign::mldsa87` and
-//! `sign::ed25519`.
+//! Signatures: `sign` (ML-DSA-65, the default), `sign::mldsa44`, `sign::mldsa65`, `sign::mldsa87`
+//! and `sign::ed25519`.
 
 use js_sys::Uint8Array;
-use lunecrypto::sign::{self, ed25519, mldsa65, mldsa87};
+use lunecrypto::sign::{self, ed25519, mldsa44, mldsa65, mldsa87};
 use wasm_bindgen::prelude::*;
 
 use crate::bytes::{input, output};
@@ -15,6 +15,14 @@ secret_key! {
 public_key! {
     "An ML-DSA-65 verifying key (1952 bytes). Public data.",
     MlDsa65VerifyingKey, mldsa65::VerifyingKey
+}
+secret_key! {
+    "An ML-DSA-44 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.",
+    MlDsa44SigningKey, mldsa44::SigningKey
+}
+public_key! {
+    "An ML-DSA-44 verifying key (1312 bytes). Public data.",
+    MlDsa44VerifyingKey, mldsa44::VerifyingKey
 }
 secret_key! {
     "An ML-DSA-87 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.",
@@ -111,6 +119,19 @@ sign_suite!(
     sign_mldsa65_sign,
     "signMldsa65Verify",
     sign_mldsa65_verify
+);
+sign_suite!(
+    mldsa44,
+    MlDsa44SigningKey,
+    MlDsa44VerifyingKey,
+    "signMldsa44GenerateKey",
+    sign_mldsa44_generate_key,
+    "signMldsa44VerifyingKey",
+    sign_mldsa44_verifying_key,
+    "signMldsa44Sign",
+    sign_mldsa44_sign,
+    "signMldsa44Verify",
+    sign_mldsa44_verify
 );
 sign_suite!(
     mldsa87,

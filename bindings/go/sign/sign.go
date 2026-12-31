@@ -5,7 +5,8 @@
 // quantum computer. Know the cost: its implementation (the ml-dsa crate) has never been independently
 // audited (docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519:
 // 64 and 32). There is no hybrid signature in v1. Use package sign/ed25519 when size matters or a
-// verifier accepts only Ed25519, and sign/mldsa87 for security category 5.
+// verifier accepts only Ed25519, sign/mldsa87 for security category 5 and sign/mldsa44 for a protocol
+// that names ML-DSA-44.
 //
 // Do not use a signature where both sides share a key (package mac) or where the data must be hidden
 // (package aead).

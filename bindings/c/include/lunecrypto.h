@@ -109,6 +109,15 @@
 // Length in bytes of an Ed25519 signature.
 #define LC_SIGN_ED25519_SIGNATURE_LEN 64
 
+// Length in bytes of an ML-DSA-44 signing (secret) key, its 32-byte seed.
+#define LC_SIGN_MLDSA44_SIGNING_KEY_LEN 32
+
+// Length in bytes of an ML-DSA-44 verifying (public) key.
+#define LC_SIGN_MLDSA44_VERIFYING_KEY_LEN 1312
+
+// Length in bytes of an ML-DSA-44 signature.
+#define LC_SIGN_MLDSA44_SIGNATURE_LEN 2420
+
 // Length in bytes of an ML-DSA-65 signing (secret) key, its 32-byte seed.
 #define LC_SIGN_MLDSA65_SIGNING_KEY_LEN 32
 
@@ -601,6 +610,18 @@ typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_VERIFYING_KEY_LEN];
 } lc_sign_ed25519_verifying_key_t;
+
+// An ML-DSA-44 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SIGN_MLDSA44_SIGNING_KEY_LEN];
+} lc_sign_mldsa44_signing_key_t;
+
+// An ML-DSA-44 verifying key. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SIGN_MLDSA44_VERIFYING_KEY_LEN];
+} lc_sign_mldsa44_verifying_key_t;
 
 // An ML-DSA-87 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
 typedef struct {
@@ -3974,6 +3995,91 @@ int32_t lc_sign_ed25519_sign(const lc_sign_ed25519_signing_key_t *key,
 // - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL, a NULL input with a non-zero length, or a
 //   length above `PTRDIFF_MAX`.
 int32_t lc_sign_ed25519_verify(const lc_sign_ed25519_verifying_key_t *key,
+                               const uint8_t *msg,
+                               size_t msg_len,
+                               const uint8_t *sig,
+                               size_t sig_len);
+
+// Generates a new random ML-DSA-44 signing key from the operating system's randomness and
+// writes it to `*key`. Publish `lc_sign_mldsa44_verifying_key` of it, never the signing
+// key.
+//
+// # Safety
+//
+// `key` must be valid for writes of `sizeof(lc_sign_mldsa44_signing_key_t)` bytes. It is
+// written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `*key` is untouched.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
+int32_t lc_sign_mldsa44_generate_key(lc_sign_mldsa44_signing_key_t *key);
+
+// Writes the verifying (public) key of the signing key `key` to `*verifying_key`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_mldsa44_signing_key_t)` bytes.
+// - `verifying_key` must be valid for writes of `sizeof(lc_sign_mldsa44_verifying_key_t)`
+//   bytes; it is written only on success.
+// - Overlap: `verifying_key` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `key` or `verifying_key` is NULL.
+int32_t lc_sign_mldsa44_verifying_key(const lc_sign_mldsa44_signing_key_t *key,
+                                      lc_sign_mldsa44_verifying_key_t *verifying_key);
+
+// Signs `msg` with the signing key `key` using ML-DSA-44 (FIPS 204) and writes the
+// signature, exactly `LC_SIGN_MLDSA44_SIGNATURE_LEN` bytes (R), to `sig`. The signature is
+// hedged with fresh randomness: signing the same message twice gives two different valid
+// signatures. Check it with `lc_sign_mldsa44_verify`.
+//
+// Buffer protocol: on entry `*sig_len` is the capacity of `sig`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*sig_len = R` and `sig` untouched (pass
+// `sig = NULL`, `*sig_len = 0` to ask for R). On success exactly R bytes are written and
+// `*sig_len = R`. On any other failure `sig` is untouched and `*sig_len = 0`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_mldsa44_signing_key_t)` bytes.
+// - `msg` must be NULL with length 0, or valid for reads of `msg_len` bytes.
+// - `sig_len` must be valid for reads and writes of a `size_t`; `sig` must be NULL or
+//   valid for writes of `*sig_len` bytes.
+// - Overlap: `sig` may overlap `msg`, exactly or partially (every input is read before
+//   `sig` is written). `sig_len` must not overlap `key`, `sig` or `msg`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is signed, `sig` is untouched
+//   and `*sig_len = 0`.
+// - `LC_ERROR_REJECTED`: the library could not sign with this key (unreachable for a key
+//   made by this library).
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, `msg` NULL with a
+//   non-zero length, a length above `PTRDIFF_MAX`, or a capacity below R (`*sig_len = R`).
+int32_t lc_sign_mldsa44_sign(const lc_sign_mldsa44_signing_key_t *key,
+                             const uint8_t *msg,
+                             size_t msg_len,
+                             uint8_t *sig,
+                             size_t *sig_len);
+
+// Checks that `sig` is a valid ML-DSA-44 signature of `msg` under the verifying key `key`.
+// Returns `LC_OK` on a valid signature. A signature proves who signed only if `key` is
+// known to belong to the signer.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_mldsa44_verifying_key_t)` bytes.
+// - `msg` and `sig` must each be NULL with length 0, or valid for reads of their length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the signature is not valid for this message and key, has the
+//   wrong length or encoding, or `key` is not a valid verifying key. One opaque error,
+//   whatever the cause.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`.
+int32_t lc_sign_mldsa44_verify(const lc_sign_mldsa44_verifying_key_t *key,
                                const uint8_t *msg,
                                size_t msg_len,
                                const uint8_t *sig,

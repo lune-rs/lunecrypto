@@ -64,7 +64,7 @@ pub use sealed::hpke_xwing::{
     XWingHkdfSha256ChaCha20Poly1305,
 };
 pub use sign::ed25519::Ed25519;
-pub use sign::mldsa::{MlDsa65, MlDsa87};
+pub use sign::mldsa::{MlDsa44, MlDsa65, MlDsa87};
 
 /// The MLS primitive bundle of this backend (D100): the core [`MlsPrimitives`] over this
 /// crate's own types, for MLS cipher suites `0x0001` and `0x0003`.

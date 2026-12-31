@@ -22,6 +22,9 @@ const (
 	KdfMaxOutputLen                 = C.LC_KDF_MAX_OUTPUT_LEN
 	PasswordHashLen                 = C.LC_PASSWORD_HASH_LEN
 	SealedOverhead                  = C.LC_SEALED_OVERHEAD
+	SignMLDSA44SigningKeyLen        = C.LC_SIGN_MLDSA44_SIGNING_KEY_LEN   // gitleaks:allow (a type or constant name, not a key)
+	SignMLDSA44VerifyingKeyLen      = C.LC_SIGN_MLDSA44_VERIFYING_KEY_LEN // gitleaks:allow (a type or constant name, not a key)
+	SignMLDSA44SignatureLen         = C.LC_SIGN_MLDSA44_SIGNATURE_LEN
 	SignMLDSA65SigningKeyLen        = C.LC_SIGN_MLDSA65_SIGNING_KEY_LEN   // gitleaks:allow (a type or constant name, not a key)
 	SignMLDSA65VerifyingKeyLen      = C.LC_SIGN_MLDSA65_VERIFYING_KEY_LEN // gitleaks:allow (a type or constant name, not a key)
 	SignMLDSA65SignatureLen         = C.LC_SIGN_MLDSA65_SIGNATURE_LEN

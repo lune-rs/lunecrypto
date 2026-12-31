@@ -771,6 +771,7 @@ macro_rules! mldsa_tests {
     };
 }
 
+mldsa_tests!(mldsa44_signatures, sign::mldsa44, 1312, 2420);
 mldsa_tests!(mldsa65_signatures, sign::mldsa65, 1952, 3309);
 mldsa_tests!(mldsa87_signatures, sign::mldsa87, 2592, 4627);
 mldsa_tests!(default_signature_is_mldsa65_sized, sign, 1952, 3309);

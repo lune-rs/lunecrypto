@@ -636,7 +636,7 @@ example_ts = "examples/encapsulate-mlkem/ts/main.ts"
 id = "sign"
 title = "Sign data with a key pair (post-quantum default)"
 when = "A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1."
-not_when = "Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87."
+not_when = "Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44."
 rust = [
   "sign::SigningKey",
   "sign::VerifyingKey",
@@ -703,6 +703,52 @@ example_rust = "examples/sign/rust/main.rs"
 example_c = "examples/sign/c/main.c"
 example_go = "examples/sign/go/main.go"
 example_ts = "examples/sign/ts/main.ts"
+
+[[task]]
+id = "sign-mldsa44"
+title = "Sign data with ML-DSA-44"
+when = "A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited."
+not_when = "You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message)."
+rust = [
+  "sign::mldsa44::SigningKey",
+  "sign::mldsa44::VerifyingKey",
+  "sign::mldsa44::generate_key",
+  "sign::mldsa44::verifying_key",
+  "sign::mldsa44::sign",
+  "sign::mldsa44::verify",
+]
+c = [
+  "LC_SIGN_MLDSA44_SIGNATURE_LEN",
+  "LC_SIGN_MLDSA44_SIGNING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_SIGN_MLDSA44_VERIFYING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa44_generate_key",
+  "lc_sign_mldsa44_sign",
+  "lc_sign_mldsa44_signing_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa44_verify",
+  "lc_sign_mldsa44_verifying_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_mldsa44_verifying_key_t",
+]
+go = [
+  "sign/mldsa44.GenerateKey",
+  "sign/mldsa44.Sign",
+  "sign/mldsa44.SigningKey",
+  "sign/mldsa44.SigningKeyFromBytes",
+  "sign/mldsa44.Verify",
+  "sign/mldsa44.VerifyingKey",
+  "sign/mldsa44.VerifyingKeyFromBytes",
+]
+ts = [
+  "MlDsa44SigningKey",  # gitleaks:allow (an API name, not a key)
+  "MlDsa44VerifyingKey",  # gitleaks:allow (an API name, not a key)
+  "signMldsa44GenerateKey",
+  "signMldsa44Sign",
+  "signMldsa44Verify",
+  "signMldsa44VerifyingKey",
+]
+example_rust = "examples/sign-mldsa44/rust/main.rs"
+example_c = "examples/sign-mldsa44/c/main.c"
+example_go = "examples/sign-mldsa44/go/main.go"
+example_ts = "examples/sign-mldsa44/ts/main.ts"
 
 [[task]]
 id = "sign-mldsa87"
@@ -1252,6 +1298,8 @@ rust = [
   "sign::sign_with_rng",
   "sign::mldsa65::generate_key_with_rng",
   "sign::mldsa65::sign_with_rng",
+  "sign::mldsa44::generate_key_with_rng",
+  "sign::mldsa44::sign_with_rng",
   "sign::mldsa87::generate_key_with_rng",
   "sign::mldsa87::sign_with_rng",
   "sign::ed25519::generate_key_with_rng",

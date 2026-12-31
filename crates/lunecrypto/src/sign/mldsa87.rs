@@ -2,7 +2,7 @@
 //!
 //! ML-DSA-87 is the NIST-standardized lattice signature at security category 5. The seed is 32
 //! bytes, the verifying key 2592 bytes and the signature 4627 bytes. It has the same functions
-//! as [`mldsa65`](crate::sign::mldsa65).
+//! as [`mldsa65`](crate::sign::mldsa65). Its COSE algorithm number is -50 (RFC 9964).
 //!
 //! The `ml-dsa` crate it runs on has never been independently audited (see
 //! `docs/guide/security.md`). Signing is hedged (FIPS 204's randomized variant): it draws fresh

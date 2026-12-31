@@ -11,7 +11,7 @@ use core::ptr::{null, null_mut};
 
 use lunecrypto::kem::{mlkem768, mlkem1024, xwing};
 use lunecrypto::mac::hmac_sha256;
-use lunecrypto::sign::{ed25519, mldsa65, mldsa87};
+use lunecrypto::sign::{ed25519, mldsa44, mldsa65, mldsa87};
 use lunecrypto::{Error, aead, hash, kdf, kem, kex, mac, password, sealed, sign};
 
 use super::aead::*;
@@ -1433,6 +1433,12 @@ fn step_4_length_constants_match_the_facade() -> Result<(), Error> {
         LC_SIGN_ED25519_SIGNATURE_LEN
     );
     sign_lens!(
+        mldsa44,
+        LC_SIGN_MLDSA44_SIGNING_KEY_LEN,
+        LC_SIGN_MLDSA44_VERIFYING_KEY_LEN,
+        LC_SIGN_MLDSA44_SIGNATURE_LEN
+    );
+    sign_lens!(
         mldsa65,
         LC_SIGN_MLDSA65_SIGNING_KEY_LEN,
         LC_SIGN_MLDSA65_VERIFYING_KEY_LEN,
@@ -1532,6 +1538,7 @@ fn step_4_struct_layouts_are_byte_arrays() {
         lc_mac_tag_t => 32, lc_mac_hmac_sha256_tag_t => 32, lc_kdf_hkdf_sha256_prk_t => 32,
         lc_sign_signing_key_t => 32, lc_sign_verifying_key_t => 1952,
         lc_sign_ed25519_signing_key_t => 32, lc_sign_ed25519_verifying_key_t => 32,
+        lc_sign_mldsa44_signing_key_t => 32, lc_sign_mldsa44_verifying_key_t => 1312,
         lc_sign_mldsa65_signing_key_t => 32, lc_sign_mldsa65_verifying_key_t => 1952,
         lc_sign_mldsa87_signing_key_t => 32, lc_sign_mldsa87_verifying_key_t => 2592,
         lc_kem_mlkem768_decapsulation_key_t => 64, lc_kem_mlkem768_encapsulation_key_t => 1184,
@@ -2433,6 +2440,20 @@ sign_family!(
     LC_SIGN_ED25519_VERIFYING_KEY_LEN,
     LC_SIGN_ED25519_SIGNATURE_LEN,
     true
+);
+sign_family!(
+    sign_mldsa44_family,
+    mldsa44,
+    lc_sign_mldsa44_generate_key,
+    lc_sign_mldsa44_verifying_key,
+    lc_sign_mldsa44_sign,
+    lc_sign_mldsa44_verify,
+    lc_sign_mldsa44_signing_key_t,
+    lc_sign_mldsa44_verifying_key_t,
+    LC_SIGN_MLDSA44_SIGNING_KEY_LEN,
+    LC_SIGN_MLDSA44_VERIFYING_KEY_LEN,
+    LC_SIGN_MLDSA44_SIGNATURE_LEN,
+    false
 );
 sign_family!(
     sign_mldsa65_family,

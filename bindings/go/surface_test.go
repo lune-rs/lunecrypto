@@ -29,6 +29,7 @@ import (
 	"lunecrypto/go/session"
 	"lunecrypto/go/sign"
 	"lunecrypto/go/sign/ed25519"
+	"lunecrypto/go/sign/mldsa44"
 	"lunecrypto/go/sign/mldsa65"
 	"lunecrypto/go/sign/mldsa87"
 )
@@ -134,6 +135,12 @@ var surface = map[string]any{
 	"sign::mldsa65::verifying_key":          (*mldsa65.SigningKey).VerifyingKey,
 	"sign::mldsa65::sign":                   mldsa65.Sign,
 	"sign::mldsa65::verify":                 mldsa65.Verify,
+	"sign::mldsa44::SigningKey":             (*mldsa44.SigningKey)(nil),
+	"sign::mldsa44::VerifyingKey":           (*mldsa44.VerifyingKey)(nil),
+	"sign::mldsa44::generate_key":           mldsa44.GenerateKey,
+	"sign::mldsa44::verifying_key":          (*mldsa44.SigningKey).VerifyingKey,
+	"sign::mldsa44::sign":                   mldsa44.Sign,
+	"sign::mldsa44::verify":                 mldsa44.Verify,
 	"sign::mldsa87::SigningKey":             (*mldsa87.SigningKey)(nil),
 	"sign::mldsa87::VerifyingKey":           (*mldsa87.VerifyingKey)(nil),
 	"sign::mldsa87::generate_key":           mldsa87.GenerateKey,

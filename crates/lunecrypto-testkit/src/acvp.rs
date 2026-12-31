@@ -706,10 +706,9 @@ pub fn run_mlkem_encap_decap_acvp<K: Kem>(
 // ---- ML-DSA (FIPS 204) -----------------------------------------------------------------
 //
 // `ML-DSA-keyGen-FIPS204`, `ML-DSA-sigGen-FIPS204` and `ML-DSA-sigVer-FIPS204`, with groups
-// for ML-DSA-44, -65 and -87. A runner takes one parameter set. The groups of ML-DSA-44 (not
-// offered) and of the other offered set are counted, and so are the HashML-DSA (`preHash`)
-// groups: lunecrypto offers the pure signature only. Every group is accounted for, and the
-// totals are checked against the file.
+// for ML-DSA-44, -65 and -87. A runner takes one parameter set. The groups of the other sets
+// are counted, and so are the HashML-DSA (`preHash`) groups: lunecrypto offers the pure
+// signature only. Every group is accounted for, and the totals are checked against the file.
 
 /// How the cases of an ML-DSA ACVP file split for one parameter set.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -718,9 +717,10 @@ pub struct MlDsaAcvpScope {
     pub in_set: usize,
     /// HashML-DSA (`preHash`) cases of the requested set: not offered, counted.
     pub prehash_counted: usize,
-    /// Cases of ML-DSA-44, which lunecrypto does not offer: counted, not run.
+    /// Cases of ML-DSA-44 when ML-DSA-65 or -87 is requested: counted here, run by the
+    /// ML-DSA-44 tests. Zero when ML-DSA-44 is requested.
     pub out_of_scope: usize,
-    /// Cases of the other offered parameter set: run by that set's own test.
+    /// Cases of the other parameter sets (ML-DSA-65 or -87): run by those sets' own tests.
     pub other_set: usize,
 }
 

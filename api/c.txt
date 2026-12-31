@@ -66,6 +66,9 @@
 #define LC_SIGN_ED25519_SIGNATURE_LEN 64
 #define LC_SIGN_ED25519_SIGNING_KEY_LEN 32 // gitleaks:allow (an API name or signature, not a secret)
 #define LC_SIGN_ED25519_VERIFYING_KEY_LEN 32 // gitleaks:allow (an API name or signature, not a secret)
+#define LC_SIGN_MLDSA44_SIGNATURE_LEN 2420
+#define LC_SIGN_MLDSA44_SIGNING_KEY_LEN 32 // gitleaks:allow (an API name or signature, not a secret)
+#define LC_SIGN_MLDSA44_VERIFYING_KEY_LEN 1312 // gitleaks:allow (an API name or signature, not a secret)
 #define LC_SIGN_MLDSA65_SIGNATURE_LEN 3309
 #define LC_SIGN_MLDSA65_SIGNING_KEY_LEN 32 // gitleaks:allow (an API name or signature, not a secret)
 #define LC_SIGN_MLDSA65_VERIFYING_KEY_LEN 1952 // gitleaks:allow (an API name or signature, not a secret)
@@ -225,6 +228,10 @@ int32_t lc_sign_ed25519_sign(const lc_sign_ed25519_signing_key_t *key, const uin
 int32_t lc_sign_ed25519_verify(const lc_sign_ed25519_verifying_key_t *key, const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_sign_ed25519_verifying_key(const lc_sign_ed25519_signing_key_t *key, lc_sign_ed25519_verifying_key_t *verifying_key) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_sign_generate_key(lc_sign_signing_key_t *key) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_sign_mldsa44_generate_key(lc_sign_mldsa44_signing_key_t *key) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_sign_mldsa44_sign(const lc_sign_mldsa44_signing_key_t *key, const uint8_t *msg, size_t msg_len, uint8_t *sig, size_t *sig_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_sign_mldsa44_verify(const lc_sign_mldsa44_verifying_key_t *key, const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_sign_mldsa44_verifying_key(const lc_sign_mldsa44_signing_key_t *key, lc_sign_mldsa44_verifying_key_t *verifying_key) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_sign_mldsa65_generate_key(lc_sign_mldsa65_signing_key_t *key) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_sign_mldsa65_sign(const lc_sign_mldsa65_signing_key_t *key, const uint8_t *msg, size_t msg_len, uint8_t *sig, size_t *sig_len) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_sign_mldsa65_verify(const lc_sign_mldsa65_verifying_key_t *key, const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) // gitleaks:allow (an API name or signature, not a secret)
@@ -291,6 +298,8 @@ typedef struct lc_session_identity_key_t {uint8_t bytes[LC_SESSION_IDENTITY_KEY_
 typedef struct lc_session_t lc_session_t
 typedef struct lc_sign_ed25519_signing_key_t {uint8_t bytes[LC_SIGN_ED25519_SIGNING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_sign_ed25519_verifying_key_t {uint8_t bytes[LC_SIGN_ED25519_VERIFYING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
+typedef struct lc_sign_mldsa44_signing_key_t {uint8_t bytes[LC_SIGN_MLDSA44_SIGNING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
+typedef struct lc_sign_mldsa44_verifying_key_t {uint8_t bytes[LC_SIGN_MLDSA44_VERIFYING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_sign_mldsa65_signing_key_t {uint8_t bytes[LC_SIGN_MLDSA65_SIGNING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_sign_mldsa65_verifying_key_t {uint8_t bytes[LC_SIGN_MLDSA65_VERIFYING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_sign_mldsa87_signing_key_t {uint8_t bytes[LC_SIGN_MLDSA87_SIGNING_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
