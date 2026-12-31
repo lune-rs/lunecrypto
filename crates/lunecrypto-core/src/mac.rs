@@ -291,3 +291,329 @@ impl MacKey for HmacSha256Key {
         self.0.expose_secret()
     }
 }
+
+/// An HMAC-SHA-512 key: any length of at least one byte; [`HmacSha512Key::generate`]
+/// makes 64.
+///
+/// # Security
+///
+/// Key material: zeroized on drop, `Debug` is redacted, no `Clone`, `Copy` or
+/// `Display`, constant-time equality.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::mac::hmac_sha512::Key;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = Key::try_from_slice(b"any length of at least one byte")?;
+/// assert_eq!(format!("{key:?}"), "HmacSha512Key([redacted])");
+/// # Ok(())
+/// # }
+/// ```
+pub struct HmacSha512Key(SecretVec);
+
+impl HmacSha512Key {
+    /// Length in bytes of a generated key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha512::Key;
+    ///
+    /// assert_eq!(Key::GENERATED_LEN, 64);
+    /// ```
+    pub const GENERATED_LEN: usize = 64;
+
+    /// Wraps a 64-byte key.
+    ///
+    /// # Security
+    ///
+    /// The array is copied in; the caller's copy is not zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha512::Key;
+    ///
+    /// assert_eq!(Key::from_bytes([1u8; 64]).expose_secret().len(), 64);
+    /// ```
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 64]) -> Self {
+        Self(SecretVec::from_slice(&bytes))
+    }
+
+    /// Copies key bytes of any non-zero length from a slice. A key longer than the
+    /// 128-byte block is hashed by HMAC (RFC 2104), never refused.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] if the slice is empty.
+    ///
+    /// # Security
+    ///
+    /// The source slice is not zeroized; that stays the caller's job.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Error;
+    /// use lunecrypto::mac::hmac_sha512::Key;
+    ///
+    /// assert!(Key::try_from_slice(b"k").is_ok());
+    /// assert_eq!(Key::try_from_slice(b"").map(|_| ()), Err(Error::Rejected));
+    /// ```
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.is_empty() {
+            return Err(Error::Rejected);
+        }
+        Ok(Self(SecretVec::from_slice(bytes)))
+    }
+
+    /// Generates a fresh 64-byte key from `rng`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rng`] if `rng` failed, whatever error it returned.
+    ///
+    /// # Security
+    ///
+    /// The key is only as good as `rng`; use the backend's `OsRng` outside tests.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha512::Key;
+    /// use lunecrypto::rng::OsRng;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = Key::generate(&mut OsRng)?;
+    /// assert_eq!(key.expose_secret().len(), 64);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
+        let mut key = SecretVec::zeroed(Self::GENERATED_LEN);
+        rng.try_fill_bytes(key.expose_secret_mut())
+            .map_err(|_| Error::Rng)?;
+        Ok(Self(key))
+    }
+
+    /// The raw key bytes.
+    ///
+    /// # Security
+    ///
+    /// Exports the raw key. Do not log it or store it unprotected.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::hmac_sha512::Key;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = Key::try_from_slice(b"key")?;
+    /// assert_eq!(key.expose_secret(), b"key");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
+
+impl fmt::Debug for HmacSha512Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("HmacSha512Key").field(&self.0).finish()
+    }
+}
+
+impl PartialEq for HmacSha512Key {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.0.expose_secret().ct_eq(other.0.expose_secret()))
+    }
+}
+
+impl Eq for HmacSha512Key {}
+
+// The inner `SecretVec` zeroizes on drop.
+impl zeroize::ZeroizeOnDrop for HmacSha512Key {}
+
+impl sealed::Sealed for HmacSha512Key {}
+
+impl MacKey for HmacSha512Key {
+    const TAG_LEN: usize = 64;
+
+    fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// A legacy HMAC-SHA-1 key: any length of at least one byte;
+/// [`LegacyHmacSha1Key::generate`] makes 20.
+///
+/// # Security
+///
+/// Key material: zeroized on drop, `Debug` is redacted, no `Clone`, `Copy` or
+/// `Display`, constant-time equality.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::mac::legacy_hmac_sha1::Key;
+///
+/// # fn main() -> Result<(), lunecrypto::Error> {
+/// let key = Key::try_from_slice(b"any length of at least one byte")?;
+/// assert_eq!(format!("{key:?}"), "LegacyHmacSha1Key([redacted])");
+/// # Ok(())
+/// # }
+/// ```
+pub struct LegacyHmacSha1Key(SecretVec);
+
+impl LegacyHmacSha1Key {
+    /// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+    ///
+    /// Length in bytes of a generated key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::legacy_hmac_sha1::Key;
+    ///
+    /// assert_eq!(Key::GENERATED_LEN, 20);
+    /// ```
+    pub const GENERATED_LEN: usize = 20;
+
+    /// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+    ///
+    /// Wraps a 20-byte key.
+    ///
+    /// # Security
+    ///
+    /// The array is copied in; the caller's copy is not zeroized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::legacy_hmac_sha1::Key;
+    ///
+    /// assert_eq!(Key::from_bytes([1u8; 20]).expose_secret().len(), 20);
+    /// ```
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 20]) -> Self {
+        Self(SecretVec::from_slice(&bytes))
+    }
+
+    /// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+    ///
+    /// Copies key bytes of any non-zero length from a slice. A key longer than the 64-byte
+    /// block is hashed by HMAC (RFC 2104), never refused.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] if the slice is empty.
+    ///
+    /// # Security
+    ///
+    /// The source slice is not zeroized; that stays the caller's job.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::Error;
+    /// use lunecrypto::mac::legacy_hmac_sha1::Key;
+    ///
+    /// assert!(Key::try_from_slice(b"k").is_ok());
+    /// assert_eq!(Key::try_from_slice(b"").map(|_| ()), Err(Error::Rejected));
+    /// ```
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.is_empty() {
+            return Err(Error::Rejected);
+        }
+        Ok(Self(SecretVec::from_slice(bytes)))
+    }
+
+    /// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+    ///
+    /// Generates a fresh 20-byte key from `rng`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rng`] if `rng` failed, whatever error it returned.
+    ///
+    /// # Security
+    ///
+    /// The key is only as good as `rng`; use the backend's `OsRng` outside tests.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::legacy_hmac_sha1::Key;
+    /// use lunecrypto::rng::OsRng;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = Key::generate(&mut OsRng)?;
+    /// assert_eq!(key.expose_secret().len(), 20);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn generate(rng: &mut dyn Rng) -> Result<Self, Error> {
+        let mut key = SecretVec::zeroed(Self::GENERATED_LEN);
+        rng.try_fill_bytes(key.expose_secret_mut())
+            .map_err(|_| Error::Rng)?;
+        Ok(Self(key))
+    }
+
+    /// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+    ///
+    /// The raw key bytes.
+    ///
+    /// # Security
+    ///
+    /// Exports the raw key. Do not log it or store it unprotected.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lunecrypto::mac::legacy_hmac_sha1::Key;
+    ///
+    /// # fn main() -> Result<(), lunecrypto::Error> {
+    /// let key = Key::try_from_slice(b"key")?;
+    /// assert_eq!(key.expose_secret(), b"key");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
+
+impl fmt::Debug for LegacyHmacSha1Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("LegacyHmacSha1Key").field(&self.0).finish()
+    }
+}
+
+impl PartialEq for LegacyHmacSha1Key {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.0.expose_secret().ct_eq(other.0.expose_secret()))
+    }
+}
+
+impl Eq for LegacyHmacSha1Key {}
+
+// The inner `SecretVec` zeroizes on drop.
+impl zeroize::ZeroizeOnDrop for LegacyHmacSha1Key {}
+
+impl sealed::Sealed for LegacyHmacSha1Key {}
+
+impl MacKey for LegacyHmacSha1Key {
+    const TAG_LEN: usize = 20;
+
+    fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}

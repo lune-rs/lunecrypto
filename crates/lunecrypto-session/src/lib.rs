@@ -8,7 +8,9 @@
 //! `session`).
 //!
 //! The PQXDH composition is lunecrypto's own (the D12 exception) and is unaudited. It is
-//! not post-quantum authenticated: identities are Ed25519 and X25519 (PQXDH §4.8).
+//! not post-quantum authenticated: identities are Ed25519 and X25519 (PQXDH §4.8). NIST
+//! deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+//! the replacement, which session identities do not offer.
 //!
 //! Message bytes are not canonical: vodozemac 0.11.2 checks the Olm MAC over the fields it
 //! re-encodes, not over the received bytes, so an inserted unknown field still decrypts (no

@@ -37,16 +37,18 @@ and uses it correctly.
 > ships static C libraries and the JavaScript package; nothing is on crates.io, the Go proxy or npm.
 > Several of the wrapped crates have **no independent audit**, and the session, MLS and pairing
 > layers add unaudited glue. [The security page](docs/guide/security.md) lists every dependency
-> and its audit status, with sources. Read it before you rely on this library.
+> and its audit status, with sources. Read it before you rely on this library. NIST deprecated
+> the curves P-256 and Ed25519 on 2026-12-30 and disallows new signatures with them after 2027;
+> ML-DSA is the replacement. The page says what that touches.
 
 ## 📦 What's inside
 
 | Task | Default | When a protocol names something else |
 | --- | --- | --- |
 | 🔒 **Encrypt data** (`aead`) | XChaCha20-Poly1305, random nonces, a versioned box | AES-256-GCM |
-| 🧾 **Hash** (`hash`) and **authenticate** (`mac`) | SHA-256, HMAC-SHA-256 | SHA-512, SHA3-256, BLAKE3 |
+| 🧾 **Hash** (`hash`) and **authenticate** (`mac`) | SHA-256, HMAC-SHA-256 | SHA-512, SHA3-256, BLAKE3; HMAC-SHA-512, and HMAC-SHA-1 for one-time codes only (both newer than v1.0.0) |
 | 🔑 **Derive keys** (`kdf`) and **store passwords** (`password`) | HKDF-SHA-256, Argon2id (PHC string) | |
-| ✍️ **Sign** (`sign`) | ML-DSA-65 (post-quantum) | ML-DSA-87, Ed25519 |
+| ✍️ **Sign** (`sign`) | ML-DSA-65 (post-quantum) | ML-DSA-87, Ed25519; ML-DSA-44, and ES256 for compatibility only (both newer than v1.0.0) |
 | 🧬 **Send a shared secret** (`kem`) | X-Wing (X25519 + ML-KEM-768 hybrid) | ML-KEM-768, ML-KEM-1024 |
 | 📨 **Encrypt to a public key** (`sealed`) | HPKE (RFC 9180) with X-Wing, in a versioned box | |
 | 🤝 **Agree a key** (`kex`) | HPKE secret export with X-Wing and a caller context | raw X25519 |
@@ -59,12 +61,13 @@ and uses it correctly.
 - 🛡️ **Misuse-resistant by construction.** No caller-chosen nonces, typed keys, one default per
   task and no algorithm menu. Every decryption or verification failure is the same opaque
   `Error::Rejected`. Nothing tells a padding failure from a bad tag.
-- ⚛️ **Post-quantum by default.** Signatures, key encapsulation, sealed boxes and key agreement
-  resist a future quantum computer. Key encapsulation, sealed boxes and `kex` are hybrids, so a
-  classical primitive has to break too; `pairing` is ML-KEM-1024 alone, with the shared secret
-  mixed into the keys. 1:1 sessions are post-quantum for the key agreement only: their identities,
-  signatures and the ratchet after the first message are classical. MLS groups use classical
-  suites. The security page says why.
+- ⚛️ **Post-quantum by default.** The default signatures, key encapsulation, sealed boxes and key
+  agreement are designed to resist a future quantum computer. Key encapsulation, sealed boxes and
+  `kex` are hybrids, so a classical primitive has to break too; `pairing` is ML-KEM-1024 alone,
+  with the shared secret mixed into the keys. 1:1 sessions are post-quantum for the key agreement
+  only: their identities, signatures and the ratchet after the first message are classical. MLS
+  groups use classical suites and have no post-quantum protection. Ed25519 and ES256 are classical
+  too. The security page says why.
 - 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
   hpke, vodozemac, openmls). Our own compositions are the PQXDH key agreement in
   `lunecrypto-session` and the key splitting and confirmation tags of `pairing` (both scoped
@@ -74,7 +77,8 @@ and uses it correctly.
 - 🙈 **Secrets stay secret.** Keys and plaintexts zeroize on drop inside the library, print as
   `[redacted]` and are compared in constant time. What a binding hands back is yours to wipe
   (`lc_wipe`, `lunecrypto.Wipe`, `fill(0)`), and Go and JS cannot wipe the copies their runtimes
-  made.
+  made. Stack copies are not all wiped, and the ES256 crates leave nonce material in memory after
+  signing.
 - 🧪 **Proven against upstream vectors.** Wycheproof, NIST ACVP, RFC and draft vectors are
   vendored unmodified, and every trait has a contract suite that every backend and binding must
   pass. Wire formats have frozen golden files. Independent references in Python and Go reproduce
@@ -145,14 +149,15 @@ lc_aead_key_t key;                           /* C: bindings/c/include/lunecrypto
 int32_t rc = lc_aead_generate_key(&key);     /* 0 = ok, else the Error code */
 ```
 
-[`examples/`](examples/) has a complete, runnable program for each of the 23 tasks in Rust, C, Go
+[`examples/`](examples/) has a complete, runnable program for each of the 27 tasks in Rust, C, Go
 and TypeScript (injecting randomness for tests is Rust only), and the gate runs every one.
 
 ## 📥 Get it
 
 The [v1.0.0 release](https://github.com/lune-rs/lunecrypto/releases/tag/v1.0.0) is built from the
 tag by [the release workflow](.github/workflows/release.yml); its notes say how to use each file.
-`pairing` is newer than v1.0.0 and is in no release yet: build it from `main`.
+`pairing`, ML-DSA-44, ES256, HMAC-SHA-512 and HMAC-SHA-1 are newer than v1.0.0 and in no release
+yet: build them from `main`.
 
 - **C:** a **static** library and `include/lunecrypto.h` for Linux x86_64 and aarch64 (glibc), macOS
   on Apple silicon and Windows x86_64 (MSVC). `LINK.txt` in each archive lists the extra libraries

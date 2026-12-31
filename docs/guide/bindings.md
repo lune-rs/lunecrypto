@@ -200,22 +200,28 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 | constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
-and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
-module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
-it, as in Rust.
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and
+`mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and `kdf/hkdfsha256`, `password` and
+`password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`, `kem` and
+`kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The
+package of a module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a
+package below it, as in Rust.
 
 Typed keys are the binding's form of hard rule 7: in Go and TypeScript a 32-byte AEAD key and an
 HMAC key are different types, so one cannot be passed for the other, and in C every fixed-size
 key, digest, tag and shared secret is its own struct type. **The one exception is the C HMAC
-key**: its length is chosen by the caller (any length of at least one byte), so
-`lc_mac_generate_key`, `lc_mac_compute` and `lc_mac_verify` take it as a byte input
-`(key, key_len)` and the C compiler does not stop you from passing an AEAD key's `bytes` as a MAC
-key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
+keys**: their length is chosen by the caller (any length of at least one byte), so the
+`lc_mac_*` functions (HMAC-SHA-256, `lc_mac_hmac_sha512_*` and `lc_mac_legacy_hmac_sha1_*`
+included) take a key as a byte input `(key, key_len)` and the C compiler does not stop you from
+passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from
+every other key yourself (one buffer per purpose, named for it).
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
+The ES256 key types are an exception (compatibility only: NIST deprecated P-256 on 2026-12-30):
+not every byte string is a P-256 key, so Go and TypeScript check the bytes when the key is built
+and refuse with `Rejected`, and in C you check a struct you filled yourself with
+`lc_sign_ecdsa_p256_signing_key_check` or `lc_sign_ecdsa_p256_verifying_key_check`.
 
 ## C: the buffer protocol
 
@@ -448,6 +454,12 @@ its secrets on the heap, so consuming or freeing it wipes them there, also in a 
 copy the compiler made on the stack while a call ran (a value passed by value, or one not yet moved
 to the heap) is not wiped.
 
+An ES256 signing key in Rust and in the JavaScript class `EcdsaP256SigningKey` is kept in one heap
+block that is wiped on drop or `free()`, also in a release build. Copies on the stack, including
+the ones the `p256` and `ecdsa` crates make while signing, are not wiped, and those crates leave
+nonce material in memory after signing (see [Security](security.md)). The C struct is yours to
+`lc_wipe` and the Go key is yours to `Wipe()`, with the limits of the table above.
+
 None of the three can wipe what a language runtime has copied. If an attacker who can read process
 memory is in your threat model, keep secrets out of the Go and JavaScript heaps as far as you can
 (derive them in one call, use them at once, wipe) and prefer the C binding for the key-handling
@@ -460,8 +472,13 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run four vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `pairing_cross_language_v1.txt` (pairing), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
-from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
-refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of all four. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run five vector files,
+`crates/lunecrypto-testkit/goldens/cross_language_v1.txt` (the primitives),
+`pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
+HMAC-SHA-512 and legacy HMAC-SHA-1, from the Go standard library reference and the library),
+`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded
+fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
+refused key packages and messages, and a three-member round trip that asserts behaviour), produced
+by the library itself: the Rust, C, Go and JavaScript runners each check that they ran every line
+of all five. (The browser test runs the primitives, pairing and signature and MAC files.)
+`cargo xtask examples` builds and runs every task's example in all four languages.

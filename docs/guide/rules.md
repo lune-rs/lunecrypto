@@ -64,11 +64,24 @@ cover the rest.
   `EncapsulationKey` and an X25519 `PublicKey`.
 - **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
   signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
-  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Pick
-  `sign::ed25519` (64-byte signatures, 32-byte keys) when size matters (tokens, QR codes,
-  constrained links), when a verifier you do not control accepts only Ed25519, or when an audited
-  classical implementation is required; it is not post-quantum. Use `sign::mldsa87` when a
-  protocol names security category 5. There is no hybrid signature in this release.
+  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Prefer
+  ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30
+  and disallows new signatures with them after 2027; ML-DSA is the replacement. Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
+  matters (tokens, QR codes, constrained links), a verifier you do not control accepts only
+  Ed25519, or an audited classical implementation is required; it is not post-quantum. Use
+  `sign::mldsa44` when a protocol names ML-DSA-44 and `sign::mldsa87` when a protocol names
+  security category 5. There is no hybrid signature in this release.
+- **Use ES256 (`sign::ecdsa_p256`) only when the other side does not accept ML-DSA.** It is there
+  for compatibility: its crates are not audited, nonce material stays in memory after signing and
+  constant-time behaviour is not proven (see [security](security.md)).
+- **Use `mac::legacy_hmac_sha1` only for one-time codes** (HOTP, TOTP). Everything else starts from
+  `mac::compute`. The application truncates the tag to a code, compares codes in constant time,
+  limits attempts and refuses a code that was already used.
+- **Know what sessions and groups rest on.** Session identities are Ed25519, and MLS groups use
+  X25519 and Ed25519 and have no post-quantum protection at all. NIST's deprecation of
+  2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits) and
+  disallows new Ed25519 signatures after 2027. ML-DSA is the replacement, but neither offers an
+  ML-DSA identity. See [security](security.md).
 - **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
   nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
   (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
@@ -133,6 +146,28 @@ cover the rest.
 - **In TypeScript, `await init()` once, `free()` every key object and `fill(0)` every secret
   copy.** Do it in a `finally`, so a thrown `LunecryptoError` does not skip it. A key class keeps its
   key in wasm memory until `free()`; a `Uint8Array` you receive is a copy in the JavaScript heap.
+
+## Passkeys
+
+What goes with each COSE algorithm number, for a `WebAuthn` passkey (authenticator or relying
+party):
+
+| COSE | Algorithm | Module | Public key | Signature |
+|---|---|---|---|---|
+| -7 | ES256, only when ML-DSA is not offered | `sign::ecdsa_p256` | `x` and `y` of the verifying key, 32 bytes each, curve P-256 (`crv` 1), never compressed | ASN.1 DER (at most 72 bytes) |
+| -48 | ML-DSA-44 | `sign::mldsa44` | 1312 raw bytes | 2420 raw bytes |
+| -49 | ML-DSA-65 | `sign` (`sign::mldsa65`) | 1952 raw bytes | 3309 raw bytes |
+
+- **Refuse an algorithm number you did not offer or do not know.** Never guess an algorithm from
+  the key or signature length.
+- **Sign and verify the bytes the protocol defines** (for an assertion, `authData` followed by the
+  SHA-256 of `clientDataJSON`). Pass the bytes themselves: ES256 hashes them itself, and ML-DSA
+  signs them with the empty context.
+- **The encodings differ.** A `WebAuthn` ES256 signature is DER, and lunecrypto offers no raw
+  `r || s` form; ML-DSA signatures and keys are the raw FIPS 204 byte strings.
+- **The protocol's checks are the application's.** lunecrypto checks a signature and nothing else:
+  the challenge, the origin, the relying-party id hash, user presence and user verification, and
+  the signature counter are yours.
 
 ## Pairing
 
@@ -204,7 +239,11 @@ the application's job; [security](security.md) says why.
   that names the purpose.
 - **Never assume a signature or a key from the wire is valid because it parsed.** Key types check
   only length when built; the real check happens in `verify`, `encapsulate` and `diffie_hellman`
-  and fails with `Rejected`. Never skip those calls.
+  and fails with `Rejected`. Never skip those calls. (The ES256 key types check the bytes when
+  built, which still says nothing about who holds the key.)
+- **Never use a signature as an identifier, a key, a nonce or a replay marker.** ML-DSA signs with
+  fresh randomness and ES256 accepts both forms of `s`, so one message has many valid
+  signatures.
 - **Never use the box as a key commitment.** A box is not key-committing: one box can be crafted to
   open under two keys. Where the key itself must be bound to the data, add a separate commitment.
 - **Never use a hash or a MAC to protect a password, and never derive a key from a password with
@@ -236,7 +275,9 @@ the application's job; [security](security.md) says why.
 - **Never compare MLS bytes, and never read an MLS message as an identifier.** Key packages,
   commits, Welcomes, messages and envelopes depend on the clock and, on native targets, on thread
   scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
-  fingerprints), not bytes. MLS here is X25519 and Ed25519 and is not post-quantum.
+  fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30
+  (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not
+  offer), and has no post-quantum protection.
 - **Never discard a staged commit the delivery service ordered.** A member that discards a commit
   the others merged falls out of step and can rejoin only through a new Welcome. A removed member
   keeps everything it already had: removal protects later epochs only.

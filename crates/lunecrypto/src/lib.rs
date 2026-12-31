@@ -31,7 +31,9 @@
 //! bytes, against 64 and 32 for Ed25519. Pick [`sign::ed25519`] instead when size matters
 //! (tokens, QR codes, constrained links), when a verifier you do not control accepts only
 //! Ed25519 (interop, existing protocols, classical-only verifiers), or when an audited
-//! classical implementation is required. There is no hybrid signature in this version.
+//! classical implementation is required. NIST deprecated Ed25519 on 2026-12-30 and disallows
+//! new signatures with it after 2027; ML-DSA is the replacement. There is no hybrid signature
+//! in this version.
 //!
 //! # When to use
 //!

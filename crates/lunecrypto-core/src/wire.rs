@@ -92,7 +92,9 @@ impl SuiteId {
     /// two-key identities (Ed25519 signing key and X25519 key), an XChaCha20-Poly1305 box for
     /// the initial message, and the Olm v1 Double Ratchet of vodozemac 0.11.2 for the
     /// messages after it. Every session object (bundle, initial message, normal message,
-    /// session and account envelope) names it in its header.
+    /// session and account envelope) names it in its header. NIST deprecated Ed25519 on
+    /// 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
+    /// which session identities do not offer.
     ///
     /// # Examples
     ///

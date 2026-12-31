@@ -4,10 +4,11 @@
 //
 //	lunecrypto/go/aead      authenticated encryption (aead/xchacha20poly1305, aead/aes256gcm)
 //	lunecrypto/go/hash      hashing (hash/sha256, hash/sha512, hash/sha3256, hash/blake3)
-//	lunecrypto/go/mac       message authentication (mac/hmacsha256)
+//	lunecrypto/go/mac       message authentication (mac/hmacsha256, mac/hmacsha512, mac/legacyhmacsha1)
 //	lunecrypto/go/kdf       key derivation (kdf/hkdfsha256)
 //	lunecrypto/go/password  password hashing (password/argon2id)
-//	lunecrypto/go/sign      signatures (sign/mldsa65, sign/mldsa87, sign/ed25519)
+//	lunecrypto/go/sign      signatures (sign/mldsa44, sign/mldsa65, sign/mldsa87, sign/ed25519,
+//	                        and sign/ecdsap256 (ES256) for compatibility only)
 //	lunecrypto/go/kem       key encapsulation (kem/xwing, kem/mlkem768, kem/mlkem1024)
 //	lunecrypto/go/kex       key exchange (kex/x25519)
 //	lunecrypto/go/sealed    sealed boxes (encrypt to a public key)

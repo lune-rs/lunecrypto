@@ -215,6 +215,46 @@ public_impls!(lc_mac_hmac_sha256_tag_t);
 /// The default MAC's tag, written by `lc_mac_compute`: HMAC-SHA-256.
 pub type lc_mac_tag_t = lc_mac_hmac_sha256_tag_t;
 
+/// Length in bytes of an HMAC-SHA-512 key made by `lc_mac_hmac_sha512_generate_key`.
+/// Keys you bring may have any length of at least one byte.
+pub const LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN: usize = 64;
+
+/// Length in bytes of an HMAC-SHA-512 tag.
+pub const LC_MAC_HMAC_SHA512_TAG_LEN: usize = 64;
+
+/// An HMAC-SHA-512 tag (64 bytes). Compare tags only with `lc_mac_hmac_sha512_verify`,
+/// never with `memcmp`. Public.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct lc_mac_hmac_sha512_tag_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_MAC_HMAC_SHA512_TAG_LEN],
+}
+public_impls!(lc_mac_hmac_sha512_tag_t);
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// Length in bytes of an HMAC-SHA-1 key made by `lc_mac_legacy_hmac_sha1_generate_key`.
+/// Keys you bring may have any length of at least one byte.
+pub const LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN: usize = 20;
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// Length in bytes of an HMAC-SHA-1 tag.
+pub const LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN: usize = 20;
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// An HMAC-SHA-1 tag (20 bytes). Compare tags only with `lc_mac_legacy_hmac_sha1_verify`,
+/// never with `memcmp`. Public.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct lc_mac_legacy_hmac_sha1_tag_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN],
+}
+public_impls!(lc_mac_legacy_hmac_sha1_tag_t);
+
 // ---- kdf ----
 
 /// Length in bytes of an HKDF-SHA-256 pseudorandom key.
@@ -245,6 +285,15 @@ pub const LC_SIGN_ED25519_VERIFYING_KEY_LEN: usize = 32;
 /// Length in bytes of an Ed25519 signature.
 pub const LC_SIGN_ED25519_SIGNATURE_LEN: usize = 64;
 
+/// Length in bytes of an ML-DSA-44 signing (secret) key, its 32-byte seed.
+pub const LC_SIGN_MLDSA44_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an ML-DSA-44 verifying (public) key.
+pub const LC_SIGN_MLDSA44_VERIFYING_KEY_LEN: usize = 1312;
+
+/// Length in bytes of an ML-DSA-44 signature.
+pub const LC_SIGN_MLDSA44_SIGNATURE_LEN: usize = 2420;
+
 /// Length in bytes of an ML-DSA-65 signing (secret) key, its 32-byte seed.
 pub const LC_SIGN_MLDSA65_SIGNING_KEY_LEN: usize = 32;
 
@@ -272,7 +321,9 @@ pub const LC_SIGN_VERIFYING_KEY_LEN: usize = LC_SIGN_MLDSA65_VERIFYING_KEY_LEN;
 /// Length in bytes of a default (ML-DSA-65) signature.
 pub const LC_SIGN_SIGNATURE_LEN: usize = LC_SIGN_MLDSA65_SIGNATURE_LEN;
 
-/// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+/// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`. NIST
+/// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+/// the replacement.
 #[repr(C)]
 pub struct lc_sign_ed25519_signing_key_t {
     /// The raw bytes.
@@ -280,7 +331,8 @@ pub struct lc_sign_ed25519_signing_key_t {
 }
 secret_impls!(lc_sign_ed25519_signing_key_t);
 
-/// An Ed25519 verifying key. Public.
+/// An Ed25519 verifying key. Public. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+/// signatures with it after 2027; ML-DSA is the replacement.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct lc_sign_ed25519_verifying_key_t {
@@ -288,6 +340,23 @@ pub struct lc_sign_ed25519_verifying_key_t {
     pub bytes: [u8; LC_SIGN_ED25519_VERIFYING_KEY_LEN],
 }
 public_impls!(lc_sign_ed25519_verifying_key_t);
+
+/// An ML-DSA-44 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+#[repr(C)]
+pub struct lc_sign_mldsa44_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA44_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_mldsa44_signing_key_t);
+
+/// An ML-DSA-44 verifying key. Public.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_mldsa44_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_MLDSA44_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_mldsa44_verifying_key_t);
 
 /// An ML-DSA-65 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
 #[repr(C)]
@@ -322,6 +391,51 @@ pub struct lc_sign_mldsa87_verifying_key_t {
     pub bytes: [u8; LC_SIGN_MLDSA87_VERIFYING_KEY_LEN],
 }
 public_impls!(lc_sign_mldsa87_verifying_key_t);
+
+// ---- sign: ES256, for compatibility only ----
+
+/// Length in bytes of an ES256 (ECDSA P-256) signing key, the big-endian scalar. ES256 is
+/// deprecated by NIST: see `lc_sign_ecdsa_p256_signing_key_t`.
+pub const LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an ES256 verifying key, the uncompressed point `04 || x || y`.
+pub const LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN: usize = 65;
+
+/// Longest ES256 signature, a DER `Ecdsa-Sig-Value`, in bytes. A signature may be shorter.
+pub const LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN: usize = 72;
+
+/// Offset of the 32-byte x coordinate in `lc_sign_ecdsa_p256_verifying_key_t.bytes`.
+pub const LC_SIGN_ECDSA_P256_X_OFFSET: usize = 1;
+
+/// Offset of the 32-byte y coordinate in `lc_sign_ecdsa_p256_verifying_key_t.bytes`.
+pub const LC_SIGN_ECDSA_P256_Y_OFFSET: usize = 33;
+
+/// An ES256 (ECDSA over P-256 with SHA-256) signing key, the 32-byte big-endian scalar.
+/// NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027:
+/// use ES256 only for a protocol that requires it, and ML-DSA (`lc_sign_*`) for anything
+/// new. Secret: wipe C copies with `lc_wipe`. Not every 32 bytes are a key (zero and values
+/// at or above the group order are not): after filling one yourself, check it with
+/// `lc_sign_ecdsa_p256_signing_key_check`.
+#[repr(C)]
+pub struct lc_sign_ecdsa_p256_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_ecdsa_p256_signing_key_t);
+
+/// An ES256 verifying key, `04 || x || y`. NIST deprecated P-256 on 2026-12-30 and
+/// disallows new signatures with it after 2027: use ES256 only for a protocol that requires
+/// it, and ML-DSA (`lc_sign_*`) for anything new. Public. Only an uncompressed point on the
+/// curve is a key: after filling one yourself, check it with
+/// `lc_sign_ecdsa_p256_verifying_key_check`. To build one from x and y, write `0x04` to
+/// `bytes[0]` and the coordinates at `LC_SIGN_ECDSA_P256_X_OFFSET` and `_Y_OFFSET`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_ecdsa_p256_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_ecdsa_p256_verifying_key_t);
 
 /// The default signing key, used by `lc_sign_*`: an ML-DSA-65 key.
 pub type lc_sign_signing_key_t = lc_sign_mldsa65_signing_key_t; // gitleaks:allow (a type name, not a key)
@@ -501,7 +615,9 @@ pub const LC_SESSION_MAX_BUNDLES: usize = 100;
 /// reports the length it wrote.
 pub const LC_SESSION_MESSAGE_MAX_OVERHEAD: usize = 1871;
 
-/// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public.
+/// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public. NIST
+/// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+/// the replacement, which session identities do not offer.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct lc_session_identity_key_t {

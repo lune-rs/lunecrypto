@@ -5,12 +5,77 @@
 //! points (the file's `rnd`, a precomputed `mu`, an expanded private key) run in the adapter's
 //! `#[cfg(test)]` module (`src/sign/mldsa.rs`), which asserts its own counts.
 
-use lunecrypto_backend_rustcrypto::{MlDsa65, MlDsa87};
-use lunecrypto_core::sign::{MlDsa65SigningKey, MlDsa87SigningKey};
+use lunecrypto_backend_rustcrypto::{MlDsa44, MlDsa65, MlDsa87};
+use lunecrypto_core::sign::{MlDsa44SigningKey, MlDsa65SigningKey, MlDsa87SigningKey};
 use lunecrypto_testkit::vectors;
 use lunecrypto_testkit::wycheproof::{
     self, MlDsaSignNoseedTotals, MlDsaSignSeedTotals, MlDsaVerifyTotals,
 };
+
+#[test]
+fn mldsa44_verify() -> Result<(), String> {
+    let json = vectors::read("wycheproof/mldsa_44_verify_test.json")?;
+    let totals = wycheproof::run_mldsa_verify::<MlDsa44>(&json, "ML-DSA-44")?;
+    // 180 tests: 77 valid; 103 invalid, of which 4 have a verifying key of the wrong length.
+    assert_eq!(
+        totals,
+        MlDsaVerifyTotals {
+            cases: 180,
+            valid_matched: 77,
+            invalid_refused: 99,
+            invalid_refused_at_key: 4,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn mldsa44_sign_seed() -> Result<(), String> {
+    let json = vectors::read("wycheproof/mldsa_44_sign_seed_test.json")?;
+    let totals = wycheproof::run_mldsa_sign_seed::<MlDsa44>(
+        &json,
+        "ML-DSA-44",
+        MlDsa44SigningKey::try_from_slice,
+    )?;
+    // 86 tests in 28 groups: 3 groups with a seed of the wrong length (1 case each), and in
+    // the other 25: 74 valid cases with a message, 8 with a `mu` only, 1 over-long context.
+    assert_eq!(
+        totals,
+        MlDsaSignSeedTotals {
+            cases: 86,
+            groups_refused_at_key: 3,
+            cases_refused_at_key: 3,
+            verifying_keys_matched: 25,
+            verified: 74,
+            mu_only: 8,
+            invalid_context: 1,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn mldsa44_sign_noseed_is_out_of_scope() -> Result<(), String> {
+    // lunecrypto takes seeds only: all 23 expanded private keys are refused. 73 tests: 68
+    // valid (61 verify through the SPI), 5 invalid.
+    let json = vectors::read("wycheproof/mldsa_44_sign_noseed_test.json")?;
+    let totals = wycheproof::run_mldsa_sign_noseed::<MlDsa44>(
+        &json,
+        "ML-DSA-44",
+        MlDsa44SigningKey::try_from_slice,
+    )?;
+    assert_eq!(
+        totals,
+        MlDsaSignNoseedTotals {
+            cases: 73,
+            groups_refused: 23,
+            verified: 61,
+            valid_left_to_the_adapter: 7,
+            invalid_counted: 5,
+        }
+    );
+    Ok(())
+}
 
 #[test]
 fn mldsa65_verify() -> Result<(), String> {

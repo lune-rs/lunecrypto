@@ -13,11 +13,15 @@
 //! 4. Pick [`ed25519`] instead when size matters (tokens, QR codes, constrained links),
 //!    when a verifier you do not control accepts only Ed25519 (interop, existing protocols,
 //!    classical-only verifiers), or when an audited classical implementation is required.
+//!    NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027;
+//!    ML-DSA is the replacement.
 //! 5. There is no hybrid signature in this version.
 //!
 //! [`mldsa65`] is the explicit form of the default, [`mldsa87`] the security category 5
-//! variant, and [`ed25519`] the classical signature. Signatures made here are the standard
-//! FIPS 204 encoding with the empty context.
+//! variant, [`mldsa44`] the smallest and weakest variant (category 2, for protocols that name
+//! it), [`ed25519`] the classical signature, and [`ecdsa_p256`] is ES256, for compatibility
+//! with protocols that require it only. ML-DSA signatures made here are the standard FIPS 204
+//! encoding with the empty context.
 //!
 //! # When to use
 //!
@@ -53,7 +57,9 @@ use alloc::vec::Vec;
 use crate::Error;
 use crate::rng::Rng;
 
+pub mod ecdsa_p256;
 pub mod ed25519;
+pub mod mldsa44;
 pub mod mldsa65;
 pub mod mldsa87;
 

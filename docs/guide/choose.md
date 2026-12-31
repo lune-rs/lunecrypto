@@ -91,7 +91,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Authenticate a message with a shared key
 
 - **Use when:** Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
-- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify.
+- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify. A protocol that names HMAC-SHA-512: task authenticate-hmac-sha512. One-time codes: task legacy-hmac-sha1.
 - **Items:**
   - `lunecrypto::mac::Key`
   - `lunecrypto::mac::Tag`
@@ -110,6 +110,46 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/authenticate-message/c/main.c`](../../examples/authenticate-message/c/main.c)
 - **Example (Go):** [`examples/authenticate-message/go/main.go`](../../examples/authenticate-message/go/main.go)
 - **Example (TypeScript):** [`examples/authenticate-message/ts/main.ts`](../../examples/authenticate-message/ts/main.ts)
+
+<a id="authenticate-hmac-sha512"></a>
+
+## Authenticate a message with HMAC-SHA-512
+
+- **Use when:** A protocol or format names HMAC-SHA-512: a 64-byte tag under a shared key of any length of at least one byte (generated keys are 64 bytes). Same flow as task authenticate-message.
+- **Do not use when:** You have a free choice (task authenticate-message), a third party must be able to verify (task sign), or the data must be hidden (task encrypt).
+- **Items:**
+  - `lunecrypto::mac::hmac_sha512::Key`
+  - `lunecrypto::mac::hmac_sha512::Tag`
+  - `lunecrypto::mac::hmac_sha512::generate_key`
+  - `lunecrypto::mac::hmac_sha512::compute`
+  - `lunecrypto::mac::hmac_sha512::verify`
+- **C:** `LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN`, `LC_MAC_HMAC_SHA512_TAG_LEN`, `lc_mac_hmac_sha512_compute`, `lc_mac_hmac_sha512_generate_key`, `lc_mac_hmac_sha512_tag_t`, `lc_mac_hmac_sha512_verify`
+- **Go:** `mac/hmacsha512.Compute`, `mac/hmacsha512.GenerateKey`, `mac/hmacsha512.Key`, `mac/hmacsha512.KeyFromBytes`, `mac/hmacsha512.Tag`, `mac/hmacsha512.TagFromBytes`, `mac/hmacsha512.Verify`
+- **TypeScript:** `HmacSha512Key`, `macHmacSha512Compute`, `macHmacSha512GenerateKey`, `macHmacSha512Verify`
+- **Example:** [`examples/authenticate-hmac-sha512/rust/main.rs`](../../examples/authenticate-hmac-sha512/rust/main.rs)
+- **Example (C):** [`examples/authenticate-hmac-sha512/c/main.c`](../../examples/authenticate-hmac-sha512/c/main.c)
+- **Example (Go):** [`examples/authenticate-hmac-sha512/go/main.go`](../../examples/authenticate-hmac-sha512/go/main.go)
+- **Example (TypeScript):** [`examples/authenticate-hmac-sha512/ts/main.ts`](../../examples/authenticate-hmac-sha512/ts/main.ts)
+
+<a id="legacy-hmac-sha1"></a>
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it
+
+- **Use when:** Only for one-time codes (RFC 4226 HOTP, RFC 6238 TOTP) and existing protocols that require HMAC-SHA-1. lunecrypto computes the HMAC only: the application truncates it to a code, compares codes in constant time, limits attempts and refuses a code that was already used.
+- **Do not use when:** Any new design (task authenticate-message), or you want a SHA-1 hash (lunecrypto has none).
+- **Items:**
+  - `lunecrypto::mac::legacy_hmac_sha1::Key`
+  - `lunecrypto::mac::legacy_hmac_sha1::Tag`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key`
+  - `lunecrypto::mac::legacy_hmac_sha1::compute`
+  - `lunecrypto::mac::legacy_hmac_sha1::verify`
+- **C:** `LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN`, `LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN`, `lc_mac_legacy_hmac_sha1_compute`, `lc_mac_legacy_hmac_sha1_generate_key`, `lc_mac_legacy_hmac_sha1_tag_t`, `lc_mac_legacy_hmac_sha1_verify`
+- **Go:** `mac/legacyhmacsha1.Compute`, `mac/legacyhmacsha1.GenerateKey`, `mac/legacyhmacsha1.Key`, `mac/legacyhmacsha1.KeyFromBytes`, `mac/legacyhmacsha1.Tag`, `mac/legacyhmacsha1.TagFromBytes`, `mac/legacyhmacsha1.Verify`
+- **TypeScript:** `LegacyHmacSha1Key`, `macLegacyHmacSha1Compute`, `macLegacyHmacSha1GenerateKey`, `macLegacyHmacSha1Verify`
+- **Example:** [`examples/legacy-hmac-sha1/rust/main.rs`](../../examples/legacy-hmac-sha1/rust/main.rs)
+- **Example (C):** [`examples/legacy-hmac-sha1/c/main.c`](../../examples/legacy-hmac-sha1/c/main.c)
+- **Example (Go):** [`examples/legacy-hmac-sha1/go/main.go`](../../examples/legacy-hmac-sha1/go/main.go)
+- **Example (TypeScript):** [`examples/legacy-hmac-sha1/ts/main.ts`](../../examples/legacy-hmac-sha1/ts/main.ts)
 
 <a id="derive-keys"></a>
 
@@ -263,7 +303,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with a key pair (post-quantum default)
 
 - **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
-- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519, knowing that NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
 - **Items:**
   - `lunecrypto::sign::SigningKey`
   - `lunecrypto::sign::VerifyingKey`
@@ -285,12 +325,33 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/sign/go/main.go`](../../examples/sign/go/main.go)
 - **Example (TypeScript):** [`examples/sign/ts/main.ts`](../../examples/sign/ts/main.ts)
 
+<a id="sign-mldsa44"></a>
+
+## Sign data with ML-DSA-44
+
+- **Use when:** A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa44::SigningKey`
+  - `lunecrypto::sign::mldsa44::VerifyingKey`
+  - `lunecrypto::sign::mldsa44::generate_key`
+  - `lunecrypto::sign::mldsa44::verifying_key`
+  - `lunecrypto::sign::mldsa44::sign`
+  - `lunecrypto::sign::mldsa44::verify`
+- **C:** `LC_SIGN_MLDSA44_SIGNATURE_LEN`, `LC_SIGN_MLDSA44_SIGNING_KEY_LEN`, `LC_SIGN_MLDSA44_VERIFYING_KEY_LEN`, `lc_sign_mldsa44_generate_key`, `lc_sign_mldsa44_sign`, `lc_sign_mldsa44_signing_key_t`, `lc_sign_mldsa44_verify`, `lc_sign_mldsa44_verifying_key`, `lc_sign_mldsa44_verifying_key_t`
+- **Go:** `sign/mldsa44.GenerateKey`, `sign/mldsa44.Sign`, `sign/mldsa44.SigningKey`, `sign/mldsa44.SigningKeyFromBytes`, `sign/mldsa44.Verify`, `sign/mldsa44.VerifyingKey`, `sign/mldsa44.VerifyingKeyFromBytes`
+- **TypeScript:** `MlDsa44SigningKey`, `MlDsa44VerifyingKey`, `signMldsa44GenerateKey`, `signMldsa44Sign`, `signMldsa44Verify`, `signMldsa44VerifyingKey`
+- **Example:** [`examples/sign-mldsa44/rust/main.rs`](../../examples/sign-mldsa44/rust/main.rs)
+- **Example (C):** [`examples/sign-mldsa44/c/main.c`](../../examples/sign-mldsa44/c/main.c)
+- **Example (Go):** [`examples/sign-mldsa44/go/main.go`](../../examples/sign-mldsa44/go/main.go)
+- **Example (TypeScript):** [`examples/sign-mldsa44/ts/main.ts`](../../examples/sign-mldsa44/ts/main.ts)
+
 <a id="sign-mldsa87"></a>
 
 ## Sign data with ML-DSA-87
 
 - **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
-- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::mldsa87::SigningKey`
   - `lunecrypto::sign::mldsa87::VerifyingKey`
@@ -310,7 +371,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with Ed25519
 
-- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. Verification is strict.
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
 - **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
 - **Items:**
   - `lunecrypto::sign::ed25519::SigningKey`
@@ -327,12 +388,34 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/sign-ed25519/go/main.go`](../../examples/sign-ed25519/go/main.go)
 - **Example (TypeScript):** [`examples/sign-ed25519/ts/main.ts`](../../examples/sign-ed25519/ts/main.ts)
 
+<a id="sign-ecdsa-p256"></a>
+
+## Sign data with ES256, for compatibility only
+
+- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design: NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027, so use ML-DSA (task sign) for anything new. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
+- **Do not use when:** You have any choice of algorithm (task sign is post-quantum), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::ecdsa_p256::SigningKey`
+  - `lunecrypto::sign::ecdsa_p256::VerifyingKey`
+  - `lunecrypto::sign::ecdsa_p256::MAX_SIGNATURE_LEN`
+  - `lunecrypto::sign::ecdsa_p256::generate_key`
+  - `lunecrypto::sign::ecdsa_p256::verifying_key`
+  - `lunecrypto::sign::ecdsa_p256::sign`
+  - `lunecrypto::sign::ecdsa_p256::verify`
+- **C:** `LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN`, `LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN`, `LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN`, `LC_SIGN_ECDSA_P256_X_OFFSET`, `LC_SIGN_ECDSA_P256_Y_OFFSET`, `lc_sign_ecdsa_p256_generate_key`, `lc_sign_ecdsa_p256_sign`, `lc_sign_ecdsa_p256_signing_key_check`, `lc_sign_ecdsa_p256_signing_key_t`, `lc_sign_ecdsa_p256_verify`, `lc_sign_ecdsa_p256_verifying_key`, `lc_sign_ecdsa_p256_verifying_key_check`, `lc_sign_ecdsa_p256_verifying_key_t`
+- **Go:** `sign/ecdsap256.GenerateKey`, `sign/ecdsap256.MaxSignatureLen`, `sign/ecdsap256.Sign`, `sign/ecdsap256.SigningKey`, `sign/ecdsap256.SigningKeyFromBytes`, `sign/ecdsap256.Verify`, `sign/ecdsap256.VerifyingKey`, `sign/ecdsap256.VerifyingKeyFromBytes`, `sign/ecdsap256.VerifyingKeyFromCoordinates`
+- **TypeScript:** `EcdsaP256SigningKey`, `EcdsaP256VerifyingKey`, `signEcdsaP256GenerateKey`, `signEcdsaP256Sign`, `signEcdsaP256Verify`, `signEcdsaP256VerifyingKey`
+- **Example:** [`examples/sign-ecdsa-p256/rust/main.rs`](../../examples/sign-ecdsa-p256/rust/main.rs)
+- **Example (C):** [`examples/sign-ecdsa-p256/c/main.c`](../../examples/sign-ecdsa-p256/c/main.c)
+- **Example (Go):** [`examples/sign-ecdsa-p256/go/main.go`](../../examples/sign-ecdsa-p256/go/main.go)
+- **Example (TypeScript):** [`examples/sign-ecdsa-p256/ts/main.ts`](../../examples/sign-ecdsa-p256/ts/main.ts)
+
 <a id="agree-x25519"></a>
 
 ## Agree a shared secret with X25519
 
 - **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; for a general key exchange with a context use task exchange-key.
-- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer (task exchange-key does).
+- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer (task exchange-key does). NIST's deprecation of 2026-12-30 of curves smaller than 384 bits covers X25519, although it does not name it (see docs/guide/security.md).
 - **Items:**
   - `lunecrypto::kex::x25519::SecretKey`
   - `lunecrypto::kex::x25519::PublicKey`
@@ -352,7 +435,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Publish prekey bundles for end-to-end sessions
 
 - **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
-- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum; the composition is unaudited.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum, and NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (ML-DSA is the replacement, which session identities do not offer); the composition is unaudited.
 - **Items:**
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Bundle`
@@ -371,7 +454,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Start and run an end-to-end session
 
-- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`.
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30, disallowing new signatures with it after 2027; ML-DSA is the replacement, which session identities do not offer (see docs/guide/security.md).
 - **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
 - **Items:**
   - `lunecrypto::session::Session`
@@ -407,7 +490,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Create an end-to-end encrypted group and add members
 
 - **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
-- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519 and is not post-quantum), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
 - **Items:**
   - `lunecrypto::mls::Client`
   - `lunecrypto::mls::Group`
@@ -431,7 +514,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Send, receive and change an end-to-end encrypted group
 
-- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`.
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`. Groups use X25519 and Ed25519, which NIST deprecated on 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), and have no post-quantum protection.
 - **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
 - **Items:**
   - `lunecrypto::mls::Group`
@@ -481,13 +564,19 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::mac::hmac_sha512::generate_key_with_rng`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key_with_rng`
   - `lunecrypto::sign::generate_key_with_rng`
   - `lunecrypto::sign::sign_with_rng`
   - `lunecrypto::sign::mldsa65::generate_key_with_rng`
   - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa44::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa44::sign_with_rng`
   - `lunecrypto::sign::mldsa87::generate_key_with_rng`
   - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
+  - `lunecrypto::sign::ecdsa_p256::generate_key_with_rng`
+  - `lunecrypto::sign::ecdsa_p256::sign_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::password::hash_with_rng`
   - `lunecrypto::password::argon2id::hash_with_rng`

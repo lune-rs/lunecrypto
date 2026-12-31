@@ -227,7 +227,9 @@ pub struct MlsClient {
 #[wasm_bindgen(js_class = MlsClient)]
 impl MlsClient {
     /// Creates a client for an application identity (1 to 1024 bytes) with a fresh Ed25519
-    /// signing key from the platform's randomness.
+    /// signing key from the platform's randomness. NIST deprecated Ed25519 on 2026-12-30 and
+    /// disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here
+    /// does not offer.
     ///
     /// # Errors
     ///

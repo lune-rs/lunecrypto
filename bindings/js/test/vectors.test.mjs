@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import init, * as lc from 'lunecrypto';
 
-import { caseLines, isMlsOp, isPairingOp, isSessionOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
+import { caseLines, isMlsOp, isPairingOp, isSessionOp, isSignMacOp, operations, parseLine, runLine, runVectors } from './runner.mjs';
 
 await init();
 
@@ -28,7 +28,7 @@ test('every case of the vector file passes, and every case ran', () => {
 });
 
 test('every op of the file has a handler and every handler has a case', () => {
-  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op) && !isMlsOp(op) && !isPairingOp(op));
+  const ops = Object.keys(operations(lc)).filter((op) => !isSessionOp(op) && !isMlsOp(op) && !isPairingOp(op) && !isSignMacOp(op));
   const seen = new Set(lines.map((line) => line.split(' ', 1)[0]));
   assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
   assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
@@ -235,4 +235,48 @@ test('the runner refuses a corrupted expectation of each kind of pairing op', ()
       assert.throws(() => runLine(ops, tokens.join(' ')), undefined, `a ${code} line was accepted as ${last}`);
     }
   }
+});
+
+// ---------------------------------------------------------------------------------------
+// The signature and MAC vector file
+// ---------------------------------------------------------------------------------------
+
+const signMacFile = new URL('../../../crates/lunecrypto-testkit/goldens/sign_mac_cross_language_v1.txt', import.meta.url);
+const signMacText = readFileSync(signMacFile, 'utf8');
+const signMacLines = caseLines(signMacText);
+
+test('every case of the signature and MAC file passes, and every case ran', () => {
+  assert.ok(signMacLines.length > 0);
+  const { ran, total, failures } = runVectors(lc, signMacText);
+  assert.deepEqual(failures, []);
+  assert.equal(total, signMacLines.length);
+  assert.equal(ran, signMacLines.length);
+  console.log(`signature and MAC cases: ${ran}`);
+});
+
+test('every op of the signature and MAC file has a handler and every handler has a case', () => {
+  const ops = Object.keys(operations(lc)).filter(isSignMacOp);
+  const seen = new Set(signMacLines.map((line) => line.split(' ', 1)[0]));
+  assert.deepEqual([...seen].filter((op) => !ops.includes(op)), []);
+  assert.deepEqual(ops.filter((op) => !seen.has(op)), []);
+  assert.equal(ops.length, 12);
+  // No other file has one of its ops.
+  for (const other of [lines, sessionLines, mlsLines, pairingLines]) {
+    assert.deepEqual(other.filter((line) => isSignMacOp(line.split(' ', 1)[0])), []);
+  }
+});
+
+test('the runner refuses a corrupted signature and MAC line', () => {
+  const ops = operations(lc);
+  const good = signMacLines.find((l) => l.startsWith('sign_ecdsa_p256_verify ') && l.endsWith(' OK'));
+  assert.ok(good);
+  runLine(ops, good);
+  const tokens = good.split(' ');
+  const withLast = (last) => [...tokens.slice(0, -1), last].join(' ');
+  assert.throws(() => runLine(ops, withLast('ERR:1')), undefined, 'a success was accepted as an error');
+  assert.throws(() => runLine(ops, withLast('00')), undefined, 'a wrong expectation was accepted');
+  assert.throws(() => runLine(ops, good.replace('sign_ecdsa_p256_verify', 'sign_ecdsa_p256_verif')), undefined, 'an unknown op was accepted');
+  assert.throws(() => runLine(ops, 'sign_ecdsa_p256_verify'), undefined, 'a short line was accepted');
+  assert.throws(() => runLine(ops, [...tokens.slice(0, -1), '00', tokens.at(-1)].join(' ')), undefined, 'an extra argument was accepted');
+  assert.throws(() => runLine(ops, 'rt_sign_mldsa44 id - ERR:1'), undefined, 'a round trip was accepted as an error');
 });

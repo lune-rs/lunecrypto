@@ -33,6 +33,13 @@ const expectedPairingCases = (await readFile(pairingFile, 'utf8'))
   .split('\n')
   .filter((line) => line !== '' && !line.startsWith('#')).length;
 
+// The signature and MAC vector file, the same way.
+const signMacFile = resolve(root, '../../crates/lunecrypto-testkit/goldens/sign_mac_cross_language_v1.txt');
+const signMacRoute = '/vectors/sign_mac_cross_language_v1.txt';
+const expectedSignMacCases = (await readFile(signMacFile, 'utf8'))
+  .split('\n')
+  .filter((line) => line !== '' && !line.startsWith('#')).length;
+
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -59,6 +66,10 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === pairingRoute) {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await readFile(pairingFile));
+      return;
+    }
+    if (url.pathname === signMacRoute) {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(await readFile(signMacFile));
       return;
     }
     const file = resolve(root, normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, ''));
@@ -92,7 +103,7 @@ try {
   const result = await page.evaluate(() => globalThis.__result);
   const failed = result.checks.filter((c) => !c.ok).map((c) => c.name);
   if (result.error) failure = `page error: ${result.error}`;
-  else if (result.checks.length !== 10) failure = `expected 10 checks, ran ${result.checks.length}`;
+  else if (result.checks.length !== 12) failure = `expected 12 checks, ran ${result.checks.length}`;
   else if (failed.length) failure = `failed: ${failed.join(', ')}`;
   else if (!result.vectors || result.vectors.total !== expectedCases || result.vectors.ran !== expectedCases || expectedCases === 0) {
     failure = `vector cases: the page ran ${result.vectors?.ran} of ${result.vectors?.total}, the file has ${expectedCases} for ${browserOps.join(', ')}`;
@@ -100,7 +111,10 @@ try {
   else if (!result.pairing || result.pairing.total !== expectedPairingCases || result.pairing.ran !== expectedPairingCases || expectedPairingCases === 0) {
     failure = `pairing cases: the page ran ${result.pairing?.ran} of ${result.pairing?.total}, the file has ${expectedPairingCases}`;
   } else if (result.pairing.failures.length) failure = `pairing failures: ${result.pairing.failures.slice(0, 3).join(' | ')}`;
-  else console.log(`browser: ok (${result.checks.length} checks, ${result.vectors.ran} vector cases, ${result.pairing.ran} pairing cases: ${result.checks.map((c) => c.name).join('; ')})`);
+  else if (!result.signMac || result.signMac.total !== expectedSignMacCases || result.signMac.ran !== expectedSignMacCases || expectedSignMacCases === 0) {
+    failure = `signature and MAC cases: the page ran ${result.signMac?.ran} of ${result.signMac?.total}, the file has ${expectedSignMacCases}`;
+  } else if (result.signMac.failures.length) failure = `signature and MAC failures: ${result.signMac.failures.slice(0, 3).join(' | ')}`;
+  else console.log(`browser: ok (${result.checks.length} checks, ${result.vectors.ran} vector cases, ${result.pairing.ran} pairing cases, ${result.signMac.ran} signature and MAC cases: ${result.checks.map((c) => c.name).join('; ')})`);
 } catch (error) {
   failure = String(error?.stack ?? error);
 } finally {

@@ -21,6 +21,8 @@ import (
 	"lunecrypto/go/kex/x25519"
 	"lunecrypto/go/mac"
 	"lunecrypto/go/mac/hmacsha256"
+	"lunecrypto/go/mac/hmacsha512"
+	"lunecrypto/go/mac/legacyhmacsha1"
 	"lunecrypto/go/mls"
 	"lunecrypto/go/pairing"
 	"lunecrypto/go/password"
@@ -28,7 +30,9 @@ import (
 	"lunecrypto/go/sealed"
 	"lunecrypto/go/session"
 	"lunecrypto/go/sign"
+	"lunecrypto/go/sign/ecdsap256"
 	"lunecrypto/go/sign/ed25519"
+	"lunecrypto/go/sign/mldsa44"
 	"lunecrypto/go/sign/mldsa65"
 	"lunecrypto/go/sign/mldsa87"
 )
@@ -69,6 +73,16 @@ var surface = map[string]any{
 	"mac::hmac_sha256::generate_key":        hmacsha256.GenerateKey,
 	"mac::hmac_sha256::compute":             hmacsha256.Compute,
 	"mac::hmac_sha256::verify":              hmacsha256.Verify,
+	"mac::hmac_sha512::Key":                 (*hmacsha512.Key)(nil),
+	"mac::hmac_sha512::Tag":                 (*hmacsha512.Tag)(nil),
+	"mac::hmac_sha512::generate_key":        hmacsha512.GenerateKey,
+	"mac::hmac_sha512::compute":             hmacsha512.Compute,
+	"mac::hmac_sha512::verify":              hmacsha512.Verify,
+	"mac::legacy_hmac_sha1::Key":            (*legacyhmacsha1.Key)(nil),
+	"mac::legacy_hmac_sha1::Tag":            (*legacyhmacsha1.Tag)(nil),
+	"mac::legacy_hmac_sha1::generate_key":   legacyhmacsha1.GenerateKey,
+	"mac::legacy_hmac_sha1::compute":        legacyhmacsha1.Compute,
+	"mac::legacy_hmac_sha1::verify":         legacyhmacsha1.Verify,
 	"kdf::derive":                           kdf.Derive,
 	"sealed::SecretKey":                     (*sealed.SecretKey)(nil),
 	"sealed::PublicKey":                     (*sealed.PublicKey)(nil),
@@ -134,12 +148,25 @@ var surface = map[string]any{
 	"sign::mldsa65::verifying_key":          (*mldsa65.SigningKey).VerifyingKey,
 	"sign::mldsa65::sign":                   mldsa65.Sign,
 	"sign::mldsa65::verify":                 mldsa65.Verify,
+	"sign::mldsa44::SigningKey":             (*mldsa44.SigningKey)(nil),
+	"sign::mldsa44::VerifyingKey":           (*mldsa44.VerifyingKey)(nil),
+	"sign::mldsa44::generate_key":           mldsa44.GenerateKey,
+	"sign::mldsa44::verifying_key":          (*mldsa44.SigningKey).VerifyingKey,
+	"sign::mldsa44::sign":                   mldsa44.Sign,
+	"sign::mldsa44::verify":                 mldsa44.Verify,
 	"sign::mldsa87::SigningKey":             (*mldsa87.SigningKey)(nil),
 	"sign::mldsa87::VerifyingKey":           (*mldsa87.VerifyingKey)(nil),
 	"sign::mldsa87::generate_key":           mldsa87.GenerateKey,
 	"sign::mldsa87::verifying_key":          (*mldsa87.SigningKey).VerifyingKey,
 	"sign::mldsa87::sign":                   mldsa87.Sign,
 	"sign::mldsa87::verify":                 mldsa87.Verify,
+	"sign::ecdsa_p256::SigningKey":          (*ecdsap256.SigningKey)(nil),
+	"sign::ecdsa_p256::VerifyingKey":        (*ecdsap256.VerifyingKey)(nil),
+	"sign::ecdsa_p256::MAX_SIGNATURE_LEN":   ecdsap256.MaxSignatureLen,
+	"sign::ecdsa_p256::generate_key":        ecdsap256.GenerateKey,
+	"sign::ecdsa_p256::verifying_key":       (*ecdsap256.SigningKey).VerifyingKey,
+	"sign::ecdsa_p256::sign":                ecdsap256.Sign,
+	"sign::ecdsa_p256::verify":              ecdsap256.Verify,
 	"sign::ed25519::SigningKey":             (*ed25519.SigningKey)(nil),
 	"sign::ed25519::VerifyingKey":           (*ed25519.VerifyingKey)(nil),
 	"sign::ed25519::generate_key":           ed25519.GenerateKey,

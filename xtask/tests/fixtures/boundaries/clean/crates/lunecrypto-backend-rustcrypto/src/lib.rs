@@ -43,5 +43,5 @@ pub use aead::aes256gcm::Aes256Gcm;
 pub use aead::xchacha20poly1305::XChaCha20Poly1305;
 pub use hash::sha2_family::{Sha256, Sha512};
 pub use kdf::hkdf_sha256::HkdfSha256;
-pub use mac::hmac_sha256::HmacSha256;
+pub use mac::hmac_family::HmacSha256;
 pub use rng::os::OsRng;

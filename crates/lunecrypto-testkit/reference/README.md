@@ -250,3 +250,31 @@ node main.mjs > ../pairing_v1_hpkejs.out.json.tmp \
 ```
 
 Versions of the one-time run: Node 26.14.0, pnpm 12.26.0.
+
+# ML-DSA-44, ES256, HMAC-SHA-512 and HMAC-SHA-1 reference
+
+`sign_mac_v1/main.go` (package main, Go standard library only: `crypto/mldsa`, `crypto/ecdsa`,
+`crypto/hmac`; Go 1.27 or later) is the independent reference for
+`../goldens/sign_mac_cross_language_v1.txt`. Without arguments it writes keys, messages, tags and
+signatures to stdout; the keys and messages are fixed, ML-DSA-44 signs with `SignDeterministic`
+and ES256 with a nil random source (RFC 6979), so every run gives the same bytes. Go does not
+normalize `s`, so its ES256 signatures cover both forms (if one were missing it would add it by
+replacing `s` with `n - s`).
+
+The output, `sign_mac_v1.out.json`, is committed, and the writer of the shared file builds on it.
+Each case is one line that ends with a note saying its values are public test values, which marks
+the line for the repository's secret scan (JSON has no comments).
+`go run . check <file>` checks every line of the shared file against the Go standard library,
+including the signatures the library made, and prints the number of lines it checked (round-trip
+lines draw their own keys, so there is nothing to compare). The one rule it applies that is
+lunecrypto's and not the algorithm's: an HMAC key of no bytes is refused. The gate needs only the
+committed output, never Go for this.
+
+Run, from `crates/lunecrypto-testkit/reference/sign_mac_v1`:
+
+```
+go run . > ../sign_mac_v1.out.json
+go run . check ../../goldens/sign_mac_cross_language_v1.txt
+```
+
+Version of the one-time run: Go 1.27.4.

@@ -31,6 +31,7 @@ mod secret;
 
 pub mod aead;
 pub mod aead_box;
+pub mod ecdsa_p256;
 pub mod hash;
 pub mod hpke_psk;
 pub mod hpke_suite;
@@ -136,15 +137,16 @@ mod tests {
         MlKem1024EncapsulationKey, XWingDecapsulationKey, XWingEncapsulationKey,
     };
     use crate::kex::{X25519PublicKey, X25519SecretKey};
-    use crate::mac::HmacSha256Key;
+    use crate::mac::{HmacSha256Key, HmacSha512Key, LegacyHmacSha1Key};
     use crate::sign::{
-        Ed25519SigningKey, Ed25519VerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey,
-        MlDsa87SigningKey, MlDsa87VerifyingKey,
+        Ed25519SigningKey, Ed25519VerifyingKey, MlDsa44SigningKey, MlDsa44VerifyingKey,
+        MlDsa65SigningKey, MlDsa65VerifyingKey, MlDsa87SigningKey, MlDsa87VerifyingKey,
     };
     use crate::{Error, PublicKeyBytes, Rng, Secret, SecretVec};
 
-    /// Every M2 secret key type built from bytes that start with the sentinel.
-    fn m2_secret_debugs() -> [String; 7] {
+    /// Every M2 secret key type, and the later signing keys, built from bytes that start
+    /// with the sentinel.
+    fn m2_secret_debugs() -> [String; 8] {
         let s32 = sentinel32();
         let mut s64 = [0u8; 64];
         for (d, s) in s64.iter_mut().zip(SENTINEL) {
@@ -152,6 +154,7 @@ mod tests {
         }
         [
             format!("{:?}", Ed25519SigningKey::from_bytes(s32)),
+            format!("{:?}", MlDsa44SigningKey::from_bytes(s32)),
             format!("{:?}", MlDsa65SigningKey::from_bytes(s32)),
             format!("{:?}", MlDsa87SigningKey::from_bytes(s32)),
             format!("{:#?}", X25519SecretKey::from_bytes(s32)),
@@ -216,6 +219,12 @@ mod tests {
         assert_redacted(&format!("{:?}", HkdfSha256Prk::from_bytes(sentinel32())));
         let hmac = HmacSha256Key::try_from_slice(SENTINEL);
         assert_redacted(&format!("{hmac:?}"));
+        for debug in [
+            format!("{:?}", HmacSha512Key::try_from_slice(SENTINEL)),
+            format!("{:#?}", LegacyHmacSha1Key::try_from_slice(SENTINEL)),
+        ] {
+            assert_redacted(&debug);
+        }
         for debug in m2_secret_debugs() {
             assert_redacted(&debug);
         }
@@ -232,8 +241,11 @@ mod tests {
         zod::<ChaCha20Poly1305Key>();
         zod::<Aes128GcmKey>();
         zod::<HmacSha256Key>();
+        zod::<HmacSha512Key>();
+        zod::<LegacyHmacSha1Key>();
         zod::<HkdfSha256Prk>();
         zod::<Ed25519SigningKey>();
+        zod::<MlDsa44SigningKey>();
         zod::<MlDsa65SigningKey>();
         zod::<MlDsa87SigningKey>();
         zod::<X25519SecretKey>();
@@ -267,8 +279,11 @@ mod tests {
         assert_not_impl!(ChaCha20Poly1305Key: Clone, Copy, core::fmt::Display);
         assert_not_impl!(Aes128GcmKey: Clone, Copy, core::fmt::Display);
         assert_not_impl!(HmacSha256Key: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(HmacSha512Key: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(LegacyHmacSha1Key: Clone, Copy, core::fmt::Display);
         assert_not_impl!(HkdfSha256Prk: Clone, Copy, core::fmt::Display);
         assert_not_impl!(Ed25519SigningKey: Clone, Copy, core::fmt::Display);
+        assert_not_impl!(MlDsa44SigningKey: Clone, Copy, core::fmt::Display);
         assert_not_impl!(MlDsa65SigningKey: Clone, Copy, core::fmt::Display);
         assert_not_impl!(MlDsa87SigningKey: Clone, Copy, core::fmt::Display);
         assert_not_impl!(X25519SecretKey: Clone, Copy, core::fmt::Display);
@@ -295,6 +310,10 @@ mod tests {
             let bytes = alloc::vec![0u8; len];
             assert_eq!(
                 Ed25519SigningKey::try_from_slice(&bytes),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                MlDsa44SigningKey::try_from_slice(&bytes),
                 Err(Error::Rejected)
             );
             assert_eq!(
@@ -354,6 +373,7 @@ mod tests {
     #[test]
     fn public_keys_check_length_and_print_a_prefix() {
         check_public_key::<Ed25519VerifyingKey>("Ed25519VerifyingKey", 32);
+        check_public_key::<MlDsa44VerifyingKey>("MlDsa44VerifyingKey", 1312);
         check_public_key::<MlDsa65VerifyingKey>("MlDsa65VerifyingKey", 1952);
         check_public_key::<MlDsa87VerifyingKey>("MlDsa87VerifyingKey", 2592);
         check_public_key::<X25519PublicKey>("X25519PublicKey", 32);
@@ -402,6 +422,10 @@ mod tests {
         }
         assert_eq!(HmacSha256Key::try_from_slice(&[]), Err(Error::Rejected));
         assert!(HmacSha256Key::try_from_slice(&[0u8; 65]).is_ok());
+        assert_eq!(HmacSha512Key::try_from_slice(&[]), Err(Error::Rejected));
+        assert!(HmacSha512Key::try_from_slice(&[0u8; 129]).is_ok());
+        assert_eq!(LegacyHmacSha1Key::try_from_slice(&[]), Err(Error::Rejected));
+        assert!(LegacyHmacSha1Key::try_from_slice(&[0u8; 65]).is_ok());
     }
 
     /// The MLS AEAD key types (D83): their lengths, and no other length is accepted.
@@ -473,6 +497,16 @@ mod tests {
         );
         assert_eq!(Aes256GcmKey::generate(&mut Broken), Err(Error::Rng));
         assert_eq!(HmacSha256Key::generate(&mut Broken), Err(Error::Rng));
+        assert_eq!(
+            HmacSha512Key::generate(&mut Ones).map(|k| k.expose_secret().len()),
+            Ok(64)
+        );
+        assert_eq!(
+            LegacyHmacSha1Key::generate(&mut Ones).map(|k| k.expose_secret().len()),
+            Ok(20)
+        );
+        assert_eq!(HmacSha512Key::generate(&mut Broken), Err(Error::Rng));
+        assert_eq!(LegacyHmacSha1Key::generate(&mut Broken), Err(Error::Rng));
         assert_eq!(HkdfSha256Prk::generate(&mut Broken), Err(Error::Rng));
     }
 
@@ -494,8 +528,11 @@ mod tests {
             assert_eq!(XChaCha20Poly1305Key::generate(&mut rng), Err(Error::Rng));
             assert_eq!(Aes256GcmKey::generate(&mut rng), Err(Error::Rng));
             assert_eq!(HmacSha256Key::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(HmacSha512Key::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(LegacyHmacSha1Key::generate(&mut rng), Err(Error::Rng));
             assert_eq!(HkdfSha256Prk::generate(&mut rng), Err(Error::Rng));
             assert_eq!(Ed25519SigningKey::generate(&mut rng), Err(Error::Rng));
+            assert_eq!(MlDsa44SigningKey::generate(&mut rng), Err(Error::Rng));
             assert_eq!(MlDsa65SigningKey::generate(&mut rng), Err(Error::Rng));
             assert_eq!(MlDsa87SigningKey::generate(&mut rng), Err(Error::Rng));
             assert_eq!(X25519SecretKey::generate(&mut rng), Err(Error::Rng));

@@ -47,7 +47,8 @@ try {
   const message = encoder.encode('release v1.2.3');
   const signature = lc.signSign(key, message);
   // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-  // Ed25519 (task sign-ed25519).
+  // Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+  // signatures with it after 2027; ML-DSA is the replacement.
   check(signature.length === 3309, `the signature is ${signature.length} bytes`);
   check(verifyingKey.toBytes().length === 1952, 'the verifying key must be 1952 bytes');
   lc.signVerify(verifyingKey, message, signature);

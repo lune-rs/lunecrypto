@@ -15,7 +15,7 @@ lunecrypto wire format carries a suite id so that a weak primitive can be replac
 
 ## Dependency table
 
-Status `in use` means the crate is in the dependency tree of the current release. A version is
+Status `in use` means the crate is in the dependency tree of the current source. A version is
 the one resolved in `Cargo.lock`. Licenses are those reported by crates.io for that version. A
 README is quoted as it stands on the cited URL on the read date, which may be newer than the
 version in use; where a row says the crates.io copy, the README shipped in that exact version was
@@ -28,12 +28,17 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead`; named inside `hpke` as the AEAD of `pairing`'s suite (export only, nothing is sealed) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512; SHA-384 inside `hpke`'s HKDF-SHA384 for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-25). Not verified elsewhere. | in use |
-| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `sha1` | 0.11.0 | MIT OR Apache-2.0 | SHA-1, only inside legacy HMAC-SHA-1 (`mac::legacy_hmac_sha1`, for one-time codes); there is no SHA-1 hash API | The README warns that SHA-1 is cryptographically broken and that the crate is provided for legacy interoperability only; no audit stated (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha1/README.md, read 2026-12-31). Not verified elsewhere. | in use |
+| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256, HMAC-SHA-512 and legacy HMAC-SHA-1 (one-time codes) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256; HKDF-SHA384 inside `hpke` for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-25). | in use |
 | `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-25). | in use |
+| `p256` | 0.14.0 | Apache-2.0 OR MIT | NIST P-256, only for ES256 (`sign::ecdsa_p256`), which is there for compatibility and is not a choice for a new design (decision D131) | Not audited. The README shipped in the 0.14.0 crate, read 2026-12-31: "The elliptic curve arithmetic contained in this crate has never been independently audited!" and "USE AT YOUR OWN RISK!". The README on the repository's master branch carries a notice (https://raw.githubusercontent.com/RustCrypto/elliptic-curves/master/p256/README.md, read 2026-12-31): "December 2026 security notice", "We are assessing public reports about the security of P-256. As a precaution, we recommend against choosing P-256 for new applications." The notice says the reports give too little detail to estimate the cost of a new attack. | in use |
+| `ecdsa` | 0.17.1 | Apache-2.0 OR MIT | The ECDSA signing and verification that `p256` runs | Not audited. The README shipped in the 0.17.1 crate, read 2026-12-31: "The ECDSA implementation contained in this crate has never been independently audited for security!" The signing nonce comes from `rfc6979` 0.6.0, which does not erase its working state, so nonce material stays in memory after a signature; its README states no audit (shipped README, read 2026-12-31). | in use |
+| `primeorder` | 0.14.0 | Apache-2.0 OR MIT | The curve arithmetic under `p256` | Not audited. The README shipped in the 0.14.0 crate, read 2026-12-31: "The elliptic curve arithmetic contained in this crate has never been independently audited!" The field arithmetic below it is `primefield` 0.14.0, whose README states no audit, and `crypto-bigint` 0.7.12, whose README says it was audited by NCC Group with no significant findings and that "the implementation has diverged significantly since the last audit" (shipped READMEs, read 2026-12-31). | in use |
+| `crypto-bigint` | 0.7.12 | Apache-2.0 OR MIT | Big-integer arithmetic under `p256` and `ecdsa` (through `elliptic-curve`, `primefield` and `rfc6979`); not named by lunecrypto | Audited, then changed a lot. The README shipped in the 0.7.12 crate, read 2026-12-31: "This crate has been audited by NCC Group with no significant findings." and "Note that the implementation has diverged significantly since the last audit." The version in use is not shown to be covered. | in use |
 | `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-25). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
@@ -63,6 +68,9 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Advisories.** `cargo deny check advisories` against the RustSec database fetched on
   2026-11-25 reports none for any crate in the table, at the versions in `Cargo.lock`. No pinned
   version is yanked (crates.io, queried per version on the same day).
+- **Advisories, rows added since.** `cargo deny check advisories` on 2026-12-31 reports none, at
+  the versions in `Cargo.lock`, which includes the rows added after 2026-11-25 (`sha1`, `p256`,
+  `ecdsa`, `primeorder`, `crypto-bigint`). The rest of this section was not re-checked.
 - **RUSTSEC-2026-0620 (read 2026-12-05).** `curve25519-dalek` 5.0.0 (reached through
   `ed25519-dalek`, `x25519-dalek`, `hpke` and `vodozemac`) computed wrong results for scalar
   multiplication on an attacker-chosen point, on the AVX-512 backend only. No lunecrypto build
@@ -84,7 +92,8 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
   ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
   default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
-  below).
+  below), which NIST deprecated on 2026-12-30 and disallows for new signatures after 2027 (next
+  section); ML-DSA is the replacement.
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -95,6 +104,34 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   outside its adapter module, so a backend can be swapped behind the core traits.
 - **Supply chain.** `cargo deny check` (advisories, licenses, sources, no duplicate versions)
   is part of the gate.
+
+## NIST deprecation of P-256 and Ed25519 (2026-12-30)
+
+NIST's page on cryptographic transitions (https://csrc.nist.gov/projects/crypto-transitions, last
+updated 2026-12-30, read 2026-12-31) says that "elliptic-curve cryptography on curves smaller than
+384 bits, including P-256 and Ed25519, is deprecated" and recommends migrating off these curves
+now. After 2027-12-31 they are disallowed, except for legacy use: verifying signatures and
+recomputing keys for information that is already protected. A joint statement of the same day
+(https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography,
+read 2026-12-31) names them too. No attack is published. X25519 is not named there; it is also a
+curve smaller than 384 bits, so the general sentence covers it as written.
+
+What this touches in lunecrypto:
+
+- **Ed25519 signatures (`sign::ed25519`) and ES256 (`sign::ecdsa_p256`).** For anything new use
+  ML-DSA (`sign`), one of the standards NIST names as the target. Its crate here has never been
+  independently audited (next section).
+- **Sessions.** Identities and bundle signatures are Ed25519 (with X25519 for key agreement). The
+  first key agreement also uses ML-KEM-1024, so its confidentiality is post-quantum; the
+  authentication and the ratchet after the first message are classical. No other identity type is
+  offered.
+- **MLS groups.** Both suites use X25519 and Ed25519, so a group has no post-quantum protection at
+  all. No other suite is offered.
+- **Raw X25519 (`kex::x25519`).** The defaults of `kem`, `sealed` and `kex` use X-Wing, which
+  combines X25519 with ML-KEM-768, so an attacker must break both.
+
+Nothing is removed or switched off: these are frozen 1.0 interfaces and formats, and a caller has
+to choose.
 
 ## Unaudited post-quantum crates
 
@@ -110,6 +147,9 @@ that means for a user of the library:
   choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
   had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
   size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+  NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (section
+  above), so use it only where a protocol or a constraint leaves no room for ML-DSA, the
+  replacement.
 - **X-Wing's specification is an individual Internet-Draft**
   (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
   The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
@@ -137,6 +177,42 @@ instead of giving a value that looks fine:
   signatures.
 - **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
   source gives `Error::Rng` and no signature.
+
+## ES256: ECDSA P-256, for compatibility only (D131)
+
+`lunecrypto::sign::ecdsa_p256` (ECDSA over P-256 with SHA-256, COSE algorithm -7; C
+`lc_sign_ecdsa_p256_*`, Go `sign/ecdsap256`, JavaScript `EcdsaP256*`) exists only because some
+protocols and relying parties require ES256, for example a passkey for a site that offers no
+ML-DSA algorithm. It is never a default and not a choice for a new design: it is not post-quantum,
+NIST deprecated its curve (above), and the README of the `p256` repository recommends against P-256
+for new applications (row above). It has no feature switch: every build of lunecrypto, the C
+library, the Go package and the JavaScript package contains it (decision D132).
+
+- **Not audited.** The `p256` 0.14.0 README says: "The elliptic curve arithmetic contained in this
+  crate has never been independently audited!" The `ecdsa` 0.17.1 README says: "The ECDSA
+  implementation contained in this crate has never been independently audited for security!" (both
+  shipped in those crates, read 2026-12-31). `crypto-bigint`, under both, was audited by NCC Group,
+  but its README says that "the implementation has diverged significantly since the last audit"
+  (row above).
+- **Timing.** Constant-time behaviour is a goal of the vendor, not something proven, and lunecrypto
+  has not measured it. The `p256` README says the crate is designed for it but "has not been
+  thoroughly assessed to ensure that generated assembly is constant time on common CPU
+  architectures"; the `ecdsa` README says timing variability can exist in a concrete curve
+  implementation; `crypto-bigint` says its constant-time behaviour assumes an optimized build with
+  `debug-assertions` and `overflow-checks` off, which is Cargo's release default (same READMEs,
+  read 2026-12-31).
+- **Nonce material is not wiped.** Signing is hedged (RFC 6979 plus 32 fresh random bytes), but
+  `rfc6979` 0.6.0 does not erase its generator state, and the nonce bytes derived from it are not
+  wiped either. Someone who reads that memory and has a signature can compute the private key.
+  What is wiped of the key itself, per language, is in [bindings](bindings.md).
+- **Low `s` on signing, both on verification.** `sign` always returns a low `s`; `verify` accepts a
+  low or a high one, because other signers may produce either. A signature is therefore not a
+  unique identifier: never use one as a key, a nonce or a replay marker.
+- **Checks.** A key exists only after its bytes have been checked (a scalar in range, or a point on
+  the curve in the 65-byte uncompressed form), and a signature must be strict DER of at most 72
+  bytes. The tests use the RFC 6979 known answers, Wycheproof and a Go standard library reference.
+  That shows correct results on those inputs; it is not an audit and says nothing about timing or
+  memory attacks.
 
 ## What `sealed` and `kex` add (D51, D53)
 
@@ -305,7 +381,10 @@ on vodozemac for the ratchet. The byte-level definition is in [formats](formats.
   secret mixes X25519 and ML-KEM-1024, so recording traffic now and breaking X25519 later does
   not reveal it. Identities and bundle signatures are Ed25519 and X25519: a quantum adversary who
   breaks them can impersonate a party in a new conversation, though not read past ones (PQXDH
-  §4.8). The ratchet after the first message is classical (X25519, Olm).
+  §4.8). The ratchet after the first message is classical (X25519, Olm). NIST deprecated Ed25519
+  on 2026-12-30 and disallows new signatures with it after 2027 (see "NIST deprecation of P-256
+  and Ed25519"); ML-DSA is the replacement for signatures, and session identities do not offer
+  it.
 - **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
   inside it. A server can substitute its own bundle unless the initiator compares the identity
   fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
@@ -385,7 +464,10 @@ and is not shown to cover this version or this glue. What it gives and what it d
   a quantum adversary who breaks X25519 or Ed25519 reads recorded groups and can impersonate
   members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
   draft has no code points), and openmls's own post-quantum code points are not the draft's, so
-  none ships.
+  none ships. A group therefore has no post-quantum protection at all, and NIST deprecated the
+  curves of both suites' signatures and key agreement on 2026-12-30 and disallows new Ed25519
+  signatures after 2027; ML-DSA is the replacement, which MLS here does not offer (see "NIST
+  deprecation of P-256 and Ed25519").
 - **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
   it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
   out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an

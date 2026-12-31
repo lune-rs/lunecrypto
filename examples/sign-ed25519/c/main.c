@@ -1,7 +1,9 @@
 /* Task `sign-ed25519`: sign a message with Ed25519 and verify it (C).
  *
  * The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
- * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+ * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise. NIST
+ * deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+ * the replacement.
  *
  * Secrets: the signing keys are wiped with `lc_wipe` before exit and nothing secret is printed.
  * Signatures and verifying keys are public and never compared.

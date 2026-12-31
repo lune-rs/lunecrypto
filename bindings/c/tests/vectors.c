@@ -1,9 +1,10 @@
 /* Runs every case of a cross-language vector file through the C ABI: the primitives file
- * (D63), the session file (D78), the MLS file (D97) and the pairing file, with one op table
- * for all four.
+ * (D63), the session file (D78), the MLS file (D97), the pairing file and the signature and MAC
+ * file, with one op table for all five.
  *
  *   vectors <path to cross_language_v1.txt, session_cross_language_v1.txt,
- *            mls_cross_language_v1.txt or pairing_cross_language_v1.txt>
+ *            mls_cross_language_v1.txt, pairing_cross_language_v1.txt or
+ *            sign_mac_cross_language_v1.txt>
  *
  * Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`. The runner fails
  * on an unknown op, a wrong token count, a mismatch, and when the number of cases it ran
@@ -306,6 +307,8 @@ HASH_OP(op_hash_blake3_digest, lc_hash_blake3_digest_t, lc_hash_blake3_digest)
 
 MAC_OPS(mac, lc_mac_tag_t)
 MAC_OPS(mac_hmac_sha256, lc_mac_hmac_sha256_tag_t)
+MAC_OPS(mac_hmac_sha512, lc_mac_hmac_sha512_tag_t)
+MAC_OPS(mac_legacy_hmac_sha1, lc_mac_legacy_hmac_sha1_tag_t)
 
 /* A caller-sized output of `len` bytes: kdf_derive and kdf_hkdf_sha256_derive. */
 #define KDF_DERIVE_OP(NAME, FN)                                                             \
@@ -406,6 +409,7 @@ SIGN_OPS(sign, lc_sign_signing_key_t, lc_sign_verifying_key_t)
 SIGN_OPS(sign_mldsa65, lc_sign_mldsa65_signing_key_t, lc_sign_mldsa65_verifying_key_t)
 SIGN_OPS(sign_mldsa87, lc_sign_mldsa87_signing_key_t, lc_sign_mldsa87_verifying_key_t)
 SIGN_OPS(sign_ed25519, lc_sign_ed25519_signing_key_t, lc_sign_ed25519_verifying_key_t)
+SIGN_OPS(sign_mldsa44, lc_sign_mldsa44_signing_key_t, lc_sign_mldsa44_verifying_key_t)
 
 static int op_sign_ed25519_sign(Case *c) {
     lc_sign_ed25519_signing_key_t sk;
@@ -1013,6 +1017,9 @@ done:
         size_t sig_len = sizeof sig, msg_len;                                               \
         uint8_t *msg, *other;                                                               \
         int rc = 1;                                                                         \
+        if (strcmp(c->expect, "OK") != 0) {                                                 \
+            return fail(c, "a round trip expects OK, not %s", c->expect);                   \
+        }                                                                                   \
         if (want_args(c, 1) || arg_bytes(c, 0, &msg, &msg_len)) {                           \
             return 1;                                                                       \
         }                                                                                   \
@@ -1053,6 +1060,8 @@ done:
         return rc;                                                                          \
     }
 
+RT_SIGN_OP(op_rt_sign_mldsa44, sign_mldsa44, lc_sign_mldsa44_signing_key_t,
+           lc_sign_mldsa44_verifying_key_t, LC_SIGN_MLDSA44_SIGNATURE_LEN)
 RT_SIGN_OP(op_rt_sign, sign, lc_sign_signing_key_t, lc_sign_verifying_key_t,
            LC_SIGN_SIGNATURE_LEN)
 RT_SIGN_OP(op_rt_sign_mldsa65, sign_mldsa65, lc_sign_mldsa65_signing_key_t,
@@ -1947,6 +1956,108 @@ static int op_rt_pairing(Case *c) {
 }
 
 /* ---------------------------------------------------------------------------------------
+ * ES256: keys are checked on their own, and a signature has a variable length
+ * ------------------------------------------------------------------------------------- */
+
+static int op_sign_ecdsa_p256_signing_key_import(Case *c) {
+    lc_sign_ecdsa_p256_signing_key_t sk;
+    int rc;
+    if (want_args(c, 1) || arg_struct(c, 0, &sk, sizeof sk)) {
+        return 1;
+    }
+    rc = check_status(c, lc_sign_ecdsa_p256_signing_key_check(&sk));
+    lc_wipe(&sk, sizeof sk);
+    return rc;
+}
+
+static int op_sign_ecdsa_p256_verifying_key_import(Case *c) {
+    lc_sign_ecdsa_p256_verifying_key_t vk;
+    uint8_t *key;
+    size_t key_len;
+    if (want_args(c, 1) || arg_bytes(c, 0, &key, &key_len)) {
+        return 1;
+    }
+    /* The struct has one length, so the type refuses any other (see the file's header). */
+    if (key_len != sizeof vk) {
+        return check_status(c, LC_ERROR_REJECTED);
+    }
+    memcpy(&vk, key, sizeof vk);
+    return check_status(c, lc_sign_ecdsa_p256_verifying_key_check(&vk));
+}
+
+static int op_sign_ecdsa_p256_verifying_key(Case *c) {
+    lc_sign_ecdsa_p256_signing_key_t sk;
+    lc_sign_ecdsa_p256_verifying_key_t vk;
+    int rc;
+    if (want_args(c, 1) || arg_struct(c, 0, &sk, sizeof sk)) {
+        return 1;
+    }
+    memset(&vk, CANARY, sizeof vk);
+    rc = check_bytes(c, lc_sign_ecdsa_p256_verifying_key(&sk, &vk), vk.bytes, sizeof vk.bytes);
+    lc_wipe(&sk, sizeof sk);
+    return rc;
+}
+
+static int op_sign_ecdsa_p256_verify(Case *c) {
+    lc_sign_ecdsa_p256_verifying_key_t vk;
+    uint8_t *msg, *sig;
+    size_t msg_len, sig_len;
+    if (want_args(c, 3) || arg_struct(c, 0, &vk, sizeof vk) ||
+        arg_bytes(c, 1, &msg, &msg_len) || arg_bytes(c, 2, &sig, &sig_len)) {
+        return 1;
+    }
+    return check_status(c, lc_sign_ecdsa_p256_verify(&vk, msg, msg_len, sig, sig_len));
+}
+
+static int op_rt_sign_ecdsa_p256(Case *c) {
+    lc_sign_ecdsa_p256_signing_key_t sk;
+    lc_sign_ecdsa_p256_verifying_key_t vk;
+    uint8_t sig[LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN];
+    size_t sig_len = sizeof sig, msg_len;
+    uint8_t *msg, *other;
+    int rc = 1;
+    if (strcmp(c->expect, "OK") != 0) {
+        return fail(c, "a round trip expects OK, not %s", c->expect);
+    }
+    if (want_args(c, 1) || arg_bytes(c, 0, &msg, &msg_len)) {
+        return 1;
+    }
+    other = track(c, msg_len + 1);
+    if (other == NULL) {
+        return fail(c, "out of memory");
+    }
+    if (msg_len > 0) {
+        memcpy(other, msg, msg_len);
+    }
+    other[msg_len] = 0;
+    if (need_ok(c, lc_sign_ecdsa_p256_generate_key(&sk), "generate_key")) {
+        return 1;
+    }
+    if (need_ok(c, lc_sign_ecdsa_p256_verifying_key(&sk, &vk), "verifying_key") ||
+        need_ok(c, lc_sign_ecdsa_p256_sign(&sk, msg, msg_len, sig, &sig_len), "sign")) {
+        goto done;
+    }
+    if (sig_len == 0 || sig_len > sizeof sig) {
+        fail(c, "signature is %zu bytes", sig_len);
+        goto done;
+    }
+    if (need_ok(c, lc_sign_ecdsa_p256_verify(&vk, msg, msg_len, sig, sig_len), "verify") ||
+        need_status(c, lc_sign_ecdsa_p256_verify(&vk, other, msg_len + 1, sig, sig_len),
+                    LC_ERROR_REJECTED, "verify of another message")) {
+        goto done;
+    }
+    sig[sig_len - 1] ^= 1;
+    if (need_status(c, lc_sign_ecdsa_p256_verify(&vk, msg, msg_len, sig, sig_len),
+                    LC_ERROR_REJECTED, "verify of a flipped signature")) {
+        goto done;
+    }
+    rc = 0;
+done:
+    lc_wipe(&sk, sizeof sk);
+    return rc;
+}
+
+/* ---------------------------------------------------------------------------------------
  * The table and the driver
  * ------------------------------------------------------------------------------------- */
 
@@ -1989,6 +2100,12 @@ static const OpEntry OPS[] = {
     OP(rt_session),
     OP(mls_member_fingerprint), OP(mls_key_package_info), OP(mls_group_process), OP(rt_mls),
     OP(pairing_respond), OP(rt_pairing),
+    OP(mac_hmac_sha512_compute), OP(mac_hmac_sha512_verify),
+    OP(mac_legacy_hmac_sha1_compute), OP(mac_legacy_hmac_sha1_verify),
+    OP(sign_mldsa44_verifying_key), OP(sign_mldsa44_verify),
+    OP(sign_ecdsa_p256_signing_key_import), OP(sign_ecdsa_p256_verifying_key_import),
+    OP(sign_ecdsa_p256_verifying_key), OP(sign_ecdsa_p256_verify),
+    OP(rt_sign_mldsa44), OP(rt_sign_ecdsa_p256),
 };
 
 /* Splits a line in place into the case's tokens. Returns 1 (and reports) when it has fewer

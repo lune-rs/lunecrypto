@@ -33,6 +33,8 @@ Read before you use it:
 - [Hash data](docs/guide/choose.md#hash): You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
 - [Store and check a password](docs/guide/choose.md#hash-password): You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it.
 - [Authenticate a message with a shared key](docs/guide/choose.md#authenticate-message): Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
+- [Authenticate a message with HMAC-SHA-512](docs/guide/choose.md#authenticate-hmac-sha512): A protocol or format names HMAC-SHA-512: a 64-byte tag under a shared key of any length of at least one byte (generated keys are 64 bytes).
+- [Legacy HMAC-SHA-1: one-time codes and protocols that require it](docs/guide/choose.md#legacy-hmac-sha1): Only for one-time codes (RFC 4226 HOTP, RFC 6238 TOTP) and existing protocols that require HMAC-SHA-1.
 - [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
 - [Encrypt a message to someone's public key](docs/guide/choose.md#seal-to-public-key): You send one message to someone who has published a public key, and they may be offline: an encrypted note for a user, a backup readable only by a recovery key, a report encrypted to a collector.
 - [Agree a key between two parties](docs/guide/choose.md#exchange-key): An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design.
@@ -40,8 +42,10 @@ Read before you use it:
 - [Send a shared secret to a public key](docs/guide/choose.md#encapsulate): You hold someone's published encapsulation key and need a fresh 32-byte shared secret that only the holder of the matching decapsulation key can recover, with protection against a future quantum computer: key transport, the key-agreement step of a protocol you design.
 - [Send a shared secret to a public key with ML-KEM](docs/guide/choose.md#encapsulate-mlkem): A protocol or standard names ML-KEM (FIPS 203): ML-KEM-768 (1184-byte keys, 1088-byte ciphertexts) or ML-KEM-1024 (1568 and 1568).
 - [Sign data with a key pair (post-quantum default)](docs/guide/choose.md#sign): A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes.
+- [Sign data with ML-DSA-44](docs/guide/choose.md#sign-mldsa44): A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures).
 - [Sign data with ML-DSA-87](docs/guide/choose.md#sign-mldsa87): A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures).
 - [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation.
+- [Sign data with ES256, for compatibility only](docs/guide/choose.md#sign-ecdsa-p256): A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else.
 - [Agree a shared secret with X25519](docs/guide/choose.md#agree-x25519): A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret.
 - [Publish prekey bundles for end-to-end sessions](docs/guide/choose.md#publish-prekeys): Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it.
 - [Start and run an end-to-end session](docs/guide/choose.md#start-session): You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt.
@@ -74,6 +78,14 @@ Read before you use it:
 - [authenticate-message (C)](examples/authenticate-message/c/main.c): runnable C example
 - [authenticate-message (Go)](examples/authenticate-message/go/main.go): runnable Go example
 - [authenticate-message (TypeScript)](examples/authenticate-message/ts/main.ts): runnable TypeScript example
+- [authenticate-hmac-sha512](examples/authenticate-hmac-sha512/rust/main.rs): runnable Rust example
+- [authenticate-hmac-sha512 (C)](examples/authenticate-hmac-sha512/c/main.c): runnable C example
+- [authenticate-hmac-sha512 (Go)](examples/authenticate-hmac-sha512/go/main.go): runnable Go example
+- [authenticate-hmac-sha512 (TypeScript)](examples/authenticate-hmac-sha512/ts/main.ts): runnable TypeScript example
+- [legacy-hmac-sha1](examples/legacy-hmac-sha1/rust/main.rs): runnable Rust example
+- [legacy-hmac-sha1 (C)](examples/legacy-hmac-sha1/c/main.c): runnable C example
+- [legacy-hmac-sha1 (Go)](examples/legacy-hmac-sha1/go/main.go): runnable Go example
+- [legacy-hmac-sha1 (TypeScript)](examples/legacy-hmac-sha1/ts/main.ts): runnable TypeScript example
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
 - [derive-keys (C)](examples/derive-keys/c/main.c): runnable C example
 - [derive-keys (Go)](examples/derive-keys/go/main.go): runnable Go example
@@ -102,6 +114,10 @@ Read before you use it:
 - [sign (C)](examples/sign/c/main.c): runnable C example
 - [sign (Go)](examples/sign/go/main.go): runnable Go example
 - [sign (TypeScript)](examples/sign/ts/main.ts): runnable TypeScript example
+- [sign-mldsa44](examples/sign-mldsa44/rust/main.rs): runnable Rust example
+- [sign-mldsa44 (C)](examples/sign-mldsa44/c/main.c): runnable C example
+- [sign-mldsa44 (Go)](examples/sign-mldsa44/go/main.go): runnable Go example
+- [sign-mldsa44 (TypeScript)](examples/sign-mldsa44/ts/main.ts): runnable TypeScript example
 - [sign-mldsa87](examples/sign-mldsa87/rust/main.rs): runnable Rust example
 - [sign-mldsa87 (C)](examples/sign-mldsa87/c/main.c): runnable C example
 - [sign-mldsa87 (Go)](examples/sign-mldsa87/go/main.go): runnable Go example
@@ -110,6 +126,10 @@ Read before you use it:
 - [sign-ed25519 (C)](examples/sign-ed25519/c/main.c): runnable C example
 - [sign-ed25519 (Go)](examples/sign-ed25519/go/main.go): runnable Go example
 - [sign-ed25519 (TypeScript)](examples/sign-ed25519/ts/main.ts): runnable TypeScript example
+- [sign-ecdsa-p256](examples/sign-ecdsa-p256/rust/main.rs): runnable Rust example
+- [sign-ecdsa-p256 (C)](examples/sign-ecdsa-p256/c/main.c): runnable C example
+- [sign-ecdsa-p256 (Go)](examples/sign-ecdsa-p256/go/main.go): runnable Go example
+- [sign-ecdsa-p256 (TypeScript)](examples/sign-ecdsa-p256/ts/main.ts): runnable TypeScript example
 - [agree-x25519](examples/agree-x25519/rust/main.rs): runnable Rust example
 - [agree-x25519 (C)](examples/agree-x25519/c/main.c): runnable C example
 - [agree-x25519 (Go)](examples/agree-x25519/go/main.go): runnable Go example

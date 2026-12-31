@@ -2,7 +2,8 @@
 //
 // The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
 // signSign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
-// signEd25519Verify returns nothing and throws on a bad signature.
+// NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA
+// is the replacement. signEd25519Verify returns nothing and throws on a bad signature.
 //
 // Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
 // nothing secret is printed. Signatures and verifying keys are public and never compared.

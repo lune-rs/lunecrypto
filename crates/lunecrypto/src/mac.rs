@@ -5,6 +5,9 @@
 //! explicit form. Tags are compared in constant time, and [`verify`] refuses a truncated
 //! tag instead of comparing a prefix.
 //!
+//! [`hmac_sha512`] is for protocols that name it. [`legacy_hmac_sha1`] is only for one-time
+//! codes (RFC 4226, RFC 6238) and protocols that require it, never new designs.
+//!
 //! Revision 1 invariant: this facade and the backend adapters propagate every vendor
 //! error and never fabricate output (no zero tag, no placeholder key).
 //!
@@ -32,10 +35,34 @@
 //! # }
 //! ```
 
+use core::fmt;
+
+use subtle::ConstantTimeEq as _;
+
 use crate::Error;
 use crate::rng::Rng;
 
 pub use hmac_sha256::{Key, Tag};
+
+/// The bytes of a SHA-512 or SHA-1 tag, compared in constant time, so that their `Tag`
+/// types can derive `PartialEq` and `Eq` (the API snapshot names a derive by its full path,
+/// a hand-written impl only by the type name).
+#[derive(Clone, Copy)]
+struct CtBytes<const N: usize>([u8; N]);
+
+impl<const N: usize> fmt::Debug for CtBytes<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl<const N: usize> PartialEq for CtBytes<N> {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.0.ct_eq(&other.0))
+    }
+}
+
+impl<const N: usize> Eq for CtBytes<N> {}
 
 /// Generates a fresh random 32-byte HMAC-SHA-256 key from the operating system's
 /// randomness.
@@ -145,6 +172,9 @@ pub fn compute(key: &Key, data: &[u8]) -> Result<Tag, Error> {
 pub fn verify(key: &Key, data: &[u8], tag: &[u8]) -> Result<(), Error> {
     hmac_sha256::verify(key, data, tag)
 }
+
+pub mod hmac_sha512;
+pub mod legacy_hmac_sha1;
 
 pub mod hmac_sha256 {
     //! HMAC-SHA-256 (RFC 2104), explicitly: a key of any length of at least one byte

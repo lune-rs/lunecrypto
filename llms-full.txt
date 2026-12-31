@@ -72,11 +72,24 @@ cover the rest.
   `EncapsulationKey` and an X25519 `PublicKey`.
 - **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
   signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
-  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Pick
-  `sign::ed25519` (64-byte signatures, 32-byte keys) when size matters (tokens, QR codes,
-  constrained links), when a verifier you do not control accepts only Ed25519, or when an audited
-  classical implementation is required; it is not post-quantum. Use `sign::mldsa87` when a
-  protocol names security category 5. There is no hybrid signature in this release.
+  `ml-dsa` crate, has never been independently audited (see [security](security.md)). Prefer
+  ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30
+  and disallows new signatures with them after 2027; ML-DSA is the replacement. Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
+  matters (tokens, QR codes, constrained links), a verifier you do not control accepts only
+  Ed25519, or an audited classical implementation is required; it is not post-quantum. Use
+  `sign::mldsa44` when a protocol names ML-DSA-44 and `sign::mldsa87` when a protocol names
+  security category 5. There is no hybrid signature in this release.
+- **Use ES256 (`sign::ecdsa_p256`) only when the other side does not accept ML-DSA.** It is there
+  for compatibility: its crates are not audited, nonce material stays in memory after signing and
+  constant-time behaviour is not proven (see [security](security.md)).
+- **Use `mac::legacy_hmac_sha1` only for one-time codes** (HOTP, TOTP). Everything else starts from
+  `mac::compute`. The application truncates the tag to a code, compares codes in constant time,
+  limits attempts and refuses a code that was already used.
+- **Know what sessions and groups rest on.** Session identities are Ed25519, and MLS groups use
+  X25519 and Ed25519 and have no post-quantum protection at all. NIST's deprecation of
+  2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits) and
+  disallows new Ed25519 signatures after 2027. ML-DSA is the replacement, but neither offers an
+  ML-DSA identity. See [security](security.md).
 - **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
   nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
   (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
@@ -141,6 +154,28 @@ cover the rest.
 - **In TypeScript, `await init()` once, `free()` every key object and `fill(0)` every secret
   copy.** Do it in a `finally`, so a thrown `LunecryptoError` does not skip it. A key class keeps its
   key in wasm memory until `free()`; a `Uint8Array` you receive is a copy in the JavaScript heap.
+
+## Passkeys
+
+What goes with each COSE algorithm number, for a `WebAuthn` passkey (authenticator or relying
+party):
+
+| COSE | Algorithm | Module | Public key | Signature |
+|---|---|---|---|---|
+| -7 | ES256, only when ML-DSA is not offered | `sign::ecdsa_p256` | `x` and `y` of the verifying key, 32 bytes each, curve P-256 (`crv` 1), never compressed | ASN.1 DER (at most 72 bytes) |
+| -48 | ML-DSA-44 | `sign::mldsa44` | 1312 raw bytes | 2420 raw bytes |
+| -49 | ML-DSA-65 | `sign` (`sign::mldsa65`) | 1952 raw bytes | 3309 raw bytes |
+
+- **Refuse an algorithm number you did not offer or do not know.** Never guess an algorithm from
+  the key or signature length.
+- **Sign and verify the bytes the protocol defines** (for an assertion, `authData` followed by the
+  SHA-256 of `clientDataJSON`). Pass the bytes themselves: ES256 hashes them itself, and ML-DSA
+  signs them with the empty context.
+- **The encodings differ.** A `WebAuthn` ES256 signature is DER, and lunecrypto offers no raw
+  `r || s` form; ML-DSA signatures and keys are the raw FIPS 204 byte strings.
+- **The protocol's checks are the application's.** lunecrypto checks a signature and nothing else:
+  the challenge, the origin, the relying-party id hash, user presence and user verification, and
+  the signature counter are yours.
 
 ## Pairing
 
@@ -212,7 +247,11 @@ the application's job; [security](security.md) says why.
   that names the purpose.
 - **Never assume a signature or a key from the wire is valid because it parsed.** Key types check
   only length when built; the real check happens in `verify`, `encapsulate` and `diffie_hellman`
-  and fails with `Rejected`. Never skip those calls.
+  and fails with `Rejected`. Never skip those calls. (The ES256 key types check the bytes when
+  built, which still says nothing about who holds the key.)
+- **Never use a signature as an identifier, a key, a nonce or a replay marker.** ML-DSA signs with
+  fresh randomness and ES256 accepts both forms of `s`, so one message has many valid
+  signatures.
 - **Never use the box as a key commitment.** A box is not key-committing: one box can be crafted to
   open under two keys. Where the key itself must be bound to the data, add a separate commitment.
 - **Never use a hash or a MAC to protect a password, and never derive a key from a password with
@@ -244,7 +283,9 @@ the application's job; [security](security.md) says why.
 - **Never compare MLS bytes, and never read an MLS message as an identifier.** Key packages,
   commits, Welcomes, messages and envelopes depend on the clock and, on native targets, on thread
   scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
-  fingerprints), not bytes. MLS here is X25519 and Ed25519 and is not post-quantum.
+  fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30
+  (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not
+  offer), and has no post-quantum protection.
 - **Never discard a staged commit the delivery service ordered.** A member that discards a commit
   the others merged falls out of step and can rejoin only through a new Welcome. A removed member
   keeps everything it already had: removal protects later epochs only.
@@ -355,7 +396,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Authenticate a message with a shared key
 
 - **Use when:** Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
-- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify.
+- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify. A protocol that names HMAC-SHA-512: task authenticate-hmac-sha512. One-time codes: task legacy-hmac-sha1.
 - **Items:**
   - `lunecrypto::mac::Key`
   - `lunecrypto::mac::Tag`
@@ -374,6 +415,46 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/authenticate-message/c/main.c`](../../examples/authenticate-message/c/main.c)
 - **Example (Go):** [`examples/authenticate-message/go/main.go`](../../examples/authenticate-message/go/main.go)
 - **Example (TypeScript):** [`examples/authenticate-message/ts/main.ts`](../../examples/authenticate-message/ts/main.ts)
+
+<a id="authenticate-hmac-sha512"></a>
+
+## Authenticate a message with HMAC-SHA-512
+
+- **Use when:** A protocol or format names HMAC-SHA-512: a 64-byte tag under a shared key of any length of at least one byte (generated keys are 64 bytes). Same flow as task authenticate-message.
+- **Do not use when:** You have a free choice (task authenticate-message), a third party must be able to verify (task sign), or the data must be hidden (task encrypt).
+- **Items:**
+  - `lunecrypto::mac::hmac_sha512::Key`
+  - `lunecrypto::mac::hmac_sha512::Tag`
+  - `lunecrypto::mac::hmac_sha512::generate_key`
+  - `lunecrypto::mac::hmac_sha512::compute`
+  - `lunecrypto::mac::hmac_sha512::verify`
+- **C:** `LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN`, `LC_MAC_HMAC_SHA512_TAG_LEN`, `lc_mac_hmac_sha512_compute`, `lc_mac_hmac_sha512_generate_key`, `lc_mac_hmac_sha512_tag_t`, `lc_mac_hmac_sha512_verify`
+- **Go:** `mac/hmacsha512.Compute`, `mac/hmacsha512.GenerateKey`, `mac/hmacsha512.Key`, `mac/hmacsha512.KeyFromBytes`, `mac/hmacsha512.Tag`, `mac/hmacsha512.TagFromBytes`, `mac/hmacsha512.Verify`
+- **TypeScript:** `HmacSha512Key`, `macHmacSha512Compute`, `macHmacSha512GenerateKey`, `macHmacSha512Verify`
+- **Example:** [`examples/authenticate-hmac-sha512/rust/main.rs`](../../examples/authenticate-hmac-sha512/rust/main.rs)
+- **Example (C):** [`examples/authenticate-hmac-sha512/c/main.c`](../../examples/authenticate-hmac-sha512/c/main.c)
+- **Example (Go):** [`examples/authenticate-hmac-sha512/go/main.go`](../../examples/authenticate-hmac-sha512/go/main.go)
+- **Example (TypeScript):** [`examples/authenticate-hmac-sha512/ts/main.ts`](../../examples/authenticate-hmac-sha512/ts/main.ts)
+
+<a id="legacy-hmac-sha1"></a>
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it
+
+- **Use when:** Only for one-time codes (RFC 4226 HOTP, RFC 6238 TOTP) and existing protocols that require HMAC-SHA-1. lunecrypto computes the HMAC only: the application truncates it to a code, compares codes in constant time, limits attempts and refuses a code that was already used.
+- **Do not use when:** Any new design (task authenticate-message), or you want a SHA-1 hash (lunecrypto has none).
+- **Items:**
+  - `lunecrypto::mac::legacy_hmac_sha1::Key`
+  - `lunecrypto::mac::legacy_hmac_sha1::Tag`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key`
+  - `lunecrypto::mac::legacy_hmac_sha1::compute`
+  - `lunecrypto::mac::legacy_hmac_sha1::verify`
+- **C:** `LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN`, `LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN`, `lc_mac_legacy_hmac_sha1_compute`, `lc_mac_legacy_hmac_sha1_generate_key`, `lc_mac_legacy_hmac_sha1_tag_t`, `lc_mac_legacy_hmac_sha1_verify`
+- **Go:** `mac/legacyhmacsha1.Compute`, `mac/legacyhmacsha1.GenerateKey`, `mac/legacyhmacsha1.Key`, `mac/legacyhmacsha1.KeyFromBytes`, `mac/legacyhmacsha1.Tag`, `mac/legacyhmacsha1.TagFromBytes`, `mac/legacyhmacsha1.Verify`
+- **TypeScript:** `LegacyHmacSha1Key`, `macLegacyHmacSha1Compute`, `macLegacyHmacSha1GenerateKey`, `macLegacyHmacSha1Verify`
+- **Example:** [`examples/legacy-hmac-sha1/rust/main.rs`](../../examples/legacy-hmac-sha1/rust/main.rs)
+- **Example (C):** [`examples/legacy-hmac-sha1/c/main.c`](../../examples/legacy-hmac-sha1/c/main.c)
+- **Example (Go):** [`examples/legacy-hmac-sha1/go/main.go`](../../examples/legacy-hmac-sha1/go/main.go)
+- **Example (TypeScript):** [`examples/legacy-hmac-sha1/ts/main.ts`](../../examples/legacy-hmac-sha1/ts/main.ts)
 
 <a id="derive-keys"></a>
 
@@ -527,7 +608,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with a key pair (post-quantum default)
 
 - **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
-- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519, knowing that NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
 - **Items:**
   - `lunecrypto::sign::SigningKey`
   - `lunecrypto::sign::VerifyingKey`
@@ -549,12 +630,33 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/sign/go/main.go`](../../examples/sign/go/main.go)
 - **Example (TypeScript):** [`examples/sign/ts/main.ts`](../../examples/sign/ts/main.ts)
 
+<a id="sign-mldsa44"></a>
+
+## Sign data with ML-DSA-44
+
+- **Use when:** A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
+- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::mldsa44::SigningKey`
+  - `lunecrypto::sign::mldsa44::VerifyingKey`
+  - `lunecrypto::sign::mldsa44::generate_key`
+  - `lunecrypto::sign::mldsa44::verifying_key`
+  - `lunecrypto::sign::mldsa44::sign`
+  - `lunecrypto::sign::mldsa44::verify`
+- **C:** `LC_SIGN_MLDSA44_SIGNATURE_LEN`, `LC_SIGN_MLDSA44_SIGNING_KEY_LEN`, `LC_SIGN_MLDSA44_VERIFYING_KEY_LEN`, `lc_sign_mldsa44_generate_key`, `lc_sign_mldsa44_sign`, `lc_sign_mldsa44_signing_key_t`, `lc_sign_mldsa44_verify`, `lc_sign_mldsa44_verifying_key`, `lc_sign_mldsa44_verifying_key_t`
+- **Go:** `sign/mldsa44.GenerateKey`, `sign/mldsa44.Sign`, `sign/mldsa44.SigningKey`, `sign/mldsa44.SigningKeyFromBytes`, `sign/mldsa44.Verify`, `sign/mldsa44.VerifyingKey`, `sign/mldsa44.VerifyingKeyFromBytes`
+- **TypeScript:** `MlDsa44SigningKey`, `MlDsa44VerifyingKey`, `signMldsa44GenerateKey`, `signMldsa44Sign`, `signMldsa44Verify`, `signMldsa44VerifyingKey`
+- **Example:** [`examples/sign-mldsa44/rust/main.rs`](../../examples/sign-mldsa44/rust/main.rs)
+- **Example (C):** [`examples/sign-mldsa44/c/main.c`](../../examples/sign-mldsa44/c/main.c)
+- **Example (Go):** [`examples/sign-mldsa44/go/main.go`](../../examples/sign-mldsa44/go/main.go)
+- **Example (TypeScript):** [`examples/sign-mldsa44/ts/main.ts`](../../examples/sign-mldsa44/ts/main.ts)
+
 <a id="sign-mldsa87"></a>
 
 ## Sign data with ML-DSA-87
 
 - **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
-- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::mldsa87::SigningKey`
   - `lunecrypto::sign::mldsa87::VerifyingKey`
@@ -574,7 +676,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with Ed25519
 
-- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. Verification is strict.
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
 - **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
 - **Items:**
   - `lunecrypto::sign::ed25519::SigningKey`
@@ -591,12 +693,34 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/sign-ed25519/go/main.go`](../../examples/sign-ed25519/go/main.go)
 - **Example (TypeScript):** [`examples/sign-ed25519/ts/main.ts`](../../examples/sign-ed25519/ts/main.ts)
 
+<a id="sign-ecdsa-p256"></a>
+
+## Sign data with ES256, for compatibility only
+
+- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design: NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027, so use ML-DSA (task sign) for anything new. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
+- **Do not use when:** You have any choice of algorithm (task sign is post-quantum), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::ecdsa_p256::SigningKey`
+  - `lunecrypto::sign::ecdsa_p256::VerifyingKey`
+  - `lunecrypto::sign::ecdsa_p256::MAX_SIGNATURE_LEN`
+  - `lunecrypto::sign::ecdsa_p256::generate_key`
+  - `lunecrypto::sign::ecdsa_p256::verifying_key`
+  - `lunecrypto::sign::ecdsa_p256::sign`
+  - `lunecrypto::sign::ecdsa_p256::verify`
+- **C:** `LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN`, `LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN`, `LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN`, `LC_SIGN_ECDSA_P256_X_OFFSET`, `LC_SIGN_ECDSA_P256_Y_OFFSET`, `lc_sign_ecdsa_p256_generate_key`, `lc_sign_ecdsa_p256_sign`, `lc_sign_ecdsa_p256_signing_key_check`, `lc_sign_ecdsa_p256_signing_key_t`, `lc_sign_ecdsa_p256_verify`, `lc_sign_ecdsa_p256_verifying_key`, `lc_sign_ecdsa_p256_verifying_key_check`, `lc_sign_ecdsa_p256_verifying_key_t`
+- **Go:** `sign/ecdsap256.GenerateKey`, `sign/ecdsap256.MaxSignatureLen`, `sign/ecdsap256.Sign`, `sign/ecdsap256.SigningKey`, `sign/ecdsap256.SigningKeyFromBytes`, `sign/ecdsap256.Verify`, `sign/ecdsap256.VerifyingKey`, `sign/ecdsap256.VerifyingKeyFromBytes`, `sign/ecdsap256.VerifyingKeyFromCoordinates`
+- **TypeScript:** `EcdsaP256SigningKey`, `EcdsaP256VerifyingKey`, `signEcdsaP256GenerateKey`, `signEcdsaP256Sign`, `signEcdsaP256Verify`, `signEcdsaP256VerifyingKey`
+- **Example:** [`examples/sign-ecdsa-p256/rust/main.rs`](../../examples/sign-ecdsa-p256/rust/main.rs)
+- **Example (C):** [`examples/sign-ecdsa-p256/c/main.c`](../../examples/sign-ecdsa-p256/c/main.c)
+- **Example (Go):** [`examples/sign-ecdsa-p256/go/main.go`](../../examples/sign-ecdsa-p256/go/main.go)
+- **Example (TypeScript):** [`examples/sign-ecdsa-p256/ts/main.ts`](../../examples/sign-ecdsa-p256/ts/main.ts)
+
 <a id="agree-x25519"></a>
 
 ## Agree a shared secret with X25519
 
 - **Use when:** A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; for a general key exchange with a context use task exchange-key.
-- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer (task exchange-key does).
+- **Do not use when:** You need a complete, authenticated key exchange (X25519 authenticates nobody), you would use the output directly as a key (derive keys with task derive-keys), or the exchange must resist a quantum computer (task exchange-key does). NIST's deprecation of 2026-12-30 of curves smaller than 384 bits covers X25519, although it does not name it (see docs/guide/security.md).
 - **Items:**
   - `lunecrypto::kex::x25519::SecretKey`
   - `lunecrypto::kex::x25519::PublicKey`
@@ -616,7 +740,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Publish prekey bundles for end-to-end sessions
 
 - **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
-- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum; the composition is unaudited.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum, and NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (ML-DSA is the replacement, which session identities do not offer); the composition is unaudited.
 - **Items:**
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Bundle`
@@ -635,7 +759,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Start and run an end-to-end session
 
-- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`.
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30, disallowing new signatures with it after 2027; ML-DSA is the replacement, which session identities do not offer (see docs/guide/security.md).
 - **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
 - **Items:**
   - `lunecrypto::session::Session`
@@ -671,7 +795,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Create an end-to-end encrypted group and add members
 
 - **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
-- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519 and is not post-quantum), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
 - **Items:**
   - `lunecrypto::mls::Client`
   - `lunecrypto::mls::Group`
@@ -695,7 +819,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Send, receive and change an end-to-end encrypted group
 
-- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`.
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`. Groups use X25519 and Ed25519, which NIST deprecated on 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), and have no post-quantum protection.
 - **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
 - **Items:**
   - `lunecrypto::mls::Group`
@@ -745,13 +869,19 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::mac::hmac_sha512::generate_key_with_rng`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key_with_rng`
   - `lunecrypto::sign::generate_key_with_rng`
   - `lunecrypto::sign::sign_with_rng`
   - `lunecrypto::sign::mldsa65::generate_key_with_rng`
   - `lunecrypto::sign::mldsa65::sign_with_rng`
+  - `lunecrypto::sign::mldsa44::generate_key_with_rng`
+  - `lunecrypto::sign::mldsa44::sign_with_rng`
   - `lunecrypto::sign::mldsa87::generate_key_with_rng`
   - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
+  - `lunecrypto::sign::ecdsa_p256::generate_key_with_rng`
+  - `lunecrypto::sign::ecdsa_p256::sign_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::password::hash_with_rng`
   - `lunecrypto::password::argon2id::hash_with_rng`
@@ -961,8 +1091,10 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 | Module | Secret key (what you store) | Public key | Signature or ciphertext | Standard |
 |---|---|---|---|---|
 | `sign::ed25519` | 32-byte seed | 32 bytes | 64 bytes, `R ‖ S` | RFC 8032 (empty context) |
+| `sign::mldsa44` | 32-byte seed `ξ` | 1312 bytes | 2420 bytes | FIPS 204, ML-DSA-44 |
 | `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
 | `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
+| `sign::ecdsa_p256` (compatibility only) | 32-byte scalar, big-endian | 65 bytes, `04 ‖ x ‖ y` | strict DER, at most 72 bytes | FIPS 186-5 and SEC 1, ES256 |
 | `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
 | `kem::mlkem1024` | 64-byte seed `d ‖ z` | 1568 bytes | 1568 bytes | FIPS 203, ML-KEM-1024 |
 | `kem::xwing` (default `kem`) | 32-byte seed | 1216 bytes | 1120 bytes | draft-connolly-cfrg-xwing-kem-11 |
@@ -976,7 +1108,21 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 - **Public keys, signatures and ciphertexts are the standard byte strings**, with no length
   prefix or header added. Building a key type checks only the length; the full check runs when
   the key is used (`verify`, `encapsulate`, `diffie_hellman`) and fails with `Rejected`: the
-  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding.
+  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding. The ES256
+  key types are the exception: they exist only after the bytes have been checked to be a key.
+- **ES256** (`sign::ecdsa_p256`) is for protocols that require it: NIST deprecated P-256 on
+  2026-12-30 and disallows new signatures with it after 2027; use ML-DSA for anything new.
+  These are standard formats with **no lunecrypto version byte**:
+  - private key: exactly 32 bytes, the scalar, big-endian, from 1 to n - 1;
+  - public key: exactly 65 bytes, `04 || x || y` (`x` at offset 1, `y` at offset 33), a point on
+    the curve; compressed points are refused;
+  - signature: a strict DER `Ecdsa-Sig-Value`, at most 72 bytes; the raw 64-byte `r || s` form is
+    refused.
+
+  Signing emits a low `s` and both halves are accepted on verification. PKCS#8 and ECDH are not
+  offered.
+- **Ed25519** is deprecated by NIST since 2026-12-30, with no new signatures after 2027 (see
+  [security](security.md)); ML-DSA is the replacement. The bytes do not change.
 - **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
   per signature, so two signatures of one message differ and both verify). The pure ML-DSA
   signature is meant; HashML-DSA (a pre-hashed message) is not offered.
@@ -1037,7 +1183,9 @@ formats are frozen at 1.0; a change is a new suite id.
 Suite `0x0004` is: PQXDH over X25519, SHA-256 and ML-KEM-1024; Ed25519 + X25519 identities;
 XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0.11.2 with the
 8-byte-MAC configuration. The authentication is Ed25519 and X25519, so it is not post-quantum
-(PQXDH §4.8); the confidentiality of the key agreement is.
+(PQXDH §4.8); the confidentiality of the key agreement is. NIST deprecated Ed25519, and curves
+smaller than 384 bits generally, on 2026-12-30, and disallows new Ed25519 signatures after 2027;
+ML-DSA is the replacement, which session identities do not offer (see [security](security.md)).
 
 Notation: `‖` is concatenation. Integers are big-endian. A *key id* is a `u32`. "Strict Ed25519"
 is RFC 8032 pure Ed25519 with the empty context, verifying with the strict rules (a small-order
@@ -1356,8 +1504,10 @@ not version it. The two definitions below are frozen at 1.0; a change is a new s
 The default cipher suite of a group is MLS `0x0003`
 (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
-and interoperate. Neither is post-quantum. Do not confuse the MLS code point (a protocol value)
-with lunecrypto's suite id `0x0005` (the envelope format below).
+and interoperate. Neither is post-quantum, and NIST deprecated curves smaller than 384 bits
+(Ed25519 by name) on 2026-12-30 and disallows new Ed25519 signatures after 2027; ML-DSA is the
+replacement, which MLS here does not offer (see [security](security.md)). Do not confuse the MLS
+code point (a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
 
 Notation: `‖` is concatenation. Integers are big-endian.
 
@@ -1631,7 +1781,7 @@ lunecrypto wire format carries a suite id so that a weak primitive can be replac
 
 ## Dependency table
 
-Status `in use` means the crate is in the dependency tree of the current release. A version is
+Status `in use` means the crate is in the dependency tree of the current source. A version is
 the one resolved in `Cargo.lock`. Licenses are those reported by crates.io for that version. A
 README is quoted as it stands on the cited URL on the read date, which may be newer than the
 version in use; where a row says the crates.io copy, the README shipped in that exact version was
@@ -1644,12 +1794,17 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead`; named inside `hpke` as the AEAD of `pairing`'s suite (export only, nothing is sealed) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512; SHA-384 inside `hpke`'s HKDF-SHA384 for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-25). Not verified elsewhere. | in use |
-| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `sha1` | 0.11.0 | MIT OR Apache-2.0 | SHA-1, only inside legacy HMAC-SHA-1 (`mac::legacy_hmac_sha1`, for one-time codes); there is no SHA-1 hash API | The README warns that SHA-1 is cryptographically broken and that the crate is provided for legacy interoperability only; no audit stated (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha1/README.md, read 2026-12-31). Not verified elsewhere. | in use |
+| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256, HMAC-SHA-512 and legacy HMAC-SHA-1 (one-time codes) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256; HKDF-SHA384 inside `hpke` for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `ed25519-dalek` | 3.0.0 | BSD-3-Clause | Ed25519 signatures | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/ed25519-dalek/README.md, read 2026-11-25). | in use |
 | `x25519-dalek` | 3.0.0 | BSD-3-Clause | X25519 key agreement | Quarkslab audited the dalek libraries in 2019 (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25): curve25519-dalek in depth, ed25519-dalek and x25519-dalek only a quick look; no crate versions are stated there, so 3.0.0 is not shown to be covered. The crate README states no audit (https://raw.githubusercontent.com/dalek-cryptography/curve25519-dalek/main/x25519-dalek/README.md, read 2026-11-25). | in use |
+| `p256` | 0.14.0 | Apache-2.0 OR MIT | NIST P-256, only for ES256 (`sign::ecdsa_p256`), which is there for compatibility and is not a choice for a new design (decision D131) | Not audited. The README shipped in the 0.14.0 crate, read 2026-12-31: "The elliptic curve arithmetic contained in this crate has never been independently audited!" and "USE AT YOUR OWN RISK!". The README on the repository's master branch carries a notice (https://raw.githubusercontent.com/RustCrypto/elliptic-curves/master/p256/README.md, read 2026-12-31): "December 2026 security notice", "We are assessing public reports about the security of P-256. As a precaution, we recommend against choosing P-256 for new applications." The notice says the reports give too little detail to estimate the cost of a new attack. | in use |
+| `ecdsa` | 0.17.1 | Apache-2.0 OR MIT | The ECDSA signing and verification that `p256` runs | Not audited. The README shipped in the 0.17.1 crate, read 2026-12-31: "The ECDSA implementation contained in this crate has never been independently audited for security!" The signing nonce comes from `rfc6979` 0.6.0, which does not erase its working state, so nonce material stays in memory after a signature; its README states no audit (shipped README, read 2026-12-31). | in use |
+| `primeorder` | 0.14.0 | Apache-2.0 OR MIT | The curve arithmetic under `p256` | Not audited. The README shipped in the 0.14.0 crate, read 2026-12-31: "The elliptic curve arithmetic contained in this crate has never been independently audited!" The field arithmetic below it is `primefield` 0.14.0, whose README states no audit, and `crypto-bigint` 0.7.12, whose README says it was audited by NCC Group with no significant findings and that "the implementation has diverged significantly since the last audit" (shipped READMEs, read 2026-12-31). | in use |
+| `crypto-bigint` | 0.7.12 | Apache-2.0 OR MIT | Big-integer arithmetic under `p256` and `ecdsa` (through `elliptic-curve`, `primefield` and `rfc6979`); not named by lunecrypto | Audited, then changed a lot. The README shipped in the 0.7.12 crate, read 2026-12-31: "This crate has been audited by NCC Group with no significant findings." and "Note that the implementation has diverged significantly since the last audit." The version in use is not shown to be covered. | in use |
 | `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
 | `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-25). | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
@@ -1679,6 +1834,9 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Advisories.** `cargo deny check advisories` against the RustSec database fetched on
   2026-11-25 reports none for any crate in the table, at the versions in `Cargo.lock`. No pinned
   version is yanked (crates.io, queried per version on the same day).
+- **Advisories, rows added since.** `cargo deny check advisories` on 2026-12-31 reports none, at
+  the versions in `Cargo.lock`, which includes the rows added after 2026-11-25 (`sha1`, `p256`,
+  `ecdsa`, `primeorder`, `crypto-bigint`). The rest of this section was not re-checked.
 - **RUSTSEC-2026-0620 (read 2026-12-05).** `curve25519-dalek` 5.0.0 (reached through
   `ed25519-dalek`, `x25519-dalek`, `hpke` and `vodozemac`) computed wrong results for scalar
   multiplication on an attacker-chosen point, on the AVX-512 backend only. No lunecrypto build
@@ -1700,7 +1858,8 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
   ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
   default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
-  below).
+  below), which NIST deprecated on 2026-12-30 and disallows for new signatures after 2027 (next
+  section); ML-DSA is the replacement.
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -1711,6 +1870,34 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   outside its adapter module, so a backend can be swapped behind the core traits.
 - **Supply chain.** `cargo deny check` (advisories, licenses, sources, no duplicate versions)
   is part of the gate.
+
+## NIST deprecation of P-256 and Ed25519 (2026-12-30)
+
+NIST's page on cryptographic transitions (https://csrc.nist.gov/projects/crypto-transitions, last
+updated 2026-12-30, read 2026-12-31) says that "elliptic-curve cryptography on curves smaller than
+384 bits, including P-256 and Ed25519, is deprecated" and recommends migrating off these curves
+now. After 2027-12-31 they are disallowed, except for legacy use: verifying signatures and
+recomputing keys for information that is already protected. A joint statement of the same day
+(https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography,
+read 2026-12-31) names them too. No attack is published. X25519 is not named there; it is also a
+curve smaller than 384 bits, so the general sentence covers it as written.
+
+What this touches in lunecrypto:
+
+- **Ed25519 signatures (`sign::ed25519`) and ES256 (`sign::ecdsa_p256`).** For anything new use
+  ML-DSA (`sign`), one of the standards NIST names as the target. Its crate here has never been
+  independently audited (next section).
+- **Sessions.** Identities and bundle signatures are Ed25519 (with X25519 for key agreement). The
+  first key agreement also uses ML-KEM-1024, so its confidentiality is post-quantum; the
+  authentication and the ratchet after the first message are classical. No other identity type is
+  offered.
+- **MLS groups.** Both suites use X25519 and Ed25519, so a group has no post-quantum protection at
+  all. No other suite is offered.
+- **Raw X25519 (`kex::x25519`).** The defaults of `kem`, `sealed` and `kex` use X-Wing, which
+  combines X25519 with ML-KEM-768, so an attacker must break both.
+
+Nothing is removed or switched off: these are frozen 1.0 interfaces and formats, and a caller has
+to choose.
 
 ## Unaudited post-quantum crates
 
@@ -1726,6 +1913,9 @@ that means for a user of the library:
   choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
   had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
   size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+  NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (section
+  above), so use it only where a protocol or a constraint leaves no room for ML-DSA, the
+  replacement.
 - **X-Wing's specification is an individual Internet-Draft**
   (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
   The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
@@ -1753,6 +1943,42 @@ instead of giving a value that looks fine:
   signatures.
 - **ML-DSA signs hedged (D45)** with fresh randomness per signature; a failing randomness
   source gives `Error::Rng` and no signature.
+
+## ES256: ECDSA P-256, for compatibility only (D131)
+
+`lunecrypto::sign::ecdsa_p256` (ECDSA over P-256 with SHA-256, COSE algorithm -7; C
+`lc_sign_ecdsa_p256_*`, Go `sign/ecdsap256`, JavaScript `EcdsaP256*`) exists only because some
+protocols and relying parties require ES256, for example a passkey for a site that offers no
+ML-DSA algorithm. It is never a default and not a choice for a new design: it is not post-quantum,
+NIST deprecated its curve (above), and the README of the `p256` repository recommends against P-256
+for new applications (row above). It has no feature switch: every build of lunecrypto, the C
+library, the Go package and the JavaScript package contains it (decision D132).
+
+- **Not audited.** The `p256` 0.14.0 README says: "The elliptic curve arithmetic contained in this
+  crate has never been independently audited!" The `ecdsa` 0.17.1 README says: "The ECDSA
+  implementation contained in this crate has never been independently audited for security!" (both
+  shipped in those crates, read 2026-12-31). `crypto-bigint`, under both, was audited by NCC Group,
+  but its README says that "the implementation has diverged significantly since the last audit"
+  (row above).
+- **Timing.** Constant-time behaviour is a goal of the vendor, not something proven, and lunecrypto
+  has not measured it. The `p256` README says the crate is designed for it but "has not been
+  thoroughly assessed to ensure that generated assembly is constant time on common CPU
+  architectures"; the `ecdsa` README says timing variability can exist in a concrete curve
+  implementation; `crypto-bigint` says its constant-time behaviour assumes an optimized build with
+  `debug-assertions` and `overflow-checks` off, which is Cargo's release default (same READMEs,
+  read 2026-12-31).
+- **Nonce material is not wiped.** Signing is hedged (RFC 6979 plus 32 fresh random bytes), but
+  `rfc6979` 0.6.0 does not erase its generator state, and the nonce bytes derived from it are not
+  wiped either. Someone who reads that memory and has a signature can compute the private key.
+  What is wiped of the key itself, per language, is in [bindings](bindings.md).
+- **Low `s` on signing, both on verification.** `sign` always returns a low `s`; `verify` accepts a
+  low or a high one, because other signers may produce either. A signature is therefore not a
+  unique identifier: never use one as a key, a nonce or a replay marker.
+- **Checks.** A key exists only after its bytes have been checked (a scalar in range, or a point on
+  the curve in the 65-byte uncompressed form), and a signature must be strict DER of at most 72
+  bytes. The tests use the RFC 6979 known answers, Wycheproof and a Go standard library reference.
+  That shows correct results on those inputs; it is not an audit and says nothing about timing or
+  memory attacks.
 
 ## What `sealed` and `kex` add (D51, D53)
 
@@ -1921,7 +2147,10 @@ on vodozemac for the ratchet. The byte-level definition is in [formats](formats.
   secret mixes X25519 and ML-KEM-1024, so recording traffic now and breaking X25519 later does
   not reveal it. Identities and bundle signatures are Ed25519 and X25519: a quantum adversary who
   breaks them can impersonate a party in a new conversation, though not read past ones (PQXDH
-  §4.8). The ratchet after the first message is classical (X25519, Olm).
+  §4.8). The ratchet after the first message is classical (X25519, Olm). NIST deprecated Ed25519
+  on 2026-12-30 and disallows new signatures with it after 2027 (see "NIST deprecation of P-256
+  and Ed25519"); ML-DSA is the replacement for signatures, and session identities do not offer
+  it.
 - **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
   inside it. A server can substitute its own bundle unless the initiator compares the identity
   fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
@@ -2001,7 +2230,10 @@ and is not shown to cover this version or this glue. What it gives and what it d
   a quantum adversary who breaks X25519 or Ed25519 reads recorded groups and can impersonate
   members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
   draft has no code points), and openmls's own post-quantum code points are not the draft's, so
-  none ships.
+  none ships. A group therefore has no post-quantum protection at all, and NIST deprecated the
+  curves of both suites' signatures and key agreement on 2026-12-30 and disallows new Ed25519
+  signatures after 2027; ML-DSA is the replacement, which MLS here does not offer (see "NIST
+  deprecation of P-256 and Ed25519").
 - **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
   it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
   out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an
@@ -2316,22 +2548,28 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 | constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
-and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa65,mldsa87,ed25519}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
-module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
-it, as in Rust.
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and
+`mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and `kdf/hkdfsha256`, `password` and
+`password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`, `kem` and
+`kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The
+package of a module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a
+package below it, as in Rust.
 
 Typed keys are the binding's form of hard rule 7: in Go and TypeScript a 32-byte AEAD key and an
 HMAC key are different types, so one cannot be passed for the other, and in C every fixed-size
 key, digest, tag and shared secret is its own struct type. **The one exception is the C HMAC
-key**: its length is chosen by the caller (any length of at least one byte), so
-`lc_mac_generate_key`, `lc_mac_compute` and `lc_mac_verify` take it as a byte input
-`(key, key_len)` and the C compiler does not stop you from passing an AEAD key's `bytes` as a MAC
-key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
+keys**: their length is chosen by the caller (any length of at least one byte), so the
+`lc_mac_*` functions (HMAC-SHA-256, `lc_mac_hmac_sha512_*` and `lc_mac_legacy_hmac_sha1_*`
+included) take a key as a byte input `(key, key_len)` and the C compiler does not stop you from
+passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from
+every other key yourself (one buffer per purpose, named for it).
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
+The ES256 key types are an exception (compatibility only: NIST deprecated P-256 on 2026-12-30):
+not every byte string is a P-256 key, so Go and TypeScript check the bytes when the key is built
+and refuse with `Rejected`, and in C you check a struct you filled yourself with
+`lc_sign_ecdsa_p256_signing_key_check` or `lc_sign_ecdsa_p256_verifying_key_check`.
 
 ## C: the buffer protocol
 
@@ -2564,6 +2802,12 @@ its secrets on the heap, so consuming or freeing it wipes them there, also in a 
 copy the compiler made on the stack while a call ran (a value passed by value, or one not yet moved
 to the heap) is not wiped.
 
+An ES256 signing key in Rust and in the JavaScript class `EcdsaP256SigningKey` is kept in one heap
+block that is wiped on drop or `free()`, also in a release build. Copies on the stack, including
+the ones the `p256` and `ecdsa` crates make while signing, are not wiped, and those crates leave
+nonce material in memory after signing (see [Security](security.md)). The C struct is yours to
+`lc_wipe` and the Go key is yours to `Wipe()`, with the limits of the table above.
+
 None of the three can wipe what a language runtime has copied. If an attacker who can read process
 memory is in your threat model, keep secrets out of the Go and JavaScript heaps as far as you can
 (derive them in one call, use them at once, wipe) and prefer the C binding for the key-handling
@@ -2576,11 +2820,16 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run four vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `pairing_cross_language_v1.txt` (pairing), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
-from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
-refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of all four. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run five vector files,
+`crates/lunecrypto-testkit/goldens/cross_language_v1.txt` (the primitives),
+`pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
+HMAC-SHA-512 and legacy HMAC-SHA-1, from the Go standard library reference and the library),
+`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded
+fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
+refused key packages and messages, and a three-member round trip that asserts behaviour), produced
+by the library itself: the Rust, C, Go and JavaScript runners each check that they ran every line
+of all five. (The browser test runs the primitives, pairing and signature and MAC files.)
+`cargo xtask examples` builds and runs every task's example in all four languages.
 
 ---
 
@@ -3863,6 +4112,520 @@ try {
     'a truncated tag must be Rejected',
   );
   console.log('authenticate-message: ok');
+} finally {
+  key.free();
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`)
+
+Source: `examples/authenticate-hmac-sha512/rust/main.rs`
+
+```rust
+//! Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512.
+
+use lunecrypto::{Error, mac::hmac_sha512};
+
+fn main() -> Result<(), Error> {
+    let key = hmac_sha512::generate_key()?;
+    let tag = hmac_sha512::compute(&key, b"message")?;
+
+    // Check a received tag with `verify`: constant time, and a truncated tag is refused.
+    hmac_sha512::verify(&key, b"message", tag.as_bytes())?;
+    assert_eq!(
+        hmac_sha512::verify(&key, b"other", tag.as_bytes()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        hmac_sha512::verify(
+            &key,
+            b"message",
+            tag.as_bytes().get(..16).unwrap_or_default()
+        ),
+        Err(Error::Rejected)
+    );
+
+    // `Tag` equality is constant time as well.
+    assert_eq!(tag, hmac_sha512::compute(&key, b"message")?);
+    println!("authenticate-hmac-sha512: ok");
+    Ok(())
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`), C
+
+Source: `examples/authenticate-hmac-sha512/c/main.c`
+
+```c
+/* Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512 (C).
+ *
+ * The same scenario as examples/authenticate-hmac-sha512/rust/main.rs. A MAC key is a byte buffer
+ * with a length (keys you bring may have any length of at least one byte).
+ *
+ * Secrets: the key is wiped with `lc_wipe` before exit and nothing secret is printed. A tag is
+ * never compared with `memcmp` (not constant time): a received tag is checked with
+ * `lc_mac_hmac_sha512_verify`, which is.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "authenticate-hmac-sha512"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    uint8_t key[LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN];
+    size_t key_len = sizeof key; /* in: capacity; out: bytes written */
+    lc_mac_hmac_sha512_tag_t tag;
+    int32_t status;
+    int result = 0;
+
+    memset(key, 0, sizeof key);
+    memset(&tag, 0, sizeof tag);
+
+    TRY(lc_mac_hmac_sha512_generate_key(key, &key_len));
+    TRY(lc_mac_hmac_sha512_compute(key, key_len, BYTES("message"), &tag));
+
+    /* Check a received tag with `lc_mac_hmac_sha512_verify`: constant time, and a truncated tag is refused. */
+    TRY(lc_mac_hmac_sha512_verify(key, key_len, BYTES("message"), tag.bytes, sizeof tag.bytes));
+    EXPECT(lc_mac_hmac_sha512_verify(key, key_len, BYTES("other"), tag.bytes, sizeof tag.bytes),
+           LC_ERROR_REJECTED);
+    EXPECT(lc_mac_hmac_sha512_verify(key, key_len, BYTES("message"), tag.bytes, 16), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(key, sizeof key);
+    lc_wipe(&tag, sizeof tag);
+    return result;
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`), Go
+
+Source: `examples/authenticate-hmac-sha512/go/main.go`
+
+```go
+// Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512 (Go).
+//
+// The same scenario as examples/authenticate-hmac-sha512/rust/main.rs.
+//
+// Secrets: the key is wiped before the program ends and nothing secret is printed. A tag is
+// never compared with == or bytes.Equal (not constant time): a received tag is checked with
+// hmacsha512.Verify, which is.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mac/hmacsha512"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "authenticate-hmac-sha512:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := hmacsha512.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	tag, err := hmacsha512.Compute(key, []byte("message"))
+	if err != nil {
+		return fmt.Errorf("Compute: %w", err)
+	}
+	received := tag.Bytes() // a tag travels as bytes next to the message
+
+	// Check a received tag with Verify: constant time, and a truncated tag is refused.
+	if err := hmacsha512.Verify(key, []byte("message"), received); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+	if err := hmacsha512.Verify(key, []byte("other"), received); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("another message gave %v, expected ErrRejected", err)
+	}
+	if err := hmacsha512.Verify(key, []byte("message"), received[:16]); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a truncated tag gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("authenticate-hmac-sha512: ok")
+	return nil
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`), TypeScript
+
+Source: `examples/authenticate-hmac-sha512/ts/main.ts`
+
+```ts
+// Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512 (TypeScript).
+//
+// The same scenario as examples/authenticate-hmac-sha512/rust/main.rs.
+//
+// Secrets: the wasm key object is freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. A tag is never compared byte by byte (not constant time): a
+// received tag is checked with macHmacSha512Verify, which is, and which throws when the tag is wrong.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`authenticate-hmac-sha512: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('authenticate-hmac-sha512: expected a LunecryptoError, but the call succeeded');
+}
+
+const key = lc.macHmacSha512GenerateKey(); // lives in wasm memory; free() zeroizes it
+try {
+  const data = encoder.encode('message');
+  const tag = lc.macHmacSha512Compute(key, data); // a tag travels as bytes next to the message
+
+  // Check a received tag with macHmacSha512Verify: constant time, and a truncated tag is refused.
+  lc.macHmacSha512Verify(key, data, tag);
+  check(
+    codeOf(() => lc.macHmacSha512Verify(key, encoder.encode('other'), tag)) === lc.ErrorCode.Rejected,
+    'another message must be Rejected',
+  );
+  check(
+    codeOf(() => lc.macHmacSha512Verify(key, data, tag.subarray(0, 16))) === lc.ErrorCode.Rejected,
+    'a truncated tag must be Rejected',
+  );
+  console.log('authenticate-hmac-sha512: ok');
+} finally {
+  key.free();
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`)
+
+Source: `examples/legacy-hmac-sha1/rust/main.rs`
+
+```rust
+//! Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code (RFC 4226).
+//!
+//! Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new
+//! designs. lunecrypto computes the HMAC only. The application truncates the tag to a code,
+//! compares codes in constant time, limits the attempts and refuses a used code.
+
+use lunecrypto::{Error, mac::legacy_hmac_sha1};
+
+fn main() -> Result<(), Error> {
+    // The secret of RFC 4226 appendix D, so that the result can be checked. A real secret
+    // comes from `legacy_hmac_sha1::generate_key` or from the enrolment data.
+    let key = legacy_hmac_sha1::Key::try_from_slice(b"12345678901234567890")?;
+
+    // The message is the counter, 8 bytes, big-endian (for TOTP: the time step).
+    let counter = 0u64.to_be_bytes();
+    let tag = legacy_hmac_sha1::compute(&key, &counter)?;
+
+    // The appendix's HMAC-SHA-1 value for counter 0, checked in constant time.
+    let expected = [
+        0xcc, 0x93, 0xcf, 0x18, 0x50, 0x8d, 0x94, 0x93, 0x4c, 0x64, 0xb6, 0x5d, 0x8b, 0xa7, 0x66,
+        0x7f, 0xb7, 0xcd, 0xe4, 0xb0,
+    ];
+    legacy_hmac_sha1::verify(&key, &counter, &expected)?;
+    assert_eq!(tag.as_bytes(), &expected);
+
+    // A truncated tag is refused: `verify` never checks a code.
+    assert_eq!(
+        legacy_hmac_sha1::verify(&key, &counter, expected.get(..16).unwrap_or_default()),
+        Err(Error::Rejected)
+    );
+    println!("legacy-hmac-sha1: ok");
+    Ok(())
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`), C
+
+Source: `examples/legacy-hmac-sha1/c/main.c`
+
+```c
+/* Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code, RFC 4226 (C).
+ *
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * The same scenario as examples/legacy-hmac-sha1/rust/main.rs. lunecrypto computes the HMAC only:
+ * the application truncates the tag to a code, compares codes in constant time, limits the
+ * attempts and refuses a used code.
+ *
+ * Secrets: the key and the tag are wiped with `lc_wipe` before exit and nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "legacy-hmac-sha1"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    /* The secret of RFC 4226 appendix D, so that the result can be checked. A real secret comes
+     * from `lc_mac_legacy_hmac_sha1_generate_key` or from the enrolment data. */
+    uint8_t key[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
+                     '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'};
+    /* The message is the counter, 8 bytes, big-endian (for TOTP: the time step). */
+    const uint8_t counter[8] = {0};
+    /* The appendix's HMAC-SHA-1 value for counter 0. */
+    static const uint8_t expected[LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN] = {
+        0xcc, 0x93, 0xcf, 0x18, 0x50, 0x8d, 0x94, 0x93, 0x4c, 0x64,
+        0xb6, 0x5d, 0x8b, 0xa7, 0x66, 0x7f, 0xb7, 0xcd, 0xe4, 0xb0};
+    lc_mac_legacy_hmac_sha1_tag_t tag;
+    int32_t status;
+    int result = 0;
+
+    memset(&tag, 0, sizeof tag);
+
+    TRY(lc_mac_legacy_hmac_sha1_compute(key, sizeof key, counter, sizeof counter, &tag));
+
+    /* Checked in constant time, never with `memcmp`. */
+    TRY(lc_mac_legacy_hmac_sha1_verify(key, sizeof key, counter, sizeof counter, expected,
+                                       sizeof expected));
+    TRY(lc_mac_legacy_hmac_sha1_verify(key, sizeof key, counter, sizeof counter, tag.bytes,
+                                       sizeof tag.bytes));
+
+    /* A truncated tag is refused: `verify` never checks a code. */
+    EXPECT(lc_mac_legacy_hmac_sha1_verify(key, sizeof key, counter, sizeof counter, expected, 16),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(key, sizeof key);
+    lc_wipe(&tag, sizeof tag);
+    return result;
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`), Go
+
+Source: `examples/legacy-hmac-sha1/go/main.go`
+
+```go
+// Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code, RFC 4226 (Go).
+//
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// The same scenario as examples/legacy-hmac-sha1/rust/main.rs. lunecrypto computes the HMAC only:
+// the application truncates the tag to a code, compares codes in constant time, limits the
+// attempts and refuses a used code.
+//
+// Secrets: the key is wiped before the program ends and nothing secret is printed.
+package main
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mac/legacyhmacsha1"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "legacy-hmac-sha1:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// The secret of RFC 4226 appendix D, so that the result can be checked. A real secret comes
+	// from legacyhmacsha1.GenerateKey or from the enrolment data.
+	key, err := legacyhmacsha1.KeyFromBytes([]byte("12345678901234567890"))
+	if err != nil {
+		return fmt.Errorf("KeyFromBytes: %w", err)
+	}
+	defer key.Wipe()
+
+	// The message is the counter, 8 bytes, big-endian (for TOTP: the time step).
+	counter := binary.BigEndian.AppendUint64(nil, 0)
+	tag, err := legacyhmacsha1.Compute(key, counter)
+	if err != nil {
+		return fmt.Errorf("Compute: %w", err)
+	}
+
+	// The appendix's HMAC-SHA-1 value for counter 0, checked in constant time.
+	expected, err := hex.DecodeString("cc93cf18508d94934c64b65d8ba7667fb7cde4b0")
+	if err != nil {
+		return fmt.Errorf("DecodeString: %w", err)
+	}
+	if err := legacyhmacsha1.Verify(key, counter, expected); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+	if err := legacyhmacsha1.Verify(key, counter, tag.Bytes()); err != nil {
+		return fmt.Errorf("Verify the computed tag: %w", err)
+	}
+
+	// A truncated tag is refused: Verify never checks a code.
+	if err := legacyhmacsha1.Verify(key, counter, expected[:16]); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a truncated tag gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("legacy-hmac-sha1: ok")
+	return nil
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`), TypeScript
+
+Source: `examples/legacy-hmac-sha1/ts/main.ts`
+
+```ts
+// Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code, RFC 4226 (TypeScript).
+//
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// The same scenario as examples/legacy-hmac-sha1/rust/main.rs. lunecrypto computes the HMAC only:
+// the application truncates the tag to a code, compares codes in constant time, limits the
+// attempts and refuses a used code.
+//
+// Secrets: the wasm key object is freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`legacy-hmac-sha1: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('legacy-hmac-sha1: expected a LunecryptoError, but the call succeeded');
+}
+
+// The secret of RFC 4226 appendix D, so that the result can be checked. A real secret comes from
+// macLegacyHmacSha1GenerateKey or from the enrolment data.
+const secret = encoder.encode('12345678901234567890');
+const key = lc.LegacyHmacSha1Key.fromBytes(secret); // lives in wasm memory; free() zeroizes it
+secret.fill(0);
+try {
+  // The message is the counter, 8 bytes, big-endian (for TOTP: the time step).
+  const counter = new Uint8Array(8);
+  const tag = lc.macLegacyHmacSha1Compute(key, counter);
+
+  // The appendix's HMAC-SHA-1 value for counter 0, checked in constant time.
+  const expected = new Uint8Array([
+    0xcc, 0x93, 0xcf, 0x18, 0x50, 0x8d, 0x94, 0x93, 0x4c, 0x64,
+    0xb6, 0x5d, 0x8b, 0xa7, 0x66, 0x7f, 0xb7, 0xcd, 0xe4, 0xb0,
+  ]);
+  lc.macLegacyHmacSha1Verify(key, counter, expected);
+  lc.macLegacyHmacSha1Verify(key, counter, tag);
+
+  // A truncated tag is refused: verify never checks a code.
+  check(
+    codeOf(() => lc.macLegacyHmacSha1Verify(key, counter, expected.subarray(0, 16))) ===
+      lc.ErrorCode.Rejected,
+    'a truncated tag must be Rejected',
+  );
+  console.log('legacy-hmac-sha1: ok');
 } finally {
   key.free();
 }
@@ -6837,7 +7600,8 @@ fn main() -> Result<(), Error> {
     let message = b"release v1.2.3";
     let signature = sign::sign(&key, message)?;
     // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-    // Ed25519 (task sign-ed25519).
+    // Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+    // signatures with it after 2027; ML-DSA is the replacement.
     assert_eq!(signature.len(), 3309);
     assert_eq!(verifying_key.as_bytes().len(), 1952);
     sign::verify(&verifying_key, message, &signature)?;
@@ -6954,7 +7718,8 @@ int main(void) {
 
     TRY(lc_sign_sign(&key, BYTES(MESSAGE), signature, &signature_len));
     /* An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-     * Ed25519 (task sign-ed25519). */
+     * Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+     * signatures with it after 2027; ML-DSA is the replacement. */
     if (signature_len != 3309 || sizeof verifying_key.bytes != 1952) {
         fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
         result = 1;
@@ -7041,7 +7806,8 @@ func run() error {
 		return fmt.Errorf("Sign: %w", err)
 	}
 	// An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-	// Ed25519 (task sign-ed25519).
+	// Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+	// signatures with it after 2027; ML-DSA is the replacement.
 	if len(signature) != 3309 || len(verifyingKey.Bytes()) != 1952 {
 		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
 	}
@@ -7153,7 +7919,8 @@ try {
   const message = encoder.encode('release v1.2.3');
   const signature = lc.signSign(key, message);
   // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-  // Ed25519 (task sign-ed25519).
+  // Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+  // signatures with it after 2027; ML-DSA is the replacement.
   check(signature.length === 3309, `the signature is ${signature.length} bytes`);
   check(verifyingKey.toBytes().length === 1952, 'the verifying key must be 1952 bytes');
   lc.signVerify(verifyingKey, message, signature);
@@ -7187,6 +7954,300 @@ try {
   objects.push(received);
   lc.signVerify(received, message, signature);
   console.log('sign: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`)
+
+Source: `examples/sign-mldsa44/rust/main.rs`
+
+```rust
+//! Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+//! passkey with COSE algorithm -48. It is the smallest and weakest ML-DSA parameter set.
+
+use lunecrypto::Error;
+use lunecrypto::sign::mldsa44;
+
+fn main() -> Result<(), Error> {
+    let key = mldsa44::generate_key()?;
+    let verifying_key = mldsa44::verifying_key(&key);
+
+    let message = b"release v1.2.3";
+    let signature = mldsa44::sign(&key, message)?;
+    // An ML-DSA-44 signature is 2420 bytes and a verifying key 1312.
+    assert_eq!(signature.len(), 2420);
+    assert_eq!(verifying_key.as_bytes().len(), 1312);
+    mldsa44::verify(&verifying_key, message, &signature)?;
+
+    // Signing is hedged: a second signature differs, and verifies too.
+    let second = mldsa44::sign(&key, message)?;
+    assert_ne!(signature, second);
+    mldsa44::verify(&verifying_key, message, &second)?;
+
+    // A changed message is refused, with no detail.
+    assert_eq!(
+        mldsa44::verify(&verifying_key, b"release v1.2.4", &signature),
+        Err(Error::Rejected)
+    );
+    println!("sign-mldsa44: ok");
+    Ok(())
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`), C
+
+Source: `examples/sign-mldsa44/c/main.c`
+
+```c
+/* Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+ * passkey with COSE algorithm -48 (C). It is the smallest and weakest ML-DSA parameter set.
+ *
+ * The same scenario as examples/sign-mldsa44/rust/main.rs.
+ *
+ * Secrets: the signing key is wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public; the one `memcmp` below compares two public
+ * signatures to show that signing is hedged.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign-mldsa44"
+#define MESSAGE "release v1.2.3"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_mldsa44_signing_key_t key;
+    lc_sign_mldsa44_verifying_key_t verifying_key;
+    uint8_t signature[LC_SIGN_MLDSA44_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    uint8_t second[LC_SIGN_MLDSA44_SIGNATURE_LEN];
+    size_t second_len = sizeof second;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+
+    TRY(lc_sign_mldsa44_generate_key(&key));
+    TRY(lc_sign_mldsa44_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_mldsa44_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    /* An ML-DSA-44 signature is 2420 bytes and a verifying key 1312. */
+    if (signature_len != 2420 || sizeof verifying_key.bytes != 1312) {
+        fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_mldsa44_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* Signing is hedged: a second signature differs, and verifies too. */
+    TRY(lc_sign_mldsa44_sign(&key, BYTES(MESSAGE), second, &second_len));
+    if (second_len == signature_len && memcmp(signature, second, signature_len) == 0) {
+        fprintf(stderr, TASK ": two signatures of one message are equal\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_mldsa44_verify(&verifying_key, BYTES(MESSAGE), second, second_len));
+
+    /* A changed message is refused, with no detail. */
+    EXPECT(lc_sign_mldsa44_verify(&verifying_key, BYTES("release v1.2.4"), signature,
+                                  signature_len),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    return result;
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`), Go
+
+Source: `examples/sign-mldsa44/go/main.go`
+
+```go
+// Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+// passkey with COSE algorithm -48 (Go). It is the smallest and weakest ML-DSA parameter set.
+//
+// The same scenario as examples/sign-mldsa44/rust/main.rs.
+//
+// Secrets: the signing key is wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public; the one comparison of two signatures (bytes.Equal)
+// is of public values, to show that signing is hedged.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign/mldsa44"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign-mldsa44:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := mldsa44.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey := key.VerifyingKey()
+
+	message := []byte("release v1.2.3")
+	signature, err := mldsa44.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// An ML-DSA-44 signature is 2420 bytes and a verifying key 1312.
+	if len(signature) != 2420 || len(verifyingKey.Bytes()) != 1312 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := mldsa44.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// Signing is hedged: a second signature differs, and verifies too.
+	second, err := mldsa44.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign (second): %w", err)
+	}
+	if bytes.Equal(signature, second) {
+		return fmt.Errorf("two signatures of one message are equal")
+	}
+	if err := mldsa44.Verify(verifyingKey, message, second); err != nil {
+		return fmt.Errorf("Verify (second): %w", err)
+	}
+
+	// A changed message is refused, with no detail.
+	if err := mldsa44.Verify(verifyingKey, []byte("release v1.2.4"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("sign-mldsa44: ok")
+	return nil
+}
+```
+
+## Sign data with ML-DSA-44 (`sign-mldsa44`), TypeScript
+
+Source: `examples/sign-mldsa44/ts/main.ts`
+
+```ts
+// Task `sign-mldsa44`: sign a message with ML-DSA-44, for a protocol that names it, such as a
+// passkey with COSE algorithm -48 (TypeScript). It is the smallest and weakest ML-DSA
+// parameter set.
+//
+// The same scenario as examples/sign-mldsa44/rust/main.rs. signMldsa44Verify returns nothing
+// and throws on a bad signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public; the one comparison of
+// two signatures is of public values, to show that signing is hedged.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign-mldsa44: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign-mldsa44: expected a LunecryptoError, but the call succeeded');
+}
+
+/** True when two public signatures are equal byte for byte. */
+function sameSignature(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const key = lc.signMldsa44GenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signMldsa44VerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('release v1.2.3');
+  const signature = lc.signMldsa44Sign(key, message);
+  // An ML-DSA-44 signature is 2420 bytes and a verifying key 1312.
+  check(signature.length === 2420, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 1312, 'the verifying key must be 1312 bytes');
+  lc.signMldsa44Verify(verifyingKey, message, signature);
+
+  // Signing is hedged: a second signature differs, and verifies too.
+  const second = lc.signMldsa44Sign(key, message);
+  check(!sameSignature(signature, second), 'two signatures of one message are equal');
+  lc.signMldsa44Verify(verifyingKey, message, second);
+
+  // A changed message is refused, with no detail.
+  check(
+    codeOf(() => lc.signMldsa44Verify(verifyingKey, encoder.encode('release v1.2.4'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  console.log('sign-mldsa44: ok');
 } finally {
   for (const object of objects) {
     object.free();
@@ -7492,7 +8553,8 @@ try {
 Source: `examples/sign-ed25519/rust/main.rs`
 
 ```rust
-//! Task `sign-ed25519`: sign a message with Ed25519 and verify it.
+//! Task `sign-ed25519`: sign a message with Ed25519 and verify it. NIST deprecated Ed25519 on
+//! 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
 
 use lunecrypto::Error;
 use lunecrypto::sign::ed25519;
@@ -7537,7 +8599,9 @@ Source: `examples/sign-ed25519/c/main.c`
 /* Task `sign-ed25519`: sign a message with Ed25519 and verify it (C).
  *
  * The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
- * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+ * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise. NIST
+ * deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+ * the replacement.
  *
  * Secrets: the signing keys are wiped with `lc_wipe` before exit and nothing secret is printed.
  * Signatures and verifying keys are public and never compared.
@@ -7645,7 +8709,9 @@ Source: `examples/sign-ed25519/go/main.go`
 // Task `sign-ed25519`: sign a message with Ed25519 and verify it (Go).
 //
 // The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
-// package sign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+// package sign (ML-DSA-65) unless size or a verifier you do not control says otherwise. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement.
 //
 // Secrets: the signing keys are wiped before the program ends and nothing secret is printed.
 // Signatures and verifying keys are public and never compared.
@@ -7724,7 +8790,8 @@ Source: `examples/sign-ed25519/ts/main.ts`
 //
 // The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
 // signSign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
-// signEd25519Verify returns nothing and throws on a bad signature.
+// NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA
+// is the replacement. signEd25519Verify returns nothing and throws on a bad signature.
 //
 // Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
 // nothing secret is printed. Signatures and verifying keys are public and never compared.
@@ -7787,6 +8854,335 @@ try {
   objects.push(received);
   lc.signEd25519Verify(received, message, signature);
   console.log('sign-ed25519: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`)
+
+Source: `examples/sign-ecdsa-p256/rust/main.rs`
+
+```rust
+//! Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
+//! that requires it, such as a passkey (COSE algorithm -7). NIST deprecated P-256 on 2026-12-30
+//! and disallows new signatures with it after 2027: for anything new use ML-DSA (task `sign`).
+
+use lunecrypto::Error;
+use lunecrypto::sign::ecdsa_p256;
+
+fn main() -> Result<(), Error> {
+    let key = ecdsa_p256::generate_key()?;
+    let verifying_key = ecdsa_p256::verifying_key(&key)?;
+
+    let message = b"authenticator data and client data hash";
+    let signature = ecdsa_p256::sign(&key, message)?;
+    // A DER signature of at most 72 bytes; a public key is the point 04 || x || y.
+    assert!(signature.len() <= ecdsa_p256::MAX_SIGNATURE_LEN);
+    assert_eq!(verifying_key.as_bytes().len(), 65);
+    ecdsa_p256::verify(&verifying_key, message, &signature)?;
+
+    // A COSE EC2 key holds x and y; build the public key back from them.
+    let rebuilt =
+        ecdsa_p256::VerifyingKey::from_coordinates(&verifying_key.x(), &verifying_key.y())?;
+    assert_eq!(rebuilt, verifying_key);
+
+    // Signing is hedged: a second signature differs, and verifies too.
+    let second = ecdsa_p256::sign(&key, message)?;
+    assert_ne!(signature, second);
+    ecdsa_p256::verify(&verifying_key, message, &second)?;
+
+    // A changed message is refused, with no detail.
+    assert_eq!(
+        ecdsa_p256::verify(&verifying_key, b"another message", &signature),
+        Err(Error::Rejected)
+    );
+    println!("sign-ecdsa-p256: ok");
+    Ok(())
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`), C
+
+Source: `examples/sign-ecdsa-p256/c/main.c`
+
+```c
+/* Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol that
+ * requires it, such as a passkey (COSE algorithm -7) (C). NIST deprecated P-256 on 2026-12-30 and
+ * disallows new signatures with it after 2027: for anything new use ML-DSA (task `sign`).
+ *
+ * The same scenario as examples/sign-ecdsa-p256/rust/main.rs.
+ *
+ * Secrets: the signing key is wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public; the `memcmp`s below compare only public values.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign-ecdsa-p256"
+#define MESSAGE "authenticator data and client data hash"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_ecdsa_p256_signing_key_t key;
+    lc_sign_ecdsa_p256_verifying_key_t verifying_key;
+    lc_sign_ecdsa_p256_verifying_key_t rebuilt;
+    /* The capacity is always the maximum, 72; a signature may be shorter. */
+    uint8_t signature[LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    uint8_t second[LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN];
+    size_t second_len = sizeof second;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+
+    TRY(lc_sign_ecdsa_p256_generate_key(&key));
+    TRY(lc_sign_ecdsa_p256_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_ecdsa_p256_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    TRY(lc_sign_ecdsa_p256_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* A COSE EC2 key holds x and y; build the public key back from them and check it. */
+    rebuilt.bytes[0] = 0x04;
+    memcpy(rebuilt.bytes + LC_SIGN_ECDSA_P256_X_OFFSET,
+           verifying_key.bytes + LC_SIGN_ECDSA_P256_X_OFFSET, 32);
+    memcpy(rebuilt.bytes + LC_SIGN_ECDSA_P256_Y_OFFSET,
+           verifying_key.bytes + LC_SIGN_ECDSA_P256_Y_OFFSET, 32);
+    TRY(lc_sign_ecdsa_p256_verifying_key_check(&rebuilt));
+    if (memcmp(rebuilt.bytes, verifying_key.bytes, sizeof rebuilt.bytes) != 0) {
+        fprintf(stderr, TASK ": the key rebuilt from x and y differs\n");
+        result = 1;
+        goto cleanup;
+    }
+
+    /* Signing is hedged: a second signature differs, and verifies too. */
+    TRY(lc_sign_ecdsa_p256_sign(&key, BYTES(MESSAGE), second, &second_len));
+    if (second_len == signature_len && memcmp(signature, second, signature_len) == 0) {
+        fprintf(stderr, TASK ": two signatures of one message are equal\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_ecdsa_p256_verify(&verifying_key, BYTES(MESSAGE), second, second_len));
+
+    /* A changed message is refused, with no detail. */
+    EXPECT(lc_sign_ecdsa_p256_verify(&verifying_key, BYTES("another message"), signature,
+                                     signature_len),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    return result;
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`), Go
+
+Source: `examples/sign-ecdsa-p256/go/main.go`
+
+```go
+// Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
+// that requires it, such as a passkey (COSE algorithm -7) (Go). NIST deprecated P-256 on
+// 2026-12-30 and disallows new signatures with it after 2027: for anything new use ML-DSA (task
+// `sign`).
+//
+// The same scenario as examples/sign-ecdsa-p256/rust/main.rs.
+//
+// Secrets: the signing key is wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public; the comparisons below (bytes.Equal) are of public
+// values.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign/ecdsap256"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign-ecdsa-p256:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := ecdsap256.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey, err := key.VerifyingKey()
+	if err != nil {
+		return fmt.Errorf("VerifyingKey: %w", err)
+	}
+
+	message := []byte("authenticator data and client data hash")
+	signature, err := ecdsap256.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// A DER signature of at most 72 bytes; a public key is the point 04 || x || y.
+	if len(signature) > ecdsap256.MaxSignatureLen || len(verifyingKey.Bytes()) != 65 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := ecdsap256.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// A COSE EC2 key holds x and y; build the public key back from them.
+	rebuilt, err := ecdsap256.VerifyingKeyFromCoordinates(verifyingKey.X(), verifyingKey.Y())
+	if err != nil {
+		return fmt.Errorf("VerifyingKeyFromCoordinates: %w", err)
+	}
+	if !bytes.Equal(rebuilt.Bytes(), verifyingKey.Bytes()) {
+		return fmt.Errorf("the key rebuilt from x and y differs")
+	}
+
+	// Signing is hedged: a second signature differs, and verifies too.
+	second, err := ecdsap256.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign (second): %w", err)
+	}
+	if bytes.Equal(signature, second) {
+		return fmt.Errorf("two signatures of one message are equal")
+	}
+	if err := ecdsap256.Verify(verifyingKey, message, second); err != nil {
+		return fmt.Errorf("Verify (second): %w", err)
+	}
+
+	// A changed message is refused, with no detail.
+	if err := ecdsap256.Verify(verifyingKey, []byte("another message"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("sign-ecdsa-p256: ok")
+	return nil
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`), TypeScript
+
+Source: `examples/sign-ecdsa-p256/ts/main.ts`
+
+```ts
+// Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
+// that requires it, such as a passkey (COSE algorithm -7) (TypeScript). NIST deprecated P-256 on
+// 2026-12-30 and disallows new signatures with it after 2027: for anything new use ML-DSA (task
+// `sign`).
+//
+// The same scenario as examples/sign-ecdsa-p256/rust/main.rs. signEcdsaP256Verify returns
+// nothing and throws on a bad signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public; the comparisons below are
+// of public values.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign-ecdsa-p256: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign-ecdsa-p256: expected a LunecryptoError, but the call succeeded');
+}
+
+/** True when two public byte strings are equal. */
+function samePublic(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const key = lc.signEcdsaP256GenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signEcdsaP256VerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('authenticator data and client data hash');
+  const signature = lc.signEcdsaP256Sign(key, message);
+  // A DER signature of at most 72 bytes; a public key is the point 04 || x || y.
+  check(signature.length <= 72, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 65, 'the verifying key must be 65 bytes');
+  lc.signEcdsaP256Verify(verifyingKey, message, signature);
+
+  // A COSE EC2 key holds x and y; build the public key back from them.
+  const rebuilt = lc.EcdsaP256VerifyingKey.fromCoordinates(verifyingKey.x(), verifyingKey.y());
+  objects.push(rebuilt);
+  check(samePublic(rebuilt.toBytes(), verifyingKey.toBytes()), 'the rebuilt key differs');
+
+  // Signing is hedged: a second signature differs, and verifies too.
+  const second = lc.signEcdsaP256Sign(key, message);
+  check(!samePublic(signature, second), 'two signatures of one message are equal');
+  lc.signEcdsaP256Verify(verifyingKey, message, second);
+
+  // A changed message is refused, with no detail.
+  check(
+    codeOf(() => lc.signEcdsaP256Verify(verifyingKey, encoder.encode('another message'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  console.log('sign-ecdsa-p256: ok');
 } finally {
   for (const object of objects) {
     object.free();

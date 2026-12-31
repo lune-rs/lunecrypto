@@ -55,7 +55,7 @@ pub use kdf::hkdf_sha256::HkdfSha256;
 pub use kem::mlkem::{MlKem768, MlKem1024};
 pub use kem::xwing::XWing;
 pub use kex::x25519::X25519;
-pub use mac::hmac_sha256::HmacSha256;
+pub use mac::hmac_family::{HmacSha256, HmacSha512, LegacyHmacSha1};
 pub use password::argon2id::Argon2id;
 pub use rng::os::OsRng;
 pub use sealed::hpke_xwing::{
@@ -63,8 +63,9 @@ pub use sealed::hpke_xwing::{
     MlKem1024HkdfSha384Aes256GcmPsk, MlKem1024HkdfSha384Aes256GcmPskExporter,
     XWingHkdfSha256ChaCha20Poly1305,
 };
+pub use sign::ecdsa_p256::EcdsaP256;
 pub use sign::ed25519::Ed25519;
-pub use sign::mldsa::{MlDsa65, MlDsa87};
+pub use sign::mldsa::{MlDsa44, MlDsa65, MlDsa87};
 
 /// The MLS primitive bundle of this backend (D100): the core [`MlsPrimitives`] over this
 /// crate's own types, for MLS cipher suites `0x0001` and `0x0003`.

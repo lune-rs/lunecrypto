@@ -11,7 +11,8 @@ fn main() -> Result<(), Error> {
     let message = b"release v1.2.3";
     let signature = sign::sign(&key, message)?;
     // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-    // Ed25519 (task sign-ed25519).
+    // Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+    // signatures with it after 2027; ML-DSA is the replacement.
     assert_eq!(signature.len(), 3309);
     assert_eq!(verifying_key.as_bytes().len(), 1952);
     sign::verify(&verifying_key, message, &signature)?;

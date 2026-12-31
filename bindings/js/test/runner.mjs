@@ -156,13 +156,13 @@ function hashOp(lc, name) {
   };
 }
 
-function macOps(lc, computeName, verifyName) {
+function macOps(lc, computeName, verifyName, keyClass = 'HmacSha256Key') {
   return {
     compute: (c) => {
       want(c, 2);
       const data = bytesArg(c, 1);
       withKeys((own) => {
-        const made = attempt(c, () => own(lc.HmacSha256Key.fromBytes(bytesArg(c, 0))));
+        const made = attempt(c, () => own(lc[keyClass].fromBytes(bytesArg(c, 0))));
         if (made.code !== undefined) return expectBytes(c, made);
         expectBytes(c, attempt(c, () => lc[computeName](made.value, data)));
       });
@@ -172,7 +172,7 @@ function macOps(lc, computeName, verifyName) {
       const data = bytesArg(c, 1);
       const tag = bytesArg(c, 2);
       withKeys((own) => {
-        const made = attempt(c, () => own(lc.HmacSha256Key.fromBytes(bytesArg(c, 0))));
+        const made = attempt(c, () => own(lc[keyClass].fromBytes(bytesArg(c, 0))));
         if (made.code !== undefined) return expectStatus(c, made);
         expectStatus(c, attempt(c, () => lc[verifyName](made.value, data, tag)));
       });
@@ -329,15 +329,18 @@ function rtSealed(lc) {
   };
 }
 
-function rtSign(lc, { gen, verifying, sign, verify, sigLen }) {
+function rtSign(lc, { gen, verifying, sign, verify, sigLen, maxSigLen = sigLen }) {
   return (c) => {
+    if (c.expect !== 'OK') throw fail(c, `a round trip expects OK, not ${c.expect}`);
     want(c, 1);
     const msg = bytesArg(c, 0);
     withKeys((own) => {
       const sk = own(needOk(c, 'generate_key', () => lc[gen]()));
       const vk = own(needOk(c, 'verifying_key', () => lc[verifying](sk)));
       const sig = needOk(c, 'sign', () => lc[sign](sk, msg));
-      if (sig.length !== sigLen) throw fail(c, `signature is ${sig.length} bytes`);
+      if (sigLen === undefined ? sig.length === 0 || sig.length > maxSigLen : sig.length !== sigLen) {
+        throw fail(c, `signature is ${sig.length} bytes`);
+      }
       needOk(c, 'verify', () => lc[verify](vk, msg, sig));
       needRejected(c, 'verify of another message', () => lc[verify](vk, append(msg, 0), sig));
       needRejected(c, 'verify of a flipped signature', () => lc[verify](vk, msg, flipLast(sig)));
@@ -679,6 +682,49 @@ function rtMls(lc) {
 /** The ops of the pairing vector file. */
 export const isPairingOp = (op) => op === 'rt_pairing' || op.startsWith('pairing_');
 
+/** The ops of the signature and MAC file (ML-DSA-44, ES256, HMAC-SHA-512 and HMAC-SHA-1). */
+const signMacOpNames = new Set([
+  'mac_hmac_sha512_compute',
+  'mac_hmac_sha512_verify',
+  'mac_legacy_hmac_sha1_compute',
+  'mac_legacy_hmac_sha1_verify',
+  'sign_mldsa44_verifying_key', // gitleaks:allow (an op name, not a key)
+  'sign_mldsa44_verify',
+  'sign_ecdsa_p256_signing_key_import',
+  'sign_ecdsa_p256_verifying_key_import',
+  'sign_ecdsa_p256_verifying_key',
+  'sign_ecdsa_p256_verify',
+  'rt_sign_mldsa44',
+  'rt_sign_ecdsa_p256',
+]);
+export const isSignMacOp = (op) => signMacOpNames.has(op);
+
+/** Key import: the key is checked then, so a bad one is refused (ERR:1) and nothing else runs. */
+function keyImport(lc, keyClass) {
+  return (c) => {
+    want(c, 1);
+    const key = bytesArg(c, 0);
+    withKeys((own) => {
+      expectStatus(c, attempt(c, () => {
+        own(lc[keyClass].fromBytes(key));
+      }));
+    });
+  };
+}
+
+function es256VerifyingKey(lc) {
+  return (c) => {
+    want(c, 1);
+    const bytes = bytesArg(c, 0);
+    withKeys((own) => {
+      expectBytes(c, attempt(c, () => {
+        const sk = own(lc.EcdsaP256SigningKey.fromBytes(bytes));
+        return own(lc.signEcdsaP256VerifyingKey(sk)).toBytes();
+      }));
+    });
+  };
+}
+
 function concat(parts) {
   const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;
@@ -799,10 +845,13 @@ function rtPairing(lc) {
 export function operations(lc) {
   const mac = macOps(lc, 'macCompute', 'macVerify');
   const hmac = macOps(lc, 'macHmacSha256Compute', 'macHmacSha256Verify');
+  const sha512 = macOps(lc, 'macHmacSha512Compute', 'macHmacSha512Verify', 'HmacSha512Key');
+  const sha1 = macOps(lc, 'macLegacyHmacSha1Compute', 'macLegacyHmacSha1Verify', 'LegacyHmacSha1Key');
   const signSuites = [
     ['', 'MlDsa65', 'sign', 3309],
     ['_mldsa65', 'MlDsa65', 'signMldsa65', 3309],
     ['_mldsa87', 'MlDsa87', 'signMldsa87', 4627],
+    ['_mldsa44', 'MlDsa44', 'signMldsa44', 2420],
     ['_ed25519', 'Ed25519', 'signEd25519', 64],
   ];
   const kemSuites = [
@@ -921,6 +970,21 @@ export function operations(lc) {
     rt_mls: rtMls(lc),
     pairing_respond: pairingRespond(lc),
     rt_pairing: rtPairing(lc),
+    mac_hmac_sha512_compute: sha512.compute,
+    mac_hmac_sha512_verify: sha512.verify,
+    mac_legacy_hmac_sha1_compute: sha1.compute,
+    mac_legacy_hmac_sha1_verify: sha1.verify,
+    sign_ecdsa_p256_signing_key_import: keyImport(lc, 'EcdsaP256SigningKey'),
+    sign_ecdsa_p256_verifying_key_import: keyImport(lc, 'EcdsaP256VerifyingKey'),
+    sign_ecdsa_p256_verifying_key: es256VerifyingKey(lc),
+    sign_ecdsa_p256_verify: signVerify(lc, 'EcdsaP256VerifyingKey', 'signEcdsaP256Verify'),
+    rt_sign_ecdsa_p256: rtSign(lc, {
+      gen: 'signEcdsaP256GenerateKey',
+      verifying: 'signEcdsaP256VerifyingKey',
+      sign: 'signEcdsaP256Sign',
+      verify: 'signEcdsaP256Verify',
+      maxSigLen: 72,
+    }),
   };
   for (const [suffix, cls, fn, sigLen] of signSuites) {
     ops[`sign${suffix}_verifying_key`] = signVerifyingKey(lc, `${cls}SigningKey`, `${fn}VerifyingKey`);

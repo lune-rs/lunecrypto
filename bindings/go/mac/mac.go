@@ -2,6 +2,8 @@
 // and was not changed.
 //
 // Compute and Verify use HMAC-SHA-256 (the default); package mac/hmacsha256 is the explicit form.
+// Package mac/hmacsha512 is for protocols that name it; mac/legacyhmacsha1 is only for one-time
+// codes (RFC 4226, RFC 6238) and protocols that require it, never new designs.
 // Tags are compared in constant time, and Verify refuses a truncated tag.
 //
 // Use it to authenticate a message or a token between parties that share a key, when the data itself

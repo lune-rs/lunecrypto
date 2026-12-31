@@ -18,6 +18,7 @@
 //! totals) is the shape every later algorithm's runner copies.
 
 use lunecrypto_core::aead::{Aead, AeadKey};
+use lunecrypto_core::ecdsa_p256::{EcdsaP256Scheme, EcdsaP256VerifyingKey};
 use lunecrypto_core::kdf::{Hkdf, HkdfPrk};
 use lunecrypto_core::kem::{Kem, KemKey};
 use lunecrypto_core::kex::KeyAgreement;
@@ -583,6 +584,79 @@ fn run_eddsa_case<S: SignatureScheme>(
         other => return Err(format!("unexpected result `{other}`; no rule for it")),
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct EcdsaGroup {
+    #[serde(rename = "publicKey")]
+    public_key: EcdsaPublicKey,
+    sha: String,
+    tests: Vec<EcdsaCase>,
+}
+
+#[derive(Deserialize)]
+struct EcdsaPublicKey {
+    curve: String,
+    uncompressed: String,
+}
+
+#[derive(Deserialize)]
+struct EcdsaCase {
+    #[serde(rename = "tcId")]
+    tc_id: u64,
+    comment: String,
+    msg: String,
+    sig: String,
+    result: String,
+}
+
+/// Runs an ECDSA verification file (`ecdsa_verify_schema_v1`, secp256r1 with SHA-256, DER
+/// signatures) against `S`.
+///
+/// - `valid`: the signature verifies (high `s` included).
+/// - `invalid`: `verify` returns `Rejected`.
+///
+/// Any other `result` is an error.
+///
+/// # Errors
+///
+/// A message naming the first failing case, or the disagreeing totals.
+pub fn run_ecdsa_p256<S: EcdsaP256Scheme>(json: &str) -> Result<Totals, String> {
+    let file: File<EcdsaGroup> = parse(json)?;
+    let in_groups: usize = file.test_groups.iter().map(|g| g.tests.len()).sum();
+    let mut totals = Totals::default();
+    for group in &file.test_groups {
+        if group.public_key.curve != "secp256r1" || group.sha != "SHA-256" {
+            return Err(format!(
+                "unexpected group: {} with {}",
+                group.public_key.curve, group.sha
+            ));
+        }
+        let pk = decode("publicKey", &group.public_key.uncompressed)?;
+        let key = EcdsaP256VerifyingKey::<S>::try_from_slice(&pk)
+            .map_err(|e| format!("a public key of {} bytes was refused: {e}", pk.len()))?;
+        for case in &group.tests {
+            let msg = decode("msg", &case.msg)?;
+            let sig = decode("sig", &case.sig)?;
+            let verified = S::verify(&key, &msg, &sig);
+            let checked = match verdict(&case.result)? {
+                Verdict::Valid => verified
+                    .map(|()| totals.valid_matched += 1)
+                    .map_err(|e| format!("a valid signature was refused: {e}")),
+                Verdict::Invalid if verified == Err(Error::Rejected) => {
+                    totals.invalid_refused += 1;
+                    Ok(())
+                }
+                Verdict::Invalid => Err(format!(
+                    "an invalid signature must be Rejected, got {verified:?}"
+                )),
+            };
+            checked.map_err(|m| at(case.tc_id, &case.comment, &m))?;
+            totals.cases += 1;
+        }
+    }
+    check_total(file.number_of_tests, in_groups, totals.cases)?;
+    Ok(totals)
 }
 
 /// The outcome the rules prescribe for a case with these flags.

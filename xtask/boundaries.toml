@@ -124,9 +124,14 @@ owner = "lunecrypto-backend-rustcrypto"
 module = "hash::sha2_family"
 
 [[vendor]]
+crate = "sha1"
+owner = "lunecrypto-backend-rustcrypto"
+module = "hash::sha1_legacy"
+
+[[vendor]]
 crate = "hmac"
 owner = "lunecrypto-backend-rustcrypto"
-module = "mac::hmac_sha256"
+module = "mac::hmac_family"
 
 [[vendor]]
 crate = "hkdf"
@@ -162,6 +167,11 @@ module = "password::argon2id"
 crate = "ed25519-dalek"
 owner = "lunecrypto-backend-rustcrypto"
 module = "sign::ed25519"
+
+[[vendor]]
+crate = "p256"
+owner = "lunecrypto-backend-rustcrypto"
+module = "sign::ecdsa_p256"
 
 [[vendor]]
 crate = "x25519-dalek"

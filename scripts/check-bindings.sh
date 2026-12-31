@@ -114,7 +114,7 @@ section_ffi() {
     cbindgen --config crates/lunecrypto-ffi/cbindgen.toml --crate lunecrypto-ffi --output "$header" --verify
     echo "== ffi: cargo test -p lunecrypto-ffi"
     cargo test -p lunecrypto-ffi
-    echo "== ffi: consumed pairing handles keep no secret (release: a debug build does not show it)"
+    echo "== ffi: consumed pairing handles and a dropped ES256 key keep no secret (release: a debug build does not show it)"
     local wipe
     if ! wipe="$(cargo test -p lunecrypto-ffi --release --lib pairing_wipe)"; then
         printf '%s\n' "$wipe" >&2
@@ -122,7 +122,7 @@ section_ffi() {
     fi
     printf '%s\n' "$wipe"
     # A filter that matches no test exits 0, so the count is checked too.
-    grep -q '^test result: ok\. 1 passed;' <<<"$wipe" || die "the pairing_wipe filter did not run exactly one test"
+    grep -q '^test result: ok\. 2 passed;' <<<"$wipe" || die "the pairing_wipe filter did not run exactly two tests"
     echo "== ffi: C and C++ suites"
     local lib libs tmp
     lib="$(target_dir)/release/liblunecrypto_ffi.a"
@@ -138,13 +138,14 @@ section_ffi() {
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Ibindings/c/include bindings/c/tests/cpp_smoke.cpp "$lib" "${libs[@]}" -o "$tmp/cpp_smoke"
     "$tmp/abi"
     "$tmp/cpp_smoke"
-    # The primitives file (D63), the session file (D78), the MLS file (D97) and the pairing
-    # file, each with the op its instrument checks start from.
+    # The primitives file (D63), the session file (D78), the MLS file (D97), the pairing file
+    # and the signature and MAC file, each with the op its instrument checks start from.
     local vectors op lines ran
     for vectors in crates/lunecrypto-testkit/goldens/cross_language_v1.txt:hash_sha256_digest \
         crates/lunecrypto-testkit/goldens/session_cross_language_v1.txt:session_message_session_id \
         crates/lunecrypto-testkit/goldens/mls_cross_language_v1.txt:mls_member_fingerprint \
-        crates/lunecrypto-testkit/goldens/pairing_cross_language_v1.txt:pairing_respond; do
+        crates/lunecrypto-testkit/goldens/pairing_cross_language_v1.txt:pairing_respond \
+        crates/lunecrypto-testkit/goldens/sign_mac_cross_language_v1.txt:sign_mldsa44_verify; do
         op="${vectors##*:}"
         vectors="${vectors%:*}"
         lines="$(grep -vc '^#' "$vectors")"

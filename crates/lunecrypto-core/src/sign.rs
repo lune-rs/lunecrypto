@@ -6,6 +6,9 @@
 //! signature lengths) are associated consts of the signing key type, behind the sealed
 //! [`SignatureKey`] trait (D30). Backends implement [`SignatureScheme`] on a unit struct.
 //!
+//! NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027;
+//! ML-DSA is the replacement.
+//!
 //! # When to use
 //!
 //! To read the facts of a signature key type ([`SignatureKey`]), or to write a backend
@@ -193,6 +196,11 @@ fixed_key! {
 }
 
 fixed_key! {
+    /// An ML-DSA-44 signing key: its 32-byte seed `ξ` (FIPS 204).
+    MlDsa44SigningKey, 32, "lunecrypto::sign::mldsa44::SigningKey"
+}
+
+fixed_key! {
     /// An ML-DSA-65 signing key: its 32-byte seed `ξ` (FIPS 204).
     MlDsa65SigningKey, 32, "lunecrypto::sign::mldsa65::SigningKey"
 }
@@ -208,6 +216,11 @@ public_key! {
 }
 
 public_key! {
+    /// An ML-DSA-44 verifying key: its 1312-byte encoding (FIPS 204).
+    MlDsa44VerifyingKey, 1312, "lunecrypto::sign::mldsa44::VerifyingKey"
+}
+
+public_key! {
     /// An ML-DSA-65 verifying key: its 1952-byte encoding (FIPS 204).
     MlDsa65VerifyingKey, 1952, "lunecrypto::sign::mldsa65::VerifyingKey"
 }
@@ -218,6 +231,7 @@ public_key! {
 }
 
 impl sealed::Sealed for Ed25519SigningKey {}
+impl sealed::Sealed for MlDsa44SigningKey {}
 impl sealed::Sealed for MlDsa65SigningKey {}
 impl sealed::Sealed for MlDsa87SigningKey {}
 
@@ -225,6 +239,16 @@ impl SignatureKey for Ed25519SigningKey {
     const SEED_LEN: usize = 32;
     const VERIFYING_KEY_LEN: usize = 32;
     const SIGNATURE_LEN: usize = 64;
+
+    fn expose_secret(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
+
+impl SignatureKey for MlDsa44SigningKey {
+    const SEED_LEN: usize = 32;
+    const VERIFYING_KEY_LEN: usize = 1312;
+    const SIGNATURE_LEN: usize = 2420;
 
     fn expose_secret(&self) -> &[u8] {
         self.0.expose_secret()

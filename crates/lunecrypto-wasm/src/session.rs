@@ -49,7 +49,9 @@ export interface SessionInitiation {
 "#;
 
 /// A party's public identity: an Ed25519 signing key and an X25519 key (65 bytes, the first
-/// one `0x03`). Public data.
+/// one `0x03`). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+/// signatures with it after 2027; ML-DSA is the replacement, which session identities do not
+/// offer.
 #[wasm_bindgen(js_name = SessionIdentityKey)]
 #[derive(Debug)]
 pub struct SessionIdentityKey {
@@ -152,7 +154,9 @@ pub struct SessionAccount {
 #[wasm_bindgen(js_class = SessionAccount)]
 impl SessionAccount {
     /// Creates an account (an Ed25519 + X25519 identity, one signed prekey and one
-    /// last-resort PQ prekey) from the platform's randomness.
+    /// last-resort PQ prekey) from the platform's randomness. NIST deprecated Ed25519 on
+    /// 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
+    /// which session identities do not offer.
     ///
     /// # Errors
     ///

@@ -41,7 +41,8 @@ func run() error {
 		return fmt.Errorf("Sign: %w", err)
 	}
 	// An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-	// Ed25519 (task sign-ed25519).
+	// Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+	// signatures with it after 2027; ML-DSA is the replacement.
 	if len(signature) != 3309 || len(verifyingKey.Bytes()) != 1952 {
 		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
 	}

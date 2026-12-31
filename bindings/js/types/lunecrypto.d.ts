@@ -168,7 +168,79 @@ export class Aes256GcmKey {
 }
 
 /**
- * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.
+ * An ES256 (ECDSA over P-256 with SHA-256) signing key, the 32-byte big-endian scalar. NIST
+ * deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027: use ES256
+ * only for a protocol that requires it (such as a `WebAuthn` passkey, COSE algorithm -7), and
+ * ML-DSA (`signSign`) for anything new. The library underneath has never been independently
+ * audited. Zeroized in wasm memory when freed; copies the compiler or that library leave on
+ * the stack are not.
+ */
+export class EcdsaP256SigningKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm memory but
+     * not this copy: overwrite it (`fill(0)`) when done, and never log it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy, it is secret). The key is
+     * checked here: throws `LunecryptoError` with code 1 when it is not exactly 32 bytes,
+     * or is zero or not below the group order.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for bytes that are not a key.
+     */
+    static fromBytes(bytes: Uint8Array): EcdsaP256SigningKey;
+}
+
+/**
+ * An ES256 verifying key, the uncompressed point `04 || x || y` (65 bytes). NIST deprecated
+ * P-256 on 2026-12-30: use ES256 only for a protocol that requires it, and ML-DSA for
+ * anything new. Public data.
+ */
+export class EcdsaP256VerifyingKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The key with these bytes (copied). The key is checked here: throws `LunecryptoError`
+     * with code 1 when it is not exactly 65 bytes starting with `0x04` (compressed and
+     * hybrid points are not accepted), or is not a point on the curve.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for bytes that are not a key.
+     */
+    static fromBytes(bytes: Uint8Array): EcdsaP256VerifyingKey;
+    /**
+     * The key with the coordinates `x` and `y`, each 32 bytes big-endian (the COSE labels -2
+     * and -3 of an EC2 key). Throws `LunecryptoError` with code 1 for another length or a
+     * point that is not on the curve.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for coordinates that are not a point.
+     */
+    static fromCoordinates(x: Uint8Array, y: Uint8Array): EcdsaP256VerifyingKey;
+    /**
+     * A copy of the key bytes, `04 || x || y`. Public data.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * A copy of the x coordinate, 32 bytes big-endian. Public data.
+     */
+    x(): Uint8Array;
+    /**
+     * A copy of the y coordinate, 32 bytes big-endian. Public data.
+     */
+    y(): Uint8Array;
+}
+
+/**
+ * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  */
 export class Ed25519SigningKey {
     private constructor();
@@ -192,7 +264,7 @@ export class Ed25519SigningKey {
 }
 
 /**
- * An Ed25519 verifying key (32 bytes). Public data.
+ * An Ed25519 verifying key (32 bytes). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  */
 export class Ed25519VerifyingKey {
     private constructor();
@@ -279,6 +351,109 @@ export class HmacSha256Key {
      * `Rejected` (code 1) for a wrong length.
      */
     static fromBytes(bytes: Uint8Array): HmacSha256Key;
+}
+
+/**
+ * An HMAC-SHA-512 key: a byte string of at least one byte (`generateKey` makes 64). Zeroized in
+ * wasm memory when freed. `fromBytes` of an empty array throws code 1.
+ */
+export class HmacSha512Key {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy when it is secret). Any length
+     * of at least one byte.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for an empty array.
+     */
+    static fromBytes(bytes: Uint8Array): HmacSha512Key;
+}
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * An HMAC-SHA-1 key: a byte string of at least one byte (`generateKey` makes 20). Zeroized in
+ * wasm memory when freed. `fromBytes` of an empty array throws code 1.
+ */
+export class LegacyHmacSha1Key {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+     *
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+     *
+     * The key with these bytes (copied; overwrite your copy when it is secret). Any length
+     * of at least one byte.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for an empty array.
+     */
+    static fromBytes(bytes: Uint8Array): LegacyHmacSha1Key;
+}
+
+/**
+ * An ML-DSA-44 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.
+ */
+export class MlDsa44SigningKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy when it is secret).
+     * Throws `LunecryptoError` with code 1 when the length is not exactly the key's.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong length.
+     */
+    static fromBytes(bytes: Uint8Array): MlDsa44SigningKey;
+}
+
+/**
+ * An ML-DSA-44 verifying key (1312 bytes). Public data.
+ */
+export class MlDsa44VerifyingKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The key with these bytes (copied). Throws `LunecryptoError` with code 1 when
+     * the length is not exactly the key's; a key of the right length that is not a
+     * valid key is refused by the operation that uses it.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for a wrong length.
+     */
+    static fromBytes(bytes: Uint8Array): MlDsa44VerifyingKey;
+    /**
+     * A copy of the key bytes. Public data.
+     */
+    toBytes(): Uint8Array;
 }
 
 /**
@@ -512,7 +687,9 @@ export class MlsClient {
     forgetKeyPackagesBefore(before: bigint): number;
     /**
      * Creates a client for an application identity (1 to 1024 bytes) with a fresh Ed25519
-     * signing key from the platform's randomness.
+     * signing key from the platform's randomness. NIST deprecated Ed25519 on 2026-12-30 and
+     * disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here
+     * does not offer.
      *
      * # Errors
      *
@@ -1219,7 +1396,9 @@ export class SessionAccount {
     forgetPreviousSignedPrekeys(): void;
     /**
      * Creates an account (an Ed25519 + X25519 identity, one signed prekey and one
-     * last-resort PQ prekey) from the platform's randomness.
+     * last-resort PQ prekey) from the platform's randomness. NIST deprecated Ed25519 on
+     * 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
+     * which session identities do not offer.
      *
      * # Errors
      *
@@ -1292,7 +1471,9 @@ export class SessionBundle {
 
 /**
  * A party's public identity: an Ed25519 signing key and an X25519 key (65 bytes, the first
- * one `0x03`). Public data.
+ * one `0x03`). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+ * signatures with it after 2027; ML-DSA is the replacement, which session identities do not
+ * offer.
  */
 export class SessionIdentityKey {
     private constructor();
@@ -1882,6 +2063,70 @@ export function macHmacSha256GenerateKey(): HmacSha256Key;
 export function macHmacSha256Verify(key: HmacSha256Key, data: Uint8Array, tag: Uint8Array): void;
 
 /**
+ * The HMAC-SHA-512 tag (64 bytes) of `data` under `key`. To check a received tag use
+ * the verify function, never a byte comparison.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) if the key is empty (not reachable through `fromBytes`).
+ */
+export function macHmacSha512Compute(key: HmacSha512Key, data: Uint8Array): Uint8Array;
+
+/**
+ * Generates a fresh random 64-byte key from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function macHmacSha512GenerateKey(): HmacSha512Key;
+
+/**
+ * Checks `tag` against the tag of `data` under `key`, in constant time. A tag of any
+ * length other than 64 bytes is refused. Returns nothing on success.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) when the tag does not match, whatever the reason.
+ */
+export function macHmacSha512Verify(key: HmacSha512Key, data: Uint8Array, tag: Uint8Array): void;
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * The HMAC-SHA-1 tag (20 bytes) of `data` under `key`. To check a received tag use
+ * the verify function, never a byte comparison.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) if the key is empty (not reachable through `fromBytes`).
+ */
+export function macLegacyHmacSha1Compute(key: LegacyHmacSha1Key, data: Uint8Array): Uint8Array;
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * Generates a fresh random 20-byte key from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function macLegacyHmacSha1GenerateKey(): LegacyHmacSha1Key;
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * Checks `tag` against the tag of `data` under `key`, in constant time. A tag of any
+ * length other than 20 bytes is refused. Returns nothing on success.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) when the tag does not match, whatever the reason.
+ */
+export function macLegacyHmacSha1Verify(key: LegacyHmacSha1Key, data: Uint8Array, tag: Uint8Array): void;
+
+/**
  * Checks `tag` against the tag of `data` under `key`, in constant time. A tag of
  * any length other than 32 bytes is refused. Returns nothing on success.
  *
@@ -2048,7 +2293,52 @@ export function sessionIdentityFingerprint(key: SessionIdentityKey): Uint8Array;
 export function sessionMessageSessionId(message: Uint8Array): Uint8Array;
 
 /**
+ * Generates a fresh ES256 signing key from the platform's randomness. NIST deprecated P-256
+ * on 2026-12-30 and disallows new signatures with it after 2027: use ES256 only for a
+ * protocol that requires it, and ML-DSA (`signGenerateKey`) for anything new.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signEcdsaP256GenerateKey(): EcdsaP256SigningKey;
+
+/**
+ * Signs `msg` with ES256 and returns the signature: DER, at most 72 bytes, with a low `s`,
+ * its length varying. The message may be empty. NIST disallows new P-256 signatures after
+ * 2027.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signEcdsaP256Sign(key: EcdsaP256SigningKey, msg: Uint8Array): Uint8Array;
+
+/**
+ * Checks `sig` (strict DER, a high or a low `s`) as an ES256 signature of `msg` under `key`.
+ * Returns nothing on success. A signature is not a unique identifier.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) for any signature that does not match (wrong key, wrong message,
+ * modified or truncated signature), without saying which.
+ */
+export function signEcdsaP256Verify(key: EcdsaP256VerifyingKey, msg: Uint8Array, sig: Uint8Array): void;
+
+/**
+ * The verifying key that matches a signing key.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) is declared but cannot happen: a signing key is checked when it is
+ * built.
+ */
+export function signEcdsaP256VerifyingKey(key: EcdsaP256SigningKey): EcdsaP256VerifyingKey;
+
+/**
  * Generates a fresh signing key from the platform's randomness.
+ *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  *
  * # Errors
  *
@@ -2059,6 +2349,8 @@ export function signEd25519GenerateKey(): Ed25519SigningKey;
 /**
  * Signs `msg` and returns the signature. The message may be empty.
  *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
+ *
  * # Errors
  *
  * `Rng` (code 2) if the randomness source failed.
@@ -2067,6 +2359,8 @@ export function signEd25519Sign(key: Ed25519SigningKey, msg: Uint8Array): Uint8A
 
 /**
  * Checks `sig` as a signature of `msg` under `key`. Returns nothing on success.
+ *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  *
  * # Errors
  *
@@ -2077,6 +2371,8 @@ export function signEd25519Verify(key: Ed25519VerifyingKey, msg: Uint8Array, sig
 
 /**
  * The verifying key that matches a signing key; it cannot fail.
+ *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  */
 export function signEd25519VerifyingKey(key: Ed25519SigningKey): Ed25519VerifyingKey;
 
@@ -2088,6 +2384,39 @@ export function signEd25519VerifyingKey(key: Ed25519SigningKey): Ed25519Verifyin
  * `Rng` (code 2) if the randomness source failed.
  */
 export function signGenerateKey(): MlDsa65SigningKey;
+
+/**
+ * Generates a fresh signing key from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signMldsa44GenerateKey(): MlDsa44SigningKey;
+
+/**
+ * Signs `msg` and returns the signature. The message may be empty.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signMldsa44Sign(key: MlDsa44SigningKey, msg: Uint8Array): Uint8Array;
+
+/**
+ * Checks `sig` as a signature of `msg` under `key`. Returns nothing on success.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) for any signature that does not match (wrong key, wrong
+ * message, modified or truncated signature), without saying which.
+ */
+export function signMldsa44Verify(key: MlDsa44VerifyingKey, msg: Uint8Array, sig: Uint8Array): void;
+
+/**
+ * The verifying key that matches a signing key; it cannot fail.
+ */
+export function signMldsa44VerifyingKey(key: MlDsa44SigningKey): MlDsa44VerifyingKey;
 
 /**
  * Generates a fresh signing key from the platform's randomness.
@@ -2184,10 +2513,16 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_aes256gcmkey_free: (a: number, b: number) => void;
+    readonly __wbg_ecdsap256signingkey_free: (a: number, b: number) => void;
+    readonly __wbg_ecdsap256verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_ed25519signingkey_free: (a: number, b: number) => void;
     readonly __wbg_ed25519verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_hkdfsha256prk_free: (a: number, b: number) => void;
     readonly __wbg_hmacsha256key_free: (a: number, b: number) => void;
+    readonly __wbg_hmacsha512key_free: (a: number, b: number) => void;
+    readonly __wbg_legacyhmacsha1key_free: (a: number, b: number) => void;
+    readonly __wbg_mldsa44signingkey_free: (a: number, b: number) => void;
+    readonly __wbg_mldsa44verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa65signingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa65verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa87signingkey_free: (a: number, b: number) => void;
@@ -2226,6 +2561,13 @@ export interface InitOutput {
     readonly aeadXchacha20poly1305Seal: (a: number, b: any, c: any) => [number, number, number];
     readonly aes256gcmkey_exposeSecret: (a: number) => any;
     readonly aes256gcmkey_fromBytes: (a: any) => [number, number, number];
+    readonly ecdsap256signingkey_exposeSecret: (a: number) => any;
+    readonly ecdsap256signingkey_fromBytes: (a: any) => [number, number, number];
+    readonly ecdsap256verifyingkey_fromBytes: (a: any) => [number, number, number];
+    readonly ecdsap256verifyingkey_fromCoordinates: (a: any, b: any) => [number, number, number];
+    readonly ecdsap256verifyingkey_toBytes: (a: number) => any;
+    readonly ecdsap256verifyingkey_x: (a: number) => any;
+    readonly ecdsap256verifyingkey_y: (a: number) => any;
     readonly ed25519signingkey_exposeSecret: (a: number) => any;
     readonly ed25519signingkey_fromBytes: (a: any) => [number, number, number];
     readonly ed25519verifyingkey_fromBytes: (a: any) => [number, number, number];
@@ -2240,6 +2582,8 @@ export interface InitOutput {
     readonly hkdfsha256prk_fromBytes: (a: any) => [number, number, number];
     readonly hmacsha256key_exposeSecret: (a: number) => any;
     readonly hmacsha256key_fromBytes: (a: any) => [number, number, number];
+    readonly hmacsha512key_exposeSecret: (a: number) => any;
+    readonly hmacsha512key_fromBytes: (a: any) => [number, number, number];
     readonly kdfDerive: (a: any, b: any, c: any, d: number) => [number, number, number];
     readonly kdfHkdfSha256Derive: (a: any, b: any, c: any, d: number) => [number, number, number];
     readonly kdfHkdfSha256Expand: (a: number, b: any, c: number) => [number, number, number];
@@ -2267,12 +2611,24 @@ export interface InitOutput {
     readonly kexX25519DiffieHellman: (a: number, b: number) => [number, number, number];
     readonly kexX25519GenerateKey: () => [number, number, number];
     readonly kexX25519PublicKey: (a: number) => number;
+    readonly legacyhmacsha1key_exposeSecret: (a: number) => any;
+    readonly legacyhmacsha1key_fromBytes: (a: any) => [number, number, number];
     readonly macCompute: (a: number, b: any) => [number, number, number];
     readonly macGenerateKey: () => [number, number, number];
     readonly macHmacSha256Compute: (a: number, b: any) => [number, number, number];
     readonly macHmacSha256GenerateKey: () => [number, number, number];
     readonly macHmacSha256Verify: (a: number, b: any, c: any) => [number, number];
+    readonly macHmacSha512Compute: (a: number, b: any) => [number, number, number];
+    readonly macHmacSha512GenerateKey: () => [number, number, number];
+    readonly macHmacSha512Verify: (a: number, b: any, c: any) => [number, number];
+    readonly macLegacyHmacSha1Compute: (a: number, b: any) => [number, number, number];
+    readonly macLegacyHmacSha1GenerateKey: () => [number, number, number];
+    readonly macLegacyHmacSha1Verify: (a: number, b: any, c: any) => [number, number];
     readonly macVerify: (a: number, b: any, c: any) => [number, number];
+    readonly mldsa44signingkey_exposeSecret: (a: number) => any;
+    readonly mldsa44signingkey_fromBytes: (a: any) => [number, number, number];
+    readonly mldsa44verifyingkey_fromBytes: (a: any) => [number, number, number];
+    readonly mldsa44verifyingkey_toBytes: (a: number) => any;
     readonly mldsa65signingkey_exposeSecret: (a: number) => any;
     readonly mldsa65signingkey_fromBytes: (a: any) => [number, number, number];
     readonly mldsa65verifyingkey_fromBytes: (a: any) => [number, number, number];
@@ -2377,11 +2733,19 @@ export interface InitOutput {
     readonly sessionbundle_parse: (a: any) => [number, number, number];
     readonly sessionidentitykey_fromBytes: (a: any) => [number, number, number];
     readonly sessionidentitykey_toBytes: (a: number) => any;
+    readonly signEcdsaP256GenerateKey: () => [number, number, number];
+    readonly signEcdsaP256Sign: (a: number, b: any) => [number, number, number];
+    readonly signEcdsaP256Verify: (a: number, b: any, c: any) => [number, number];
+    readonly signEcdsaP256VerifyingKey: (a: number) => [number, number, number];
     readonly signEd25519GenerateKey: () => [number, number, number];
     readonly signEd25519Sign: (a: number, b: any) => [number, number, number];
     readonly signEd25519Verify: (a: number, b: any, c: any) => [number, number];
     readonly signEd25519VerifyingKey: (a: number) => number;
     readonly signGenerateKey: () => [number, number, number];
+    readonly signMldsa44GenerateKey: () => [number, number, number];
+    readonly signMldsa44Sign: (a: number, b: any) => [number, number, number];
+    readonly signMldsa44Verify: (a: number, b: any, c: any) => [number, number];
+    readonly signMldsa44VerifyingKey: (a: number) => number;
     readonly signMldsa65GenerateKey: () => [number, number, number];
     readonly signMldsa65Sign: (a: number, b: any) => [number, number, number];
     readonly signMldsa65Verify: (a: number, b: any, c: any) => [number, number];

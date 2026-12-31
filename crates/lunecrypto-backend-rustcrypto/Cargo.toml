@@ -13,6 +13,7 @@ lunecrypto-core.workspace = true
 chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
 aes-gcm = { workspace = true, features = ["aes", "alloc", "zeroize"] }
 sha2 = { workspace = true, features = ["zeroize"] }
+sha1 = { workspace = true, features = ["zeroize"] }
 hmac = { workspace = true, features = ["zeroize"] }
 hkdf.workspace = true
 chacha20 = { workspace = true, features = ["rng", "zeroize"] }
@@ -22,6 +23,7 @@ sha3 = { workspace = true, features = ["zeroize"] }
 blake3 = { workspace = true, features = ["pure", "zeroize"] }
 argon2 = { workspace = true, features = ["alloc", "password-hash", "zeroize"] }
 ed25519-dalek = { workspace = true, features = ["fast", "zeroize"] }
+p256 = { workspace = true, features = ["ecdsa"] }
 x25519-dalek = { workspace = true, features = ["static_secrets", "zeroize", "precomputed-tables"] }
 ml-kem = { workspace = true, features = ["zeroize"] }
 ml-dsa = { workspace = true, features = ["zeroize", "rand_core"] }

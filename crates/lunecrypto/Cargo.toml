@@ -62,12 +62,20 @@ name = "sign"
 path = "../../examples/sign/rust/main.rs"
 
 [[example]]
+name = "sign-mldsa44"
+path = "../../examples/sign-mldsa44/rust/main.rs"
+
+[[example]]
 name = "sign-mldsa87"
 path = "../../examples/sign-mldsa87/rust/main.rs"
 
 [[example]]
 name = "sign-ed25519"
 path = "../../examples/sign-ed25519/rust/main.rs"
+
+[[example]]
+name = "sign-ecdsa-p256"
+path = "../../examples/sign-ecdsa-p256/rust/main.rs"
 
 [[example]]
 name = "agree-x25519"
@@ -84,6 +92,14 @@ path = "../../examples/pair-devices/rust/main.rs"
 [[example]]
 name = "authenticate-message"
 path = "../../examples/authenticate-message/rust/main.rs"
+
+[[example]]
+name = "authenticate-hmac-sha512"
+path = "../../examples/authenticate-hmac-sha512/rust/main.rs"
+
+[[example]]
+name = "legacy-hmac-sha1"
+path = "../../examples/legacy-hmac-sha1/rust/main.rs"
 
 [[example]]
 name = "derive-keys"

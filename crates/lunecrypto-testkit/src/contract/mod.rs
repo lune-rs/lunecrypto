@@ -10,6 +10,7 @@
 //! trait only, and one line in the backend's `tests/contract.rs`.
 
 mod aead;
+mod ecdsa_p256;
 mod hash;
 mod hkdf;
 mod hpke_psk;
@@ -21,6 +22,7 @@ mod sealed;
 mod sign;
 
 pub use aead::{aead, aead_spi};
+pub use ecdsa_p256::ecdsa_p256;
 pub use hash::hash;
 pub use hkdf::hkdf;
 pub use hpke_psk::hpke_psk;

@@ -414,6 +414,71 @@ fn mac_verify_refuses_truncated_and_extended_tags() -> Result<(), Error> {
     Ok(())
 }
 
+macro_rules! hmac_tests {
+    ($name:ident, $module:ident, $len:literal, $key_debug:literal) => {
+        #[test]
+        fn $name() -> Result<(), Error> {
+            use mac::$module as hmac;
+            let key = hmac::generate_key()?;
+            assert_eq!(key.expose_secret().len(), $len);
+            let tag = hmac::compute(&key, b"message")?;
+            assert_eq!(tag.as_bytes().len(), $len);
+            hmac::verify(&key, b"message", tag.as_bytes())?;
+            assert_eq!(tag, hmac::compute(&key, b"message")?);
+            assert_ne!(tag, hmac::compute(&key, b"other")?);
+            // A truncated or extended tag is refused, never compared as a prefix.
+            for len in (0..=$len + 1).filter(|len| *len != $len) {
+                let mut candidate = tag.as_bytes().to_vec();
+                candidate.resize(len, 0);
+                assert_eq!(
+                    hmac::verify(&key, b"message", &candidate),
+                    Err(Error::Rejected),
+                    "len {len}"
+                );
+            }
+            // Any key of at least one byte; one longer than the block is hashed.
+            for len in [1usize, $len, 65, 129, 200] {
+                let key = hmac::Key::try_from_slice(&vec![7u8; len])?;
+                let tag = hmac::compute(&key, b"message")?;
+                hmac::verify(&key, b"message", tag.as_bytes())?;
+            }
+            assert_eq!(
+                hmac::Key::try_from_slice(b"").map(|_| ()),
+                Err(Error::Rejected)
+            );
+            // Key generation draws the tag length from the injected Rng.
+            let mut rng = Counter::new(0);
+            let _ = hmac::generate_key_with_rng(&mut rng)?;
+            assert_eq!(rng.drawn, $len);
+            for error in [Error::Rejected, Error::InvalidParameter, Error::Rng] {
+                assert_eq!(
+                    hmac::generate_key_with_rng(&mut FailsWith(error)).map(|_| ()),
+                    Err(Error::Rng),
+                    "{error:?}"
+                );
+            }
+            // `Debug` names the key type and prints no key byte.
+            let secret = b"LUNE-SENTINEL-7f3a";
+            let debug = format!("{:?}", hmac::Key::try_from_slice(secret)?);
+            assert_eq!(debug, $key_debug);
+            Ok(())
+        }
+    };
+}
+
+hmac_tests!(
+    hmac_sha512_round_trips,
+    hmac_sha512,
+    64,
+    "HmacSha512Key([redacted])"
+);
+hmac_tests!(
+    legacy_hmac_sha1_round_trips,
+    legacy_hmac_sha1,
+    20,
+    "LegacyHmacSha1Key([redacted])"
+);
+
 #[test]
 fn kdf_limits_and_shapes() -> Result<(), Error> {
     assert_eq!(
@@ -771,6 +836,7 @@ macro_rules! mldsa_tests {
     };
 }
 
+mldsa_tests!(mldsa44_signatures, sign::mldsa44, 1312, 2420);
 mldsa_tests!(mldsa65_signatures, sign::mldsa65, 1952, 3309);
 mldsa_tests!(mldsa87_signatures, sign::mldsa87, 2592, 4627);
 mldsa_tests!(default_signature_is_mldsa65_sized, sign, 1952, 3309);

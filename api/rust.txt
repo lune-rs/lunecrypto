@@ -91,7 +91,9 @@ lunecrypto::Session::initiate fn initiate(account: &Account, bundle: &Bundle, tr
 lunecrypto::Session::initiate_with_rng fn initiate_with_rng(rng: &mut dyn Rng, account: &Account, bundle: &Bundle, trusted: &TrustedIdentity, plaintext: &[u8]) -> Result<(Self, Vec<u8>), Error> @cfg(feature = "session")
 lunecrypto::Session::peer_identity const fn peer_identity(&self) -> &IdentityKey @cfg(feature = "session") // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::Session::session_id const fn session_id(&self) -> [u8;32] @cfg(feature = "session")
+lunecrypto::Tag::as_bytes const fn as_bytes(&self) -> &[u8;20]
 lunecrypto::Tag::as_bytes const fn as_bytes(&self) -> &[u8;32]
+lunecrypto::Tag::as_bytes const fn as_bytes(&self) -> &[u8;64]
 lunecrypto::Unconfirmed::confirm fn confirm(self, peer_tag: &[u8]) -> Result<Confirmed, Error>
 lunecrypto::Unconfirmed::confirmation_tag fn confirmation_tag(&self) -> [u8;32]
 lunecrypto::aead mod
@@ -205,6 +207,30 @@ lunecrypto::mac::hmac_sha256::compute fn compute(key: &Key, data: &[u8]) -> Resu
 lunecrypto::mac::hmac_sha256::generate_key fn generate_key() -> Result<Key, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::mac::hmac_sha256::generate_key_with_rng fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<Key, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::mac::hmac_sha256::verify fn verify(key: &Key, data: &[u8], tag: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::hmac_sha512 mod
+lunecrypto::mac::hmac_sha512::Key type = lunecrypto_core::mac::HmacSha512Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::hmac_sha512::Tag derive Clone
+lunecrypto::mac::hmac_sha512::Tag derive Copy
+lunecrypto::mac::hmac_sha512::Tag derive Debug
+lunecrypto::mac::hmac_sha512::Tag derive Eq
+lunecrypto::mac::hmac_sha512::Tag derive PartialEq
+lunecrypto::mac::hmac_sha512::Tag struct
+lunecrypto::mac::hmac_sha512::compute fn compute(key: &Key, data: &[u8]) -> Result<Tag, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::hmac_sha512::generate_key fn generate_key() -> Result<Key, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::hmac_sha512::generate_key_with_rng fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<Key, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::hmac_sha512::verify fn verify(key: &Key, data: &[u8], tag: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::legacy_hmac_sha1 mod
+lunecrypto::mac::legacy_hmac_sha1::Key type = lunecrypto_core::mac::LegacyHmacSha1Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::legacy_hmac_sha1::Tag derive Clone
+lunecrypto::mac::legacy_hmac_sha1::Tag derive Copy
+lunecrypto::mac::legacy_hmac_sha1::Tag derive Debug
+lunecrypto::mac::legacy_hmac_sha1::Tag derive Eq
+lunecrypto::mac::legacy_hmac_sha1::Tag derive PartialEq
+lunecrypto::mac::legacy_hmac_sha1::Tag struct
+lunecrypto::mac::legacy_hmac_sha1::compute fn compute(key: &Key, data: &[u8]) -> Result<Tag, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::legacy_hmac_sha1::generate_key fn generate_key() -> Result<Key, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::legacy_hmac_sha1::generate_key_with_rng fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<Key, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::mac::legacy_hmac_sha1::verify fn verify(key: &Key, data: &[u8], tag: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::mac::verify fn verify(key: &Key, data: &[u8], tag: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::mls mod @cfg(feature = "mls")
 lunecrypto::mls use lunecrypto_mls::CommitView @cfg(feature = "mls")
@@ -277,6 +303,16 @@ lunecrypto::session::message_session_id fn message_session_id(message: &[u8]) ->
 lunecrypto::sign mod
 lunecrypto::sign::SigningKey type = mldsa65::SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::VerifyingKey type = mldsa65::VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256 mod
+lunecrypto::sign::ecdsa_p256::MAX_SIGNATURE_LEN const: usize
+lunecrypto::sign::ecdsa_p256::SigningKey type = EcdsaP256SigningKey<Backend> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::VerifyingKey type = EcdsaP256VerifyingKey<Backend> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::generate_key fn generate_key() -> Result<SigningKey, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::generate_key_with_rng fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<SigningKey, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::sign fn sign(key: &SigningKey, msg: &[u8]) -> Result<Vec<u8>, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::sign_with_rng fn sign_with_rng(rng: &mut dyn Rng, key: &SigningKey, msg: &[u8]) -> Result<Vec<u8>, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::verify fn verify(key: &VerifyingKey, msg: &[u8], sig: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::ecdsa_p256::verifying_key fn verifying_key(key: &SigningKey) -> Result<VerifyingKey, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::ed25519 mod
 lunecrypto::sign::ed25519::SigningKey type = lunecrypto_core::sign::Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::ed25519::VerifyingKey type = lunecrypto_core::sign::Ed25519VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
@@ -287,6 +323,15 @@ lunecrypto::sign::ed25519::verify fn verify(key: &VerifyingKey, msg: &[u8], sig:
 lunecrypto::sign::ed25519::verifying_key fn verifying_key(key: &SigningKey) -> VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::generate_key fn generate_key() -> Result<SigningKey, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::generate_key_with_rng fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<SigningKey, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44 mod
+lunecrypto::sign::mldsa44::SigningKey type = lunecrypto_core::sign::MlDsa44SigningKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::VerifyingKey type = lunecrypto_core::sign::MlDsa44VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::generate_key fn generate_key() -> Result<SigningKey, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::generate_key_with_rng fn generate_key_with_rng(rng: &mut dyn Rng) -> Result<SigningKey, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::sign fn sign(key: &SigningKey, msg: &[u8]) -> Result<Vec<u8>, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::sign_with_rng fn sign_with_rng(rng: &mut dyn Rng, key: &SigningKey, msg: &[u8]) -> Result<Vec<u8>, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::verify fn verify(key: &VerifyingKey, msg: &[u8], sig: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto::sign::mldsa44::verifying_key fn verifying_key(key: &SigningKey) -> VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::mldsa65 mod
 lunecrypto::sign::mldsa65::SigningKey type = lunecrypto_core::sign::MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto::sign::mldsa65::VerifyingKey type = lunecrypto_core::sign::MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
@@ -322,6 +367,9 @@ lunecrypto_core impl Eq for ChaCha20Poly1305Key // gitleaks:allow (an API name o
 lunecrypto_core impl Eq for Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for HkdfSha256Prk
 lunecrypto_core impl Eq for HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl Eq for HmacSha512Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl Eq for LegacyHmacSha1Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl Eq for MlDsa44SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl Eq for MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
@@ -341,12 +389,17 @@ lunecrypto_core impl KemKey for X25519SecretKey // gitleaks:allow (an API name o
 lunecrypto_core impl KemKey for XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl KexKey for X25519SecretKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl MacKey for HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl MacKey for HmacSha512Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl MacKey for LegacyHmacSha1Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for Aes128GcmKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for Aes256GcmKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for ChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for HkdfSha256Prk
 lunecrypto_core impl PartialEq for HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl PartialEq for HmacSha512Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl PartialEq for LegacyHmacSha1Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl PartialEq for MlDsa44SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
@@ -359,6 +412,7 @@ lunecrypto_core impl PartialEq for X25519SecretKey // gitleaks:allow (an API nam
 lunecrypto_core impl PartialEq for XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PartialEq for XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PublicKeyBytes for Ed25519VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl PublicKeyBytes for MlDsa44VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PublicKeyBytes for MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PublicKeyBytes for MlDsa87VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PublicKeyBytes for MlKem1024EncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
@@ -366,6 +420,7 @@ lunecrypto_core impl PublicKeyBytes for MlKem768EncapsulationKey // gitleaks:all
 lunecrypto_core impl PublicKeyBytes for X25519PublicKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl PublicKeyBytes for XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl SignatureKey for Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl SignatureKey for MlDsa44SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl SignatureKey for MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl SignatureKey for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl ZeroizeOnDrop for SecretVec
@@ -376,6 +431,8 @@ lunecrypto_core impl core::fmt::Debug for ChaCha20Poly1305Key // gitleaks:allow 
 lunecrypto_core impl core::fmt::Debug for Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for Ed25519VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for HkdfSha256Prk
+lunecrypto_core impl core::fmt::Debug for MlDsa44SigningKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl core::fmt::Debug for MlDsa44VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for MlDsa65VerifyingKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl core::fmt::Debug for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
@@ -394,6 +451,8 @@ lunecrypto_core impl core::fmt::Debug for XWingDecapsulationKey // gitleaks:allo
 lunecrypto_core impl core::fmt::Debug for XWingEncapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl fmt::Debug for Confirmed
 lunecrypto_core impl fmt::Debug for HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl fmt::Debug for HmacSha512Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl fmt::Debug for LegacyHmacSha1Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl fmt::Debug for SecretVec
 lunecrypto_core impl fmt::Display for Error
 lunecrypto_core impl zeroize::ZeroizeOnDrop for Aes128GcmKey // gitleaks:allow (an API name or signature, not a secret)
@@ -402,6 +461,9 @@ lunecrypto_core impl zeroize::ZeroizeOnDrop for ChaCha20Poly1305Key // gitleaks:
 lunecrypto_core impl zeroize::ZeroizeOnDrop for Ed25519SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for HkdfSha256Prk
 lunecrypto_core impl zeroize::ZeroizeOnDrop for HmacSha256Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl zeroize::ZeroizeOnDrop for HmacSha512Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl zeroize::ZeroizeOnDrop for LegacyHmacSha1Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl zeroize::ZeroizeOnDrop for MlDsa44SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for MlDsa65SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for MlDsa87SigningKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for MlKem1024DecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
@@ -413,8 +475,16 @@ lunecrypto_core impl zeroize::ZeroizeOnDrop for X25519SecretKey // gitleaks:allo
 lunecrypto_core impl zeroize::ZeroizeOnDrop for XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl zeroize::ZeroizeOnDrop for XWingDecapsulationKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl<S: PairingSuite> fmt::Debug for Exchange<S>
+lunecrypto_core impl<S> Clone for EcdsaP256VerifyingKey<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S> Eq for EcdsaP256SigningKey<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S> Eq for EcdsaP256VerifyingKey<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S> PartialEq for EcdsaP256SigningKey<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S> PartialEq for EcdsaP256VerifyingKey<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S> fmt::Debug for EcdsaP256SigningKey<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core impl<S> fmt::Debug for EcdsaP256VerifyingKey<S> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl<S> fmt::Debug for Responder<S>
 lunecrypto_core impl<S> fmt::Debug for Unconfirmed<S>
+lunecrypto_core impl<S> zeroize::ZeroizeOnDrop for EcdsaP256SigningKey<S> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core impl<const N: usize> Drop for Secret<N>
 lunecrypto_core impl<const N: usize> Eq for Secret<N>
 lunecrypto_core impl<const N: usize> PartialEq for Secret<N>
@@ -442,6 +512,14 @@ lunecrypto_core::Confirmed::comparison_secret const fn comparison_secret(&self) 
 lunecrypto_core::Confirmed::receive_key const fn receive_key(&self) -> &XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Confirmed::saved_key const fn saved_key(&self) -> &PairingSavedKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Confirmed::send_key const fn send_key(&self) -> &XChaCha20Poly1305Key // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256SigningKey<S>::expose_secret fn expose_secret(&self) -> &[u8] impl<S: EcdsaP256Scheme> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256SigningKey<S>::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> impl<S: EcdsaP256Scheme> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256SigningKey<S>::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> impl<S: EcdsaP256Scheme> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256VerifyingKey<S>::as_bytes const fn as_bytes(&self) -> &[u8;65] impl<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256VerifyingKey<S>::from_coordinates fn from_coordinates(x: &[u8;32], y: &[u8;32]) -> Result<Self, Error> impl<S: EcdsaP256Scheme> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256VerifyingKey<S>::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> impl<S: EcdsaP256Scheme> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256VerifyingKey<S>::x fn x(&self) -> [u8;32] impl<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::EcdsaP256VerifyingKey<S>::y fn y(&self) -> [u8;32] impl<S> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Ed25519SigningKey::expose_secret const fn expose_secret(&self) -> &[u8;32] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Ed25519SigningKey::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::Ed25519SigningKey::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
@@ -461,6 +539,23 @@ lunecrypto_core::HmacSha256Key::expose_secret fn expose_secret(&self) -> &[u8] /
 lunecrypto_core::HmacSha256Key::from_bytes fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::HmacSha256Key::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::HmacSha256Key::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::HmacSha512Key::GENERATED_LEN const: usize // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::HmacSha512Key::expose_secret fn expose_secret(&self) -> &[u8] // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::HmacSha512Key::from_bytes fn from_bytes(bytes: [u8;64]) -> Self // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::HmacSha512Key::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::HmacSha512Key::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::LegacyHmacSha1Key::GENERATED_LEN const: usize // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::LegacyHmacSha1Key::expose_secret fn expose_secret(&self) -> &[u8] // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::LegacyHmacSha1Key::from_bytes fn from_bytes(bytes: [u8;20]) -> Self // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::LegacyHmacSha1Key::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::LegacyHmacSha1Key::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44SigningKey::expose_secret const fn expose_secret(&self) -> &[u8;32] // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44SigningKey::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44SigningKey::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44SigningKey::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44VerifyingKey::as_bytes const fn as_bytes(&self) -> &[u8;1312] // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44VerifyingKey::from_bytes const fn from_bytes(bytes: [u8;1312]) -> Self // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::MlDsa44VerifyingKey::try_from_slice fn try_from_slice(bytes: &[u8]) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::MlDsa65SigningKey::expose_secret const fn expose_secret(&self) -> &[u8;32] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::MlDsa65SigningKey::from_bytes const fn from_bytes(bytes: [u8;32]) -> Self // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::MlDsa65SigningKey::generate fn generate(rng: &mut dyn Rng) -> Result<Self, Error> // gitleaks:allow (an API name or signature, not a secret)
@@ -575,6 +670,17 @@ lunecrypto_core::aead_box::HEADER_LEN const: usize
 lunecrypto_core::aead_box::header const fn header<K: BoxAeadKey>() -> [u8;HEADER_LEN] // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::aead_box::open fn open<A: Aead>(key: &A::Key, sealed: &[u8], aad: &[u8]) -> Result<SecretVec, Error> where A::Key: BoxAeadKey // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::aead_box::seal fn seal<A: Aead>(rng: &mut dyn Rng, key: &A::Key, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, Error> where A::Key: BoxAeadKey // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256 mod
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme required {check_signing_key, check_verifying_key, sign, verify, verifying_key} // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme trait: Sized
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme::check_signing_key fn check_signing_key(key: &[u8;32]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme::check_verifying_key fn check_verifying_key(key: &[u8;65]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme::sign fn sign(key: &EcdsaP256SigningKey<Self>, msg: &[u8], rng: &mut dyn Rng) -> Result<Vec<u8>, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme::verify fn verify(key: &EcdsaP256VerifyingKey<Self>, msg: &[u8], sig: &[u8]) -> Result<(), Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256Scheme::verifying_key fn verifying_key(key: &EcdsaP256SigningKey<Self>) -> Result<EcdsaP256VerifyingKey<Self>, Error> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256SigningKey struct<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::EcdsaP256VerifyingKey struct<S> // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::ecdsa_p256::MAX_SIGNATURE_LEN const: usize
 lunecrypto_core::error::Error derive Clone
 lunecrypto_core::error::Error derive Copy
 lunecrypto_core::error::Error derive Debug
@@ -686,6 +792,8 @@ lunecrypto_core::kex::hpke_initiate fn hpke_initiate<H: HpkeSuite>(peer: &H::Enc
 lunecrypto_core::kex::hpke_respond fn hpke_respond<H: HpkeSuite>(sk: &H::DecapsulationKey, message: &[u8], context: &[u8]) -> Result<Secret<32>, Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::mac mod
 lunecrypto_core::mac::HmacSha256Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::mac::HmacSha512Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::mac::LegacyHmacSha1Key struct // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::mac::Mac required {compute, type Key, type Tag, verify} // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::mac::Mac trait
 lunecrypto_core::mac::Mac::Key type: MacKey // gitleaks:allow (an API name or signature, not a secret)
@@ -769,6 +877,11 @@ lunecrypto_core::sign::Ed25519VerifyingKey derive Clone // gitleaks:allow (an AP
 lunecrypto_core::sign::Ed25519VerifyingKey derive Eq // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::sign::Ed25519VerifyingKey derive PartialEq // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::sign::Ed25519VerifyingKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::sign::MlDsa44SigningKey struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::sign::MlDsa44VerifyingKey derive Clone // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::sign::MlDsa44VerifyingKey derive Eq // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::sign::MlDsa44VerifyingKey derive PartialEq // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto_core::sign::MlDsa44VerifyingKey struct // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::sign::MlDsa65SigningKey struct // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::sign::MlDsa65VerifyingKey derive Clone // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::sign::MlDsa65VerifyingKey derive Eq // gitleaks:allow (an API name or signature, not a secret)

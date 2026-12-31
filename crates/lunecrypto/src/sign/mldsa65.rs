@@ -2,7 +2,8 @@
 //!
 //! ML-DSA-65 is the NIST-standardized lattice signature at security category 3. The seed is 32
 //! bytes, the verifying key 1952 bytes and the signature 3309 bytes (against 32 and 64 for
-//! Ed25519). The functions of the parent [`sign`](crate::sign) module are these, unchanged.
+//! Ed25519). The functions of the parent [`sign`](crate::sign) module are these, unchanged. Its
+//! COSE algorithm number is -49 (RFC 9964).
 //!
 //! The `ml-dsa` crate it runs on has never been independently audited (see
 //! `docs/guide/security.md`). Signing is hedged (FIPS 204's randomized variant): it draws fresh
@@ -17,8 +18,10 @@
 //!
 //! Pick [`ed25519`](crate::sign::ed25519) instead when size matters (tokens, QR codes,
 //! constrained links), when a verifier you do not control accepts only Ed25519, or when an
-//! audited classical implementation is required. Pick [`mldsa87`](crate::sign::mldsa87) when a
-//! policy demands security category 5. There is no hybrid signature in this version.
+//! audited classical implementation is required. NIST deprecated Ed25519 on 2026-12-30 and
+//! disallows new signatures with it after 2027; ML-DSA is the replacement. Pick
+//! [`mldsa87`](crate::sign::mldsa87) when a policy demands security category 5. There is no
+//! hybrid signature in this version.
 //!
 //! # Examples
 //!

@@ -1,4 +1,5 @@
-//! ML-DSA-65 and ML-DSA-87 (FIPS 204) over the `ml-dsa` crate. The only module that names it.
+//! ML-DSA-44, ML-DSA-65 and ML-DSA-87 (FIPS 204) over the `ml-dsa` crate. The only module that
+//! names it.
 //!
 //! The signing key is the 32-byte seed `ξ` (D40): the vendor key is rebuilt from it for every
 //! call and dropped (the vendor zeroizes it on drop). Signing is the hedged variant of
@@ -11,7 +12,8 @@
 use alloc::vec::Vec;
 
 use lunecrypto_core::sign::{
-    MlDsa65SigningKey, MlDsa65VerifyingKey, MlDsa87SigningKey, MlDsa87VerifyingKey, SignatureScheme,
+    MlDsa44SigningKey, MlDsa44VerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey,
+    MlDsa87SigningKey, MlDsa87VerifyingKey, SignatureScheme,
 };
 use lunecrypto_core::{Error, Rng};
 use ml_dsa::{EncodedVerifyingKey, ExpandedSigningKey, MlDsaParams, Seed, Signature, VerifyingKey};
@@ -21,6 +23,35 @@ use crate::rng::bridge::seeded;
 
 /// The longest context string FIPS 204 allows, in bytes.
 const MAX_CONTEXT_LEN: usize = 255;
+
+/// ML-DSA-44 (FIPS 204): 32-byte seed, 1312-byte verifying key, 2420-byte signature.
+///
+/// Implements the core [`SignatureScheme`] SPI; same behaviour as [`MlDsa65`].
+///
+/// # Security
+///
+/// Takes key material. The `ml-dsa` crate has not been independently audited (see
+/// `docs/guide/security.md`).
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto::rng::OsRng;
+/// use lunecrypto_backend_rustcrypto::MlDsa44;
+/// use lunecrypto_core::Error;
+/// use lunecrypto_core::sign::{MlDsa44SigningKey, SignatureScheme};
+///
+/// # fn main() -> Result<(), Error> {
+/// let key = MlDsa44SigningKey::generate(&mut OsRng)?;
+/// let verifying_key = MlDsa44::verifying_key(&key);
+/// let signature = MlDsa44::sign(&key, b"hello", b"", &mut OsRng)?;
+/// assert_eq!(signature.len(), 2420);
+/// assert_eq!(MlDsa44::verify(&verifying_key, b"hello", b"", &signature), Ok(()));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct MlDsa44;
 
 /// ML-DSA-65 (FIPS 204): 32-byte seed, 1952-byte verifying key, 3309-byte signature.
 ///
@@ -126,6 +157,29 @@ fn verify_with<P: MlDsaParams>(
         Ok(())
     } else {
         Err(Error::Rejected)
+    }
+}
+
+impl SignatureScheme for MlDsa44 {
+    type SigningKey = MlDsa44SigningKey; // gitleaks:allow (a type name, not a key)
+    type VerifyingKey = MlDsa44VerifyingKey; // gitleaks:allow (a type name, not a key)
+
+    fn verifying_key(key: &Self::SigningKey) -> Self::VerifyingKey {
+        let vendor = vendor_key::<ml_dsa::MlDsa44>(key.expose_secret());
+        MlDsa44VerifyingKey::from_bytes(vendor.verifying_key().encode().0)
+    }
+
+    fn sign(
+        key: &Self::SigningKey,
+        msg: &[u8],
+        ctx: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<Vec<u8>, Error> {
+        sign_with::<ml_dsa::MlDsa44>(key.expose_secret(), msg, ctx, rng)
+    }
+
+    fn verify(key: &Self::VerifyingKey, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), Error> {
+        verify_with::<ml_dsa::MlDsa44>(key.as_bytes(), msg, ctx, sig)
     }
 }
 
@@ -503,6 +557,17 @@ mod tests {
         };
     }
 
+    vendor_vectors!(
+        mldsa44,
+        MlDsa44,
+        "ML-DSA-44",
+        "mldsa_44",
+        MlDsa44SigningKey,
+        MlDsa44,
+        seed_valid = 82,
+        noseed_valid = 68,
+        noseed_groups = 2
+    );
     vendor_vectors!(
         mldsa65,
         MlDsa65,

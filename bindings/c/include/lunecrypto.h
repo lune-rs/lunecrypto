@@ -92,6 +92,24 @@
 // Length in bytes of the default MAC's tag (HMAC-SHA-256).
 #define LC_MAC_TAG_LEN LC_MAC_HMAC_SHA256_TAG_LEN
 
+// Length in bytes of an HMAC-SHA-512 key made by `lc_mac_hmac_sha512_generate_key`.
+// Keys you bring may have any length of at least one byte.
+#define LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN 64
+
+// Length in bytes of an HMAC-SHA-512 tag.
+#define LC_MAC_HMAC_SHA512_TAG_LEN 64
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Length in bytes of an HMAC-SHA-1 key made by `lc_mac_legacy_hmac_sha1_generate_key`.
+// Keys you bring may have any length of at least one byte.
+#define LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN 20
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Length in bytes of an HMAC-SHA-1 tag.
+#define LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN 20
+
 // Length in bytes of an HKDF-SHA-256 pseudorandom key.
 #define LC_KDF_HKDF_SHA256_PRK_LEN 32
 
@@ -108,6 +126,15 @@
 
 // Length in bytes of an Ed25519 signature.
 #define LC_SIGN_ED25519_SIGNATURE_LEN 64
+
+// Length in bytes of an ML-DSA-44 signing (secret) key, its 32-byte seed.
+#define LC_SIGN_MLDSA44_SIGNING_KEY_LEN 32
+
+// Length in bytes of an ML-DSA-44 verifying (public) key.
+#define LC_SIGN_MLDSA44_VERIFYING_KEY_LEN 1312
+
+// Length in bytes of an ML-DSA-44 signature.
+#define LC_SIGN_MLDSA44_SIGNATURE_LEN 2420
 
 // Length in bytes of an ML-DSA-65 signing (secret) key, its 32-byte seed.
 #define LC_SIGN_MLDSA65_SIGNING_KEY_LEN 32
@@ -135,6 +162,22 @@
 
 // Length in bytes of a default (ML-DSA-65) signature.
 #define LC_SIGN_SIGNATURE_LEN LC_SIGN_MLDSA65_SIGNATURE_LEN
+
+// Length in bytes of an ES256 (ECDSA P-256) signing key, the big-endian scalar. ES256 is
+// deprecated by NIST: see `lc_sign_ecdsa_p256_signing_key_t`.
+#define LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN 32
+
+// Length in bytes of an ES256 verifying key, the uncompressed point `04 || x || y`.
+#define LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN 65
+
+// Longest ES256 signature, a DER `Ecdsa-Sig-Value`, in bytes. A signature may be shorter.
+#define LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN 72
+
+// Offset of the 32-byte x coordinate in `lc_sign_ecdsa_p256_verifying_key_t.bytes`.
+#define LC_SIGN_ECDSA_P256_X_OFFSET 1
+
+// Offset of the 32-byte y coordinate in `lc_sign_ecdsa_p256_verifying_key_t.bytes`.
+#define LC_SIGN_ECDSA_P256_Y_OFFSET 33
 
 // Length in bytes of an ML-KEM-768 decapsulation (secret) key, its 64-byte seed.
 #define LC_KEM_MLKEM768_DECAPSULATION_KEY_LEN 64
@@ -466,6 +509,22 @@ typedef struct {
 // The default MAC's tag, written by `lc_mac_compute`: HMAC-SHA-256.
 typedef lc_mac_hmac_sha256_tag_t lc_mac_tag_t;
 
+// An HMAC-SHA-512 tag (64 bytes). Compare tags only with `lc_mac_hmac_sha512_verify`,
+// never with `memcmp`. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_MAC_HMAC_SHA512_TAG_LEN];
+} lc_mac_hmac_sha512_tag_t;
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// An HMAC-SHA-1 tag (20 bytes). Compare tags only with `lc_mac_legacy_hmac_sha1_verify`,
+// never with `memcmp`. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN];
+} lc_mac_legacy_hmac_sha1_tag_t;
+
 // An MLS cipher suite: its RFC 9420 code point (`LC_MLS_SUITE_*`).
 typedef uint16_t lc_mls_suite_t;
 
@@ -548,7 +607,9 @@ typedef lc_kem_xwing_decapsulation_key_t lc_sealed_secret_key_t;
 // The public key of a sealed box, used by `lc_sealed_*`: an X-Wing encapsulation key.
 typedef lc_kem_xwing_encapsulation_key_t lc_sealed_public_key_t;
 
-// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public.
+// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement, which session identities do not offer.
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SESSION_IDENTITY_KEY_LEN];
@@ -590,17 +651,32 @@ typedef struct {
 // The default verifying key, used by `lc_sign_*`: an ML-DSA-65 key.
 typedef lc_sign_mldsa65_verifying_key_t lc_sign_verifying_key_t;
 
-// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement.
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_SIGNING_KEY_LEN];
 } lc_sign_ed25519_signing_key_t;
 
-// An Ed25519 verifying key. Public.
+// An Ed25519 verifying key. Public. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+// signatures with it after 2027; ML-DSA is the replacement.
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_VERIFYING_KEY_LEN];
 } lc_sign_ed25519_verifying_key_t;
+
+// An ML-DSA-44 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SIGN_MLDSA44_SIGNING_KEY_LEN];
+} lc_sign_mldsa44_signing_key_t;
+
+// An ML-DSA-44 verifying key. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SIGN_MLDSA44_VERIFYING_KEY_LEN];
+} lc_sign_mldsa44_verifying_key_t;
 
 // An ML-DSA-87 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
 typedef struct {
@@ -613,6 +689,28 @@ typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_MLDSA87_VERIFYING_KEY_LEN];
 } lc_sign_mldsa87_verifying_key_t;
+
+// An ES256 (ECDSA over P-256 with SHA-256) signing key, the 32-byte big-endian scalar.
+// NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027:
+// use ES256 only for a protocol that requires it, and ML-DSA (`lc_sign_*`) for anything
+// new. Secret: wipe C copies with `lc_wipe`. Not every 32 bytes are a key (zero and values
+// at or above the group order are not): after filling one yourself, check it with
+// `lc_sign_ecdsa_p256_signing_key_check`.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN];
+} lc_sign_ecdsa_p256_signing_key_t;
+
+// An ES256 verifying key, `04 || x || y`. NIST deprecated P-256 on 2026-12-30 and
+// disallows new signatures with it after 2027: use ES256 only for a protocol that requires
+// it, and ML-DSA (`lc_sign_*`) for anything new. Public. Only an uncompressed point on the
+// curve is a key: after filling one yourself, check it with
+// `lc_sign_ecdsa_p256_verifying_key_check`. To build one from x and y, write `0x04` to
+// `bytes[0]` and the coordinates at `LC_SIGN_ECDSA_P256_X_OFFSET` and `_Y_OFFSET`.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN];
+} lc_sign_ecdsa_p256_verifying_key_t;
 
 // Suite `0x0001`, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`: RFC 9420's mandatory
 // suite, only to join or create a group that others require in it.
@@ -1698,6 +1796,146 @@ int32_t lc_mac_hmac_sha256_verify(const uint8_t *key,
                                   const uint8_t *tag,
                                   size_t tag_len);
 
+// Generates a new random HMAC-SHA-512 key of exactly
+// `LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN` bytes (R) from the operating system's randomness
+// and writes it to `key`. A key you bring yourself may be any length of at least one byte.
+//
+// Buffer protocol: on entry `*key_len` is the capacity of `key`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*key_len = R` and `key` untouched,
+// before any randomness is drawn. On success exactly R bytes are written and `*key_len =
+// R`. On any other failure `key` is untouched and `*key_len = 0`. Wipe the key with
+// `lc_wipe` when you no longer need it.
+//
+// # Safety
+//
+// - `key_len` must be valid for reads and writes of a `size_t`; `key` must be NULL or
+//   valid for writes of `*key_len` bytes.
+// - Overlap: `key_len` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `key` is untouched and `*key_len = 0`.
+// - `LC_ERROR_INVALID_PARAMETER`: `key_len` is NULL, `key` is NULL with a capacity of R or
+//   more, or a capacity below R (`*key_len = R`).
+int32_t lc_mac_hmac_sha512_generate_key(uint8_t *key, size_t *key_len);
+
+// Computes the HMAC-SHA-512 (RFC 2104) tag of `data` under `key` and writes the 64-byte
+// tag to `*tag`. The key is any byte string of at least one byte. Check a tag with
+// `lc_mac_hmac_sha512_verify`; never compare tags with `memcmp`.
+//
+// # Safety
+//
+// - `key` and `data` must each be NULL with length 0, or valid for reads of their length.
+// - `tag` must be valid for writes of `sizeof(lc_mac_hmac_sha512_tag_t)` bytes; it is
+//   written only on success.
+// - Overlap: `tag` must not overlap `key` or `data`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `key_len` is 0 (an empty key is refused).
+// - `LC_ERROR_INVALID_PARAMETER`: `tag` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`. `*tag` is untouched.
+int32_t lc_mac_hmac_sha512_compute(const uint8_t *key,
+                                   size_t key_len,
+                                   const uint8_t *data,
+                                   size_t data_len,
+                                   lc_mac_hmac_sha512_tag_t *tag);
+
+// Checks that `tag` is the HMAC-SHA-512 (RFC 2104) tag of `data` under `key`, comparing in
+// constant time. Returns `LC_OK` on a match. A tag of any length other than 64 bytes does
+// not match (it is never compared as a prefix).
+//
+// # Safety
+//
+// - `key`, `data` and `tag` must each be NULL with length 0, or valid for reads of their
+//   length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the tag does not match, `tag_len` is not 64, or `key_len` is 0.
+//   One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL input with a non-zero length, or a length above
+//   `PTRDIFF_MAX`.
+int32_t lc_mac_hmac_sha512_verify(const uint8_t *key,
+                                  size_t key_len,
+                                  const uint8_t *data,
+                                  size_t data_len,
+                                  const uint8_t *tag,
+                                  size_t tag_len);
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Generates a new random HMAC-SHA-1 key of exactly
+// `LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN` bytes (R) from the operating system's randomness
+// and writes it to `key`. A key you bring yourself may be any length of at least one byte.
+//
+// Buffer protocol: on entry `*key_len` is the capacity of `key`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*key_len = R` and `key` untouched,
+// before any randomness is drawn. On success exactly R bytes are written and `*key_len =
+// R`. On any other failure `key` is untouched and `*key_len = 0`. Wipe the key with
+// `lc_wipe` when you no longer need it.
+//
+// # Safety
+//
+// - `key_len` must be valid for reads and writes of a `size_t`; `key` must be NULL or
+//   valid for writes of `*key_len` bytes.
+// - Overlap: `key_len` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `key` is untouched and `*key_len = 0`.
+// - `LC_ERROR_INVALID_PARAMETER`: `key_len` is NULL, `key` is NULL with a capacity of R or
+//   more, or a capacity below R (`*key_len = R`).
+int32_t lc_mac_legacy_hmac_sha1_generate_key(uint8_t *key, size_t *key_len);
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Computes the HMAC-SHA-1 (RFC 2104) tag of `data` under `key` and writes the 20-byte
+// tag to `*tag`. The key is any byte string of at least one byte. Check a tag with
+// `lc_mac_legacy_hmac_sha1_verify`; never compare tags with `memcmp`.
+//
+// # Safety
+//
+// - `key` and `data` must each be NULL with length 0, or valid for reads of their length.
+// - `tag` must be valid for writes of `sizeof(lc_mac_legacy_hmac_sha1_tag_t)` bytes; it is
+//   written only on success.
+// - Overlap: `tag` must not overlap `key` or `data`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `key_len` is 0 (an empty key is refused).
+// - `LC_ERROR_INVALID_PARAMETER`: `tag` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`. `*tag` is untouched.
+int32_t lc_mac_legacy_hmac_sha1_compute(const uint8_t *key,
+                                        size_t key_len,
+                                        const uint8_t *data,
+                                        size_t data_len,
+                                        lc_mac_legacy_hmac_sha1_tag_t *tag);
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Checks that `tag` is the HMAC-SHA-1 (RFC 2104) tag of `data` under `key`, comparing in
+// constant time. Returns `LC_OK` on a match. A tag of any length other than 20 bytes does
+// not match (it is never compared as a prefix).
+//
+// # Safety
+//
+// - `key`, `data` and `tag` must each be NULL with length 0, or valid for reads of their
+//   length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the tag does not match, `tag_len` is not 20, or `key_len` is 0.
+//   One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL input with a non-zero length, or a length above
+//   `PTRDIFF_MAX`.
+int32_t lc_mac_legacy_hmac_sha1_verify(const uint8_t *key,
+                                       size_t key_len,
+                                       const uint8_t *data,
+                                       size_t data_len,
+                                       const uint8_t *tag,
+                                       size_t tag_len);
+
 // Writes the number of items in the client's outbox to `*count`: after
 // `lc_mls_client_key_packages`, one per key package.
 //
@@ -1848,7 +2086,9 @@ int32_t lc_mls_key_package_identity(const uint8_t *key_package,
 
 // Creates a client for the application identity `identity` (1 to 1024 bytes) with a fresh
 // Ed25519 signing key from the operating system's randomness, and stores its handle in
-// `*client`. Free it with `lc_mls_client_free`.
+// `*client`. Free it with `lc_mls_client_free`. NIST deprecated Ed25519 on 2026-12-30 and
+// disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does
+// not offer.
 //
 // # Safety
 //
@@ -3322,7 +3562,9 @@ int32_t lc_sealed_open(const lc_sealed_secret_key_t *key,
 
 // Creates an account (an Ed25519 + X25519 identity, one signed prekey and one last-resort
 // PQ prekey) from the operating system's randomness and stores its handle in `*account`.
-// Free it with `lc_session_account_free`.
+// Free it with `lc_session_account_free`. NIST deprecated Ed25519 on 2026-12-30 and disallows
+// new signatures with it after 2027; ML-DSA is the replacement, which session identities do
+// not offer.
 //
 // # Safety
 //
@@ -3898,7 +4140,8 @@ int32_t lc_sign_verify(const lc_sign_verifying_key_t *key,
 
 // Generates a new random Ed25519 signing key from the operating system's randomness and
 // writes it to `*key`. Publish `lc_sign_ed25519_verifying_key` of it, never the signing
-// key.
+// key. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after
+// 2027; ML-DSA is the replacement.
 //
 // # Safety
 //
@@ -3911,7 +4154,9 @@ int32_t lc_sign_verify(const lc_sign_verifying_key_t *key,
 // - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
 int32_t lc_sign_ed25519_generate_key(lc_sign_ed25519_signing_key_t *key);
 
-// Writes the verifying (public) key of the signing key `key` to `*verifying_key`.
+// Writes the verifying (public) key of the signing key `key` to `*verifying_key`. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement.
 //
 // # Safety
 //
@@ -3929,7 +4174,8 @@ int32_t lc_sign_ed25519_verifying_key(const lc_sign_ed25519_signing_key_t *key,
 // Signs `msg` with the signing key `key` using Ed25519 (RFC 8032) and writes the
 // signature, exactly `LC_SIGN_ED25519_SIGNATURE_LEN` bytes (R), to `sig`. Signing is
 // deterministic: the same key and message give the same signature. It draws no randomness.
-// Check it with `lc_sign_ed25519_verify`.
+// Check it with `lc_sign_ed25519_verify`. NIST deprecated Ed25519 on 2026-12-30 and disallows
+// new signatures with it after 2027; ML-DSA is the replacement.
 //
 // Buffer protocol: on entry `*sig_len` is the capacity of `sig`. If it is below R, the
 // call returns `LC_ERROR_INVALID_PARAMETER` with `*sig_len = R` and `sig` untouched (pass
@@ -3959,7 +4205,8 @@ int32_t lc_sign_ed25519_sign(const lc_sign_ed25519_signing_key_t *key,
 
 // Checks that `sig` is a valid Ed25519 signature of `msg` under the verifying key `key`.
 // Returns `LC_OK` on a valid signature. A signature proves who signed only if `key` is
-// known to belong to the signer.
+// known to belong to the signer. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+// signatures with it after 2027; ML-DSA is the replacement.
 //
 // # Safety
 //
@@ -3974,6 +4221,91 @@ int32_t lc_sign_ed25519_sign(const lc_sign_ed25519_signing_key_t *key,
 // - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL, a NULL input with a non-zero length, or a
 //   length above `PTRDIFF_MAX`.
 int32_t lc_sign_ed25519_verify(const lc_sign_ed25519_verifying_key_t *key,
+                               const uint8_t *msg,
+                               size_t msg_len,
+                               const uint8_t *sig,
+                               size_t sig_len);
+
+// Generates a new random ML-DSA-44 signing key from the operating system's randomness and
+// writes it to `*key`. Publish `lc_sign_mldsa44_verifying_key` of it, never the signing
+// key.
+//
+// # Safety
+//
+// `key` must be valid for writes of `sizeof(lc_sign_mldsa44_signing_key_t)` bytes. It is
+// written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `*key` is untouched.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
+int32_t lc_sign_mldsa44_generate_key(lc_sign_mldsa44_signing_key_t *key);
+
+// Writes the verifying (public) key of the signing key `key` to `*verifying_key`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_mldsa44_signing_key_t)` bytes.
+// - `verifying_key` must be valid for writes of `sizeof(lc_sign_mldsa44_verifying_key_t)`
+//   bytes; it is written only on success.
+// - Overlap: `verifying_key` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_INVALID_PARAMETER`: `key` or `verifying_key` is NULL.
+int32_t lc_sign_mldsa44_verifying_key(const lc_sign_mldsa44_signing_key_t *key,
+                                      lc_sign_mldsa44_verifying_key_t *verifying_key);
+
+// Signs `msg` with the signing key `key` using ML-DSA-44 (FIPS 204) and writes the
+// signature, exactly `LC_SIGN_MLDSA44_SIGNATURE_LEN` bytes (R), to `sig`. The signature is
+// hedged with fresh randomness: signing the same message twice gives two different valid
+// signatures. Check it with `lc_sign_mldsa44_verify`.
+//
+// Buffer protocol: on entry `*sig_len` is the capacity of `sig`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*sig_len = R` and `sig` untouched (pass
+// `sig = NULL`, `*sig_len = 0` to ask for R). On success exactly R bytes are written and
+// `*sig_len = R`. On any other failure `sig` is untouched and `*sig_len = 0`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_mldsa44_signing_key_t)` bytes.
+// - `msg` must be NULL with length 0, or valid for reads of `msg_len` bytes.
+// - `sig_len` must be valid for reads and writes of a `size_t`; `sig` must be NULL or
+//   valid for writes of `*sig_len` bytes.
+// - Overlap: `sig` may overlap `msg`, exactly or partially (every input is read before
+//   `sig` is written). `sig_len` must not overlap `key`, `sig` or `msg`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is signed, `sig` is untouched
+//   and `*sig_len = 0`.
+// - `LC_ERROR_REJECTED`: the library could not sign with this key (unreachable for a key
+//   made by this library).
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, `msg` NULL with a
+//   non-zero length, a length above `PTRDIFF_MAX`, or a capacity below R (`*sig_len = R`).
+int32_t lc_sign_mldsa44_sign(const lc_sign_mldsa44_signing_key_t *key,
+                             const uint8_t *msg,
+                             size_t msg_len,
+                             uint8_t *sig,
+                             size_t *sig_len);
+
+// Checks that `sig` is a valid ML-DSA-44 signature of `msg` under the verifying key `key`.
+// Returns `LC_OK` on a valid signature. A signature proves who signed only if `key` is
+// known to belong to the signer.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_mldsa44_verifying_key_t)` bytes.
+// - `msg` and `sig` must each be NULL with length 0, or valid for reads of their length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the signature is not valid for this message and key, has the
+//   wrong length or encoding, or `key` is not a valid verifying key. One opaque error,
+//   whatever the cause.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`.
+int32_t lc_sign_mldsa44_verify(const lc_sign_mldsa44_verifying_key_t *key,
                                const uint8_t *msg,
                                size_t msg_len,
                                const uint8_t *sig,
@@ -4148,6 +4480,131 @@ int32_t lc_sign_mldsa87_verify(const lc_sign_mldsa87_verifying_key_t *key,
                                size_t msg_len,
                                const uint8_t *sig,
                                size_t sig_len);
+
+// Generates a new random ES256 (ECDSA P-256) signing key from the operating system's
+// randomness and writes it to `*key`. NIST deprecated P-256 on 2026-12-30 and disallows new
+// signatures with it after 2027: use ES256 only for a protocol that requires it (for
+// example a passkey, COSE algorithm -7), and ML-DSA (`lc_sign_generate_key`) for anything
+// new. Publish `lc_sign_ecdsa_p256_verifying_key` of it, never the signing key.
+//
+// # Safety
+//
+// `key` must be valid for writes of `sizeof(lc_sign_ecdsa_p256_signing_key_t)` bytes. It is
+// written only on success.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `*key` is untouched.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
+int32_t lc_sign_ecdsa_p256_generate_key(lc_sign_ecdsa_p256_signing_key_t *key);
+
+// Checks that `*key` is an ES256 signing key: a scalar of at least 1 and below the group
+// order. Call it after filling the struct yourself (from storage, for example), so that a
+// bad key is found when it is loaded and not at first use. NIST deprecated P-256 on
+// 2026-12-30: see `lc_sign_ecdsa_p256_signing_key_t`.
+//
+// # Safety
+//
+// `key` must be valid for reads of `sizeof(lc_sign_ecdsa_p256_signing_key_t)` bytes.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the bytes are not a key.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
+int32_t lc_sign_ecdsa_p256_signing_key_check(const lc_sign_ecdsa_p256_signing_key_t *key);
+
+// Writes the verifying (public) key of the signing key `key` to `*verifying_key`. NIST
+// deprecated P-256 on 2026-12-30: see `lc_sign_ecdsa_p256_signing_key_t`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_ecdsa_p256_signing_key_t)` bytes.
+// - `verifying_key` must be valid for writes of
+//   `sizeof(lc_sign_ecdsa_p256_verifying_key_t)` bytes; it is written only on success.
+// - Overlap: `verifying_key` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `*key` is not a signing key.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` or `verifying_key` is NULL.
+int32_t lc_sign_ecdsa_p256_verifying_key(const lc_sign_ecdsa_p256_signing_key_t *key,
+                                         lc_sign_ecdsa_p256_verifying_key_t *verifying_key);
+
+// Checks that `*key` is an ES256 verifying key: `04 || x || y` with `(x, y)` a point on the
+// curve. Call it on a key from outside (a passkey registration, for example), so that a bad
+// key is refused when it is stored and not at first use. NIST deprecated P-256 on
+// 2026-12-30: see `lc_sign_ecdsa_p256_verifying_key_t`.
+//
+// # Safety
+//
+// `key` must be valid for reads of `sizeof(lc_sign_ecdsa_p256_verifying_key_t)` bytes.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the bytes are not a key (another first byte, a point off the curve
+//   or the identity).
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
+int32_t lc_sign_ecdsa_p256_verifying_key_check(const lc_sign_ecdsa_p256_verifying_key_t *key);
+
+// Signs `msg` with the signing key `key` using ES256 (ECDSA over P-256 with SHA-256) and
+// writes the signature, a DER `Ecdsa-Sig-Value` of at most
+// `LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN` (72) bytes, to `sig`. NIST deprecated P-256 on
+// 2026-12-30 and disallows new signatures with it after 2027: sign with ES256 only for a
+// protocol that requires it, and use ML-DSA (`lc_sign_sign`) for anything new. The
+// signature is hedged with fresh randomness and has a low `s`; its length varies. Check it
+// with `lc_sign_ecdsa_p256_verify`.
+//
+// Buffer protocol: on entry `*sig_len` is the capacity of `sig`, which must be at least 72,
+// whatever the length of this signature turns out to be. If it is below 72, the call returns
+// `LC_ERROR_INVALID_PARAMETER` with `*sig_len = 72`, `sig` untouched and no randomness
+// drawn (pass `sig = NULL`, `*sig_len = 0` to ask). On success `*sig_len` is the length
+// written. On any other failure `sig` is untouched and `*sig_len = 0`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_ecdsa_p256_signing_key_t)` bytes.
+// - `msg` must be NULL with length 0, or valid for reads of `msg_len` bytes.
+// - `sig_len` must be valid for reads and writes of a `size_t`; `sig` must be NULL or
+//   valid for writes of `*sig_len` bytes.
+// - Overlap: `sig` may overlap `msg`, exactly or partially (every input is read before
+//   `sig` is written). `sig_len` must not overlap `key`, `sig` or `msg`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `*key` is not a signing key.
+// - `LC_ERROR_RNG`: the randomness source failed; nothing is signed, `sig` is untouched
+//   and `*sig_len = 0`.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, `msg` NULL with a
+//   non-zero length, a length above `PTRDIFF_MAX`, or a capacity below 72
+//   (`*sig_len = 72`).
+int32_t lc_sign_ecdsa_p256_sign(const lc_sign_ecdsa_p256_signing_key_t *key,
+                                const uint8_t *msg,
+                                size_t msg_len,
+                                uint8_t *sig,
+                                size_t *sig_len);
+
+// Checks that `sig` is a valid ES256 signature of `msg` under the verifying key `key`. `sig`
+// is strict DER; a high and a low `s` are both accepted, so a signature is not a unique
+// identifier. Returns `LC_OK` on a valid signature. A signature proves who signed only if
+// `key` is known to belong to the signer. NIST deprecated P-256 on 2026-12-30 (verifying
+// old signatures stays allowed): see `lc_sign_ecdsa_p256_verifying_key_t`.
+//
+// # Safety
+//
+// - `key` must be valid for reads of `sizeof(lc_sign_ecdsa_p256_verifying_key_t)` bytes.
+// - `msg` and `sig` must each be NULL with length 0, or valid for reads of their length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the signature is not valid for this message and key, is not strict
+//   DER, or `*key` is not a verifying key. One opaque error, whatever the cause.
+// - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`.
+int32_t lc_sign_ecdsa_p256_verify(const lc_sign_ecdsa_p256_verifying_key_t *key,
+                                  const uint8_t *msg,
+                                  size_t msg_len,
+                                  const uint8_t *sig,
+                                  size_t sig_len);
 
 #ifdef __cplusplus
 }  // extern "C"

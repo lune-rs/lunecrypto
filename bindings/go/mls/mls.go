@@ -4,7 +4,9 @@
 // (MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519); 0x0001, RFC 9420's mandatory suite,
 // is supported to join or create groups that need it. Key packages, Welcomes, commits and
 // application messages are RFC 9420 `MLSMessage` bytes any MLS implementation can read. MLS
-// here is X25519 and Ed25519 and is not post-quantum.
+// here is X25519 and Ed25519 and is not post-quantum. NIST deprecated Ed25519 on 2026-12-30 and
+// disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not
+// offer.
 //
 // # The flow
 //

@@ -304,6 +304,51 @@ static void test_sign(void) {
     lc_wipe(&sk, sizeof sk);
 }
 
+/* ES256: the structs are checked, and a signature is at most 72 bytes of varying length. */
+static void test_sign_ecdsa_p256(void) {
+    lc_sign_ecdsa_p256_signing_key_t sk, zero;
+    lc_sign_ecdsa_p256_verifying_key_t vk, built, bad;
+    const uint8_t *msg = (const uint8_t *)"release v1";
+    const size_t msg_len = 10;
+    uint8_t sig[LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN];
+    size_t sig_len = 0;
+
+    CHECK(st(lc_sign_ecdsa_p256_generate_key(&sk)) == 0);
+    CHECK(st(lc_sign_ecdsa_p256_signing_key_check(&sk)) == 0);
+    CHECK(st(lc_sign_ecdsa_p256_verifying_key(&sk, &vk)) == 0);
+    CHECK(st(lc_sign_ecdsa_p256_verifying_key_check(&vk)) == 0);
+
+    /* The point rebuilt from x and y is the same key. */
+    built.bytes[0] = 0x04;
+    memcpy(built.bytes + LC_SIGN_ECDSA_P256_X_OFFSET, vk.bytes + LC_SIGN_ECDSA_P256_X_OFFSET, 32);
+    memcpy(built.bytes + LC_SIGN_ECDSA_P256_Y_OFFSET, vk.bytes + LC_SIGN_ECDSA_P256_Y_OFFSET, 32);
+    CHECK(memcmp(built.bytes, vk.bytes, sizeof vk.bytes) == 0);
+
+    /* A capacity below 72 is refused and names 72. */
+    sig_len = sizeof sig - 1;
+    CHECK(st(lc_sign_ecdsa_p256_sign(&sk, msg, msg_len, sig, &sig_len)) ==
+          LC_ERROR_INVALID_PARAMETER);
+    CHECK(sig_len == LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN);
+    sig_len = sizeof sig;
+    CHECK(st(lc_sign_ecdsa_p256_sign(&sk, msg, msg_len, sig, &sig_len)) == 0);
+    CHECK(sig_len <= sizeof sig);
+    CHECK(st(lc_sign_ecdsa_p256_verify(&vk, msg, msg_len, sig, sig_len)) == 0);
+    CHECK(st(lc_sign_ecdsa_p256_verify(&vk, msg, msg_len, sig, sig_len - 1)) == LC_ERROR_REJECTED);
+
+    /* A struct that is not a key is refused wherever it is read. */
+    memset(&zero, 0, sizeof zero);
+    bad = vk;
+    bad.bytes[0] = 0x02;
+    CHECK(st(lc_sign_ecdsa_p256_signing_key_check(&zero)) == LC_ERROR_REJECTED);
+    CHECK(st(lc_sign_ecdsa_p256_verifying_key(&zero, &built)) == LC_ERROR_REJECTED);
+    sig_len = sizeof sig;
+    CHECK(st(lc_sign_ecdsa_p256_sign(&zero, msg, msg_len, sig, &sig_len)) == LC_ERROR_REJECTED);
+    CHECK(sig_len == 0);
+    CHECK(st(lc_sign_ecdsa_p256_verifying_key_check(&bad)) == LC_ERROR_REJECTED);
+    CHECK(st(lc_sign_ecdsa_p256_verify(&bad, msg, msg_len, sig, sizeof sig)) == LC_ERROR_REJECTED);
+    lc_wipe(&sk, sizeof sk);
+}
+
 static void test_kem(void) {
     lc_kem_decapsulation_key_t dk;
     lc_kem_encapsulation_key_t ek;
@@ -1471,6 +1516,7 @@ int main(void) {
     test_aead();
     test_sealed();
     test_sign();
+    test_sign_ecdsa_p256();
     test_kem();
     test_kex();
     test_kdf();

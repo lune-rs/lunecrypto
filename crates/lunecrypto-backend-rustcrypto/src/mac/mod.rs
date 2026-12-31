@@ -1,3 +1,3 @@
 //! MAC adapters.
 
-pub(crate) mod hmac_sha256;
+pub(crate) mod hmac_family;
