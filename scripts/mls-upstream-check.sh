@@ -234,6 +234,9 @@ mkdir -p "$interop/src" "$interop/tests"
 render "$templates/interop/Cargo.toml.in" "$interop/Cargo.toml"
 cp "$templates/interop/src/lib.rs" "$interop/src/lib.rs"
 cp "$templates/interop/tests/interop.rs" "$interop/tests/interop.rs"
+# Start from the workspace's lock, so shared crates keep its versions: a fresh resolution takes
+# the newest ones, which may need a newer Rust (openmls_serialization_helpers 0.1.1 needs 1.94).
+cp "$workspace/Cargo.lock" "$interop/Cargo.lock"
 interop_rc=0
 (cd "$interop" && "${cargo[@]}" test -- --nocapture --test-threads=1 > "$logs/interop.out" 2> "$logs/interop.err") || interop_rc=$?
 traits_nodes "$interop" > "$logs/traits-interop.txt"
