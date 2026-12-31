@@ -4,7 +4,8 @@
 //! (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`) need.
 //!
 //! NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027;
-//! ML-DSA is the replacement, which MLS here does not offer.
+//! ML-DSA is the replacement, which MLS here does not offer (`docs/guide/security.md`, "Moving
+//! sessions and groups off Ed25519").
 //!
 //! `lunecrypto-mls` sees only core: its provider is generic over [`MlsPrimitives`], and
 //! the facade (the only crate that picks a backend) instantiates it with the backend's

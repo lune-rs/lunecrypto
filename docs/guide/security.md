@@ -77,8 +77,8 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   turns that backend on, and the lock now holds 5.1.0, the first fixed release.
 - **Newer releases.** crates.io's newest stable release of every crate in the table was the version
   in use (the two `hpke` rows are the 0.15.1 pin and vodozemac's 0.14.1), except for the MLS engine,
-  which was moved later: `openmls` to 0.10.0 and `openmls_traits` to 0.7.0 on 2026-12-31. A bump is
-  never made without reading the changelog.
+  which was moved later: `openmls` to 0.10.0 and `openmls_traits` to 0.7.0 on 2026-12-31. vodozemac
+  has since released 0.12.0 (below). A bump is never made without reading the changelog.
 - **The move to openmls 0.10.0 (changelog read 2026-12-31).** Its advisory entries
   (GHSA-p276-g3f3-wwgh, GHSA-94v4-rg25-x625, GHSA-gc79-23g3-8g52) are the ones already patched in
   0.9.1 and 0.9.2, and the repository lists no advisory beyond the seven counted above. The changelog
@@ -87,9 +87,10 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   remove the ones an earlier version already left there: group state exported by an earlier lunecrypto
   may still hold such keys. The release raises the minimum Rust version to 1.94 (decisions D143,
   D144).
-- **vodozemac, unreleased.** vodozemac's main branch lists `Session::from_root_key_material_inbound`
-  (the receiving counterpart lunecrypto needs, see D25 below) under "Unreleased". 0.11.2, the
-  newest release, does not have it, and lunecrypto does not depend on it.
+- **vodozemac 0.12.0 (released 2026-12-02, changelog read 2027-01-01).** It adds
+  `Session::from_root_key_material_inbound` (the receiving counterpart lunecrypto needs, see D25
+  below). lunecrypto stays on 0.11.2, which does not have it and does not depend on it: the 0.12.0
+  changelog lists no security fix, and the release needs Rust 1.96, above lunecrypto's 1.94.
 
 ## Mitigations
 
@@ -128,14 +129,66 @@ What this touches in lunecrypto:
 - **Sessions.** Identities and bundle signatures are Ed25519 (with X25519 for key agreement). The
   first key agreement also uses ML-KEM-1024, so its confidentiality is post-quantum; the
   authentication and the ratchet after the first message are classical. No other identity type is
-  offered.
+  offered (see [Moving sessions and groups off Ed25519](#moving-sessions-and-groups-off-ed25519)).
 - **MLS groups.** Both suites use X25519 and Ed25519, so a group has no post-quantum protection at
-  all. No other suite is offered.
+  all. No other suite is offered (see the same section).
 - **Raw X25519 (`kex::x25519`).** The defaults of `kem`, `sealed` and `kex` use X-Wing, which
   combines X25519 with ML-KEM-768, so an attacker must break both.
 
 Nothing is removed or switched off: these are frozen 1.0 interfaces and formats, and a caller has
 to choose.
+
+## Moving sessions and groups off Ed25519
+
+Session and group identities are Ed25519, and lunecrypto offers no other identity for either. This
+is where the standards stand, which way lunecrypto means to go, and what an application does today.
+
+- **What NIST permits.** NIST's transition timelines
+  (https://csrc.nist.gov/projects/crypto-transitions/timelines, updated 2026-12-30, read
+  2026-12-31) say of elliptic-curve key agreement: "After initiation is disallowed, the scheme can
+  still be one input to an approved composite (hybrid) key-establishment technique, such as one
+  that combines it with ML-KEM, as long as another input comes from an approved key-establishment
+  scheme." Of Ed25519 they say: "After signature generation is disallowed, the algorithm can still
+  be one component of a dual signature, as long as at least one other component algorithm is
+  approved for signature generation." So a dual (hybrid) signature is permitted and not required.
+  X25519 is not named on that page: that the hybrid rule also covers it, as in X-Wing, is
+  lunecrypto's reading and not NIST's words.
+- **Sessions.** PQXDH (Revision 3, last updated 2024-01-23,
+  https://signal.org/docs/specifications/pqxdh/, read 2026-12-31) says in section 4.1:
+  "Authentication in PQXDH is not quantum-secure." and "Post-quantum secure deniable mutual
+  authentication is an open research problem which we hope to address with a future revision of
+  this protocol." Section 4.8 says it is "tempting to consider adding a post-quantum identity key"
+  that signs the post-quantum prekeys, "but it does not provide mutual authentication". So session
+  identities stay as they are, and lunecrypto does not make up its own replacement.
+- **Which way sessions go.** The direction for two parties is a post-quantum MLS group of two, once
+  lunecrypto offers a post-quantum group suite. It is a direction, not a feature: this version has
+  nothing of it and no date is set. Such a group is not the same thing as a session: every MLS
+  message is signed, so a recipient can prove who wrote it, and a message is much larger (a 5-byte
+  message took 2506 bytes with the draft suite below and 150 bytes with `0x0003`, measured with
+  openmls 0.10.0 on 2026-12-31). Sessions stay and keep working.
+- **Groups.** The IETF draft draft-ietf-mls-pq-ciphersuites-09 (2026-12-23, read 2026-12-31)
+  defines suite `0x0020`: key agreement with X25519 and ML-KEM-768 together, ML-DSA-44
+  signatures, ChaCha20-Poly1305 and SHA-384. It is a draft. IANA's MLS registry (last updated
+  2025-11-17, read 2026-12-31) has assigned neither that number nor any post-quantum suite, and
+  lunecrypto does not offer it. openmls 0.10.0 has the draft's numbers behind a feature that
+  lunecrypto keeps off. Work on the suite starts only when both of these hold: IANA lists
+  `0x0020`, and draft-ietf-hpke-pq, which defines the suite's key derivation (its revision -05 of
+  2026-07-06 is a working group draft), has IESG approval. No date is promised.
+
+**What to do today.** A move would give every member a new key, and a new key means a new
+fingerprint. The frozen 1.0 interfaces and stored forms hold an Ed25519 key, so a post-quantum
+identity could only come as new types with new groups; nothing would convert a session or a group
+you have.
+
+- Keep the way you hand out and check fingerprints repeatable: you will have to run it again for
+  every contact. A new fingerprint sent inside an already verified session or group is only as
+  trustworthy as Ed25519 is on that day.
+- Store, with each fingerprint, which algorithm it belongs to.
+- Never accept a changed fingerprint silently.
+- Once a peer has a post-quantum fingerprint on file, refuse its classical one. Otherwise an
+  attacker who can forge Ed25519 signatures pushes you back to it.
+
+A signature of your own, outside sessions and groups, can move today: use ML-DSA (`sign`).
 
 ## Unaudited post-quantum crates
 
@@ -298,8 +351,8 @@ vodozemac repository only, and it leaves three of its 18 items unresolved (see t
 `low-level-api` constructors that this composition uses are newer than it:
 `Session::from_root_key_material` was added in 0.11.0 (2026-09-11; the changelog's 0.11.0 section,
 https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-25), and
-`from_root_key_material_inbound` is listed under "Unreleased" there, not in 0.11.2. They are not
-covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
+`from_root_key_material_inbound` came in 0.12.0 (2026-12-02, read 2027-01-01), not in 0.11.2.
+They are not covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
 public API is `lunecrypto::session` (feature `session`), described in "Sessions: PQXDH and the
 Double Ratchet (M5)" below.
 
@@ -388,7 +441,8 @@ on vodozemac for the ratchet. The byte-level definition is in [formats](formats.
   §4.8). The ratchet after the first message is classical (X25519, Olm). NIST deprecated Ed25519
   on 2026-12-30 and disallows new signatures with it after 2027 (see "NIST deprecation of P-256
   and Ed25519"); ML-DSA is the replacement for signatures, and session identities do not offer
-  it.
+  it. What to do about it: [Moving sessions and groups off
+  Ed25519](#moving-sessions-and-groups-off-ed25519).
 - **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
   inside it. A server can substitute its own bundle unless the initiator compares the identity
   fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
@@ -400,8 +454,9 @@ The deviations from the specifications, each a decision of the milestone:
   lunecrypto uses an Ed25519 signing key and an X25519 key under one 65-byte identity, which also
   avoids the key reuse that the specification's own proof excludes. Cost: no wire interoperability
   with Signal's bundles (not a goal). No new primitive was written for it.
-- **Olm's `KDF_RK` is copied (D25).** No vodozemac release has the receiver-side constructor for a
-  PQXDH start (it is merged upstream but unreleased). Bob's accept builds an Olm session from
+- **Olm's `KDF_RK` is copied (D25).** vodozemac 0.11.2 has no receiver-side constructor for a
+  PQXDH start (0.12.0 adds one, see "Newer releases and advisories"). Bob's accept builds an Olm
+  session from
   the PQXDH-derived root key with a placeholder chain, and Alice runs one Olm `KDF_RK` step
   herself (HKDF-SHA-256, info `OLM_RATCHET`) before handing the result to vodozemac. That is the
   published Double Ratchet initialisation (Revision 4 §3.3, §7.1) with Olm's KDF, but lunecrypto's
@@ -471,7 +526,8 @@ and is not shown to cover this version or this glue. What it gives and what it d
   2026-12-31, and lunecrypto keeps openmls's feature for them off. A group therefore has no post-quantum protection at all, and NIST deprecated the
   curves of both suites' signatures and key agreement on 2026-12-30 and disallows new Ed25519
   signatures after 2027; ML-DSA is the replacement, which MLS here does not offer (see "NIST
-  deprecation of P-256 and Ed25519").
+  deprecation of P-256 and Ed25519", and [Moving sessions and groups off
+  Ed25519](#moving-sessions-and-groups-off-ed25519)).
 - **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
   it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
   out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an

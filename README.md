@@ -67,7 +67,8 @@ and uses it correctly.
   with the shared secret mixed into the keys. 1:1 sessions are post-quantum for the key agreement
   only: their identities, signatures and the ratchet after the first message are classical. MLS
   groups use classical suites and have no post-quantum protection. Ed25519 and ES256 are classical
-  too. The security page says why.
+  too. The security page says why, and
+  [what to do about sessions and groups](docs/guide/security.md#moving-sessions-and-groups-off-ed25519).
 - 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
   hpke, vodozemac, openmls). Our own compositions are the PQXDH key agreement in
   `lunecrypto-session` and the key splitting and confirmation tags of `pairing` (both scoped

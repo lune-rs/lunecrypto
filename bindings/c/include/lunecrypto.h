@@ -609,7 +609,8 @@ typedef lc_kem_xwing_encapsulation_key_t lc_sealed_public_key_t;
 
 // A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public. NIST
 // deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
-// the replacement, which session identities do not offer.
+// the replacement, which session identities do not offer (`docs/guide/security.md`, "Moving
+// sessions and groups off Ed25519").
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SESSION_IDENTITY_KEY_LEN];
@@ -653,7 +654,8 @@ typedef lc_sign_mldsa65_verifying_key_t lc_sign_verifying_key_t;
 
 // An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`. NIST
 // deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
-// the replacement.
+// the replacement. Session and group identities are Ed25519 too and cannot use it yet
+// (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_SIGNING_KEY_LEN];
@@ -2088,7 +2090,7 @@ int32_t lc_mls_key_package_identity(const uint8_t *key_package,
 // Ed25519 signing key from the operating system's randomness, and stores its handle in
 // `*client`. Free it with `lc_mls_client_free`. NIST deprecated Ed25519 on 2026-12-30 and
 // disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does
-// not offer.
+// not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 //
 // # Safety
 //
@@ -3564,7 +3566,7 @@ int32_t lc_sealed_open(const lc_sealed_secret_key_t *key,
 // PQ prekey) from the operating system's randomness and stores its handle in `*account`.
 // Free it with `lc_session_account_free`. NIST deprecated Ed25519 on 2026-12-30 and disallows
 // new signatures with it after 2027; ML-DSA is the replacement, which session identities do
-// not offer.
+// not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 //
 // # Safety
 //

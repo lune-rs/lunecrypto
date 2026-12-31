@@ -6,7 +6,7 @@
 // application messages are RFC 9420 `MLSMessage` bytes any MLS implementation can read. MLS
 // here is X25519 and Ed25519 and is not post-quantum. NIST deprecated Ed25519 on 2026-12-30 and
 // disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not
-// offer.
+// offer (docs/guide/security.md, "Moving sessions and groups off Ed25519").
 //
 // # The flow
 //

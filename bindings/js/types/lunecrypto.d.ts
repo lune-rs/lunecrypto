@@ -240,7 +240,7 @@ export class EcdsaP256VerifyingKey {
 }
 
 /**
- * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
+ * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Session and group identities are Ed25519 too and cannot use it yet (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
  */
 export class Ed25519SigningKey {
     private constructor();
@@ -689,7 +689,7 @@ export class MlsClient {
      * Creates a client for an application identity (1 to 1024 bytes) with a fresh Ed25519
      * signing key from the platform's randomness. NIST deprecated Ed25519 on 2026-12-30 and
      * disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here
-     * does not offer.
+     * does not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
      *
      * # Errors
      *
@@ -1398,7 +1398,8 @@ export class SessionAccount {
      * Creates an account (an Ed25519 + X25519 identity, one signed prekey and one
      * last-resort PQ prekey) from the platform's randomness. NIST deprecated Ed25519 on
      * 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
-     * which session identities do not offer.
+     * which session identities do not offer (`docs/guide/security.md`, "Moving sessions and
+     * groups off Ed25519").
      *
      * # Errors
      *
@@ -1473,7 +1474,7 @@ export class SessionBundle {
  * A party's public identity: an Ed25519 signing key and an X25519 key (65 bytes, the first
  * one `0x03`). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new
  * signatures with it after 2027; ML-DSA is the replacement, which session identities do not
- * offer.
+ * offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
  */
 export class SessionIdentityKey {
     private constructor();

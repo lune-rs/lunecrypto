@@ -50,7 +50,7 @@ fn write_plaintext(buf: &OutBuf, bound: usize, plaintext: &SecretVec) -> Result<
 /// PQ prekey) from the operating system's randomness and stores its handle in `*account`.
 /// Free it with `lc_session_account_free`. NIST deprecated Ed25519 on 2026-12-30 and disallows
 /// new signatures with it after 2027; ML-DSA is the replacement, which session identities do
-/// not offer.
+/// not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 ///
 /// # Safety
 ///

@@ -405,7 +405,7 @@ pub unsafe extern "C" fn lc_mls_key_package_identity(
 /// Ed25519 signing key from the operating system's randomness, and stores its handle in
 /// `*client`. Free it with `lc_mls_client_free`. NIST deprecated Ed25519 on 2026-12-30 and
 /// disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does
-/// not offer.
+/// not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 ///
 /// # Safety
 ///

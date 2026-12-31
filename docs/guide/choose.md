@@ -371,8 +371,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with Ed25519
 
-- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
-- **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA (task sign) is the replacement, so use it for anything new. Session and group identities cannot use it yet (see docs/guide/security.md, Moving sessions and groups off Ed25519). Verification is strict.
+- **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum),both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
 - **Items:**
   - `lunecrypto::sign::ed25519::SigningKey`
   - `lunecrypto::sign::ed25519::VerifyingKey`
@@ -454,8 +454,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Start and run an end-to-end session
 
-- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30, disallowing new signatures with it after 2027; ML-DSA is the replacement, which session identities do not offer (see docs/guide/security.md).
-- **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30, disallowing new signatures with it after 2027; ML-DSA is the replacement, which session identities do not offer (see docs/guide/security.md, Moving sessions and groups off Ed25519).
+- **Do not use when:** The conversation has more than two parties (task create-group),you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
 - **Items:**
   - `lunecrypto::session::Session`
   - `lunecrypto::session::Accepted`
@@ -490,7 +490,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Create an end-to-end encrypted group and add members
 
 - **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
-- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), with no post-quantum protection at all; see docs/guide/security.md, Moving sessions and groups off Ed25519), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
 - **Items:**
   - `lunecrypto::mls::Client`
   - `lunecrypto::mls::Group`

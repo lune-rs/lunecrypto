@@ -224,7 +224,8 @@ XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0
 8-byte-MAC configuration. The authentication is Ed25519 and X25519, so it is not post-quantum
 (PQXDH §4.8); the confidentiality of the key agreement is. NIST deprecated Ed25519, and curves
 smaller than 384 bits generally, on 2026-12-30, and disallows new Ed25519 signatures after 2027;
-ML-DSA is the replacement, which session identities do not offer (see [security](security.md)).
+ML-DSA is the replacement, which session identities do not offer (see [Moving sessions and groups
+off Ed25519](security.md#moving-sessions-and-groups-off-ed25519)).
 
 Notation: `‖` is concatenation. Integers are big-endian. A *key id* is a `u32`. "Strict Ed25519"
 is RFC 8032 pure Ed25519 with the empty context, verifying with the strict rules (a small-order
@@ -545,7 +546,8 @@ The default cipher suite of a group is MLS `0x0003`
 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
 and interoperate. Neither is post-quantum, and NIST deprecated curves smaller than 384 bits
 (Ed25519 by name) on 2026-12-30 and disallows new Ed25519 signatures after 2027; ML-DSA is the
-replacement, which MLS here does not offer (see [security](security.md)). Do not confuse the MLS
+replacement, which MLS here does not offer (see [Moving sessions and groups off
+Ed25519](security.md#moving-sessions-and-groups-off-ed25519)). Do not confuse the MLS
 code point (a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
 
 Notation: `‖` is concatenation. Integers are big-endian.

@@ -30,7 +30,8 @@
 //!   deprecates all other elliptic curves smaller than 384 bits, so both suites are affected.
 //!   For two parties who need post-quantum confidentiality use `session` (PQXDH with
 //!   ML-KEM-1024); no MLS cipher suite with a post-quantum key exchange has an assigned code
-//!   point yet, so none ships here.
+//!   point yet, so none ships here. What an application does about it, today and later:
+//!   `docs/guide/security.md`, "Moving sessions and groups off Ed25519".
 //! - **It is unaudited glue over a library with a reported audit.** The provider that connects
 //!   openmls to lunecrypto's primitives, the trust gates and the state envelopes are
 //!   lunecrypto's own and have had no outside review. openmls's project reports an independent

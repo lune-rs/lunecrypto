@@ -33,7 +33,8 @@
 //!   post-quantum (PQXDH §4.8). The ratchet after it is classical (X25519): healing after a
 //!   compromise of the session state relies on X25519 alone. NIST deprecated Ed25519 on
 //!   2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
-//!   which session identities do not offer.
+//!   which session identities do not offer. What an application does about it, today and
+//!   later: `docs/guide/security.md`, "Moving sessions and groups off Ed25519".
 //! - **Replay is bounded, not excluded.** A one-time bundle is consumed when its first
 //!   message is accepted, so that message cannot be accepted again. A message to the
 //!   last-resort bundle has no one-time key: the account records its ephemeral key and

@@ -34,7 +34,7 @@ public_key! {
     MlDsa87VerifyingKey, mldsa87::VerifyingKey
 }
 secret_key! {
-    "An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.",
+    "An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Session and group identities are Ed25519 too and cannot use it yet (`docs/guide/security.md`, \"Moving sessions and groups off Ed25519\").",
     Ed25519SigningKey, ed25519::SigningKey
 }
 public_key! {

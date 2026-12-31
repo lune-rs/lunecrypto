@@ -11,7 +11,8 @@
 //! them as `lunecrypto::mls` (feature `mls`) with the backend fixed.
 //!
 //! Both cipher suites sign with Ed25519. NIST deprecated Ed25519 on 2026-12-30 and disallows
-//! new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not offer.
+//! new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not offer
+//! (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 //!
 //! # When to use
 //!

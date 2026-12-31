@@ -81,7 +81,10 @@ cover the rest.
   X25519 and Ed25519 and have no post-quantum protection at all. NIST's deprecation of
   2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits) and
   disallows new Ed25519 signatures after 2027. ML-DSA is the replacement, but neither offers an
-  ML-DSA identity. See [security](security.md).
+  ML-DSA identity. Store with each peer fingerprint which algorithm it belongs to, never accept a
+  changed one silently, and once a peer has a post-quantum fingerprint on file, refuse its
+  classical one. See [Moving sessions and groups off
+  Ed25519](security.md#moving-sessions-and-groups-off-ed25519).
 - **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
   nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
   (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
@@ -277,7 +280,8 @@ the application's job; [security](security.md) says why.
   scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
   fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30
   (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not
-  offer), and has no post-quantum protection.
+  offer), and has no post-quantum protection (see [Moving sessions and groups off
+  Ed25519](security.md#moving-sessions-and-groups-off-ed25519)).
 - **Never discard a staged commit the delivery service ordered.** A member that discards a commit
   the others merged falls out of step and can rejoin only through a new Welcome. A removed member
   keeps everything it already had: removal protects later epochs only.
