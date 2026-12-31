@@ -1,6 +1,6 @@
 //! lunecrypto-mls: RFC 9420 (MLS) groups through the upstream group engine (milestone M6).
 //!
-//! The engine is openmls 0.9.2, named only in the private `openmls` module (boundary table,
+//! The engine is openmls 0.10.0, named only in the private `openmls` module (boundary table,
 //! vendor rows `openmls` and `openmls_traits`). Its cryptography comes from a provider built
 //! on lunecrypto's own primitives over [`lunecrypto_core::MlsPrimitives`] (D14, D85), never
 //! from the engine's stock providers.
@@ -11,7 +11,8 @@
 //! them as `lunecrypto::mls` (feature `mls`) with the backend fixed.
 //!
 //! Both cipher suites sign with Ed25519. NIST deprecated Ed25519 on 2026-12-30 and disallows
-//! new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not offer.
+//! new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not offer
+//! (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 //!
 //! # When to use
 //!

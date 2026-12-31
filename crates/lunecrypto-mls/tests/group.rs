@@ -1,6 +1,6 @@
 //! Client, Group and the trust gates through the public API (M6 step 5): D87–D91, the
-//! commit lifecycle and crash recovery (D88 rev 1), the D89 caps, the Welcome size limit
-//! (Q41). Round trips assert behaviour only (plaintexts, epochs, member sets,
+//! commit lifecycle and crash recovery (D88 rev 1), the D89 caps, the group size limit
+//! (D142). Round trips assert behaviour only (plaintexts, epochs, member sets,
 //! authenticators), never message bytes (D95).
 //!
 //! Gates that need openmls to forge an input (a commit that changes a signature key or a
@@ -884,20 +884,53 @@ fn the_key_package_cap_refuses_and_forgetting_recovers() -> TestResult {
     Ok(())
 }
 
-// ---- Welcome size limit (Q41) ------------------------------------------------------------
+// ---- Group size limit (D142) -------------------------------------------------------------
 
-/// With the ratchet tree in the Welcome (D90), the Welcome's HPKE `info` exceeds D57's
-/// 65530-byte bound above a measured group size. The largest group still works; one more
-/// member is `InvalidParameter`, and the group carries on.
-#[test]
-fn the_largest_welcome_works_and_one_more_member_is_refused() -> TestResult {
-    const LARGEST: usize = 361;
-    let alice = client(b"member-0")?;
+/// The most members `add` makes.
+const LARGEST: usize = 1000;
+
+/// An identity of exactly `len` bytes (10 or more), distinct for each `n`.
+fn identity(n: usize, len: usize) -> Vec<u8> {
+    let mut out = format!("m{n:09}").into_bytes();
+    out.resize(len, b'x');
+    out
+}
+
+/// `group` exported and imported again: same epoch, same pending state, `members` members.
+fn exported(group: &G, members: usize, what: &str) -> Result<G, String> {
+    let back = reimport_group(group).map_err(|x| format!("{what}: {x}"))?;
+    let now = back.members().map_err(e("members"))?.len();
+    if back.epoch() != group.epoch()
+        || back.has_pending_commit() != group.has_pending_commit()
+        || now != members
+    {
+        return Err(format!(
+            "{what}: the imported group differs ({now} members)"
+        ));
+    }
+    Ok(back)
+}
+
+/// The bytes a Welcome for `new` members spends on each of them. They all take the same.
+fn entry_len(welcome: &[u8], new: usize) -> Result<usize, String> {
+    // version ‖ wire_format ‖ cipher_suite ‖ secrets<V> ‖ encrypted_group_info<V>
+    let (secrets, _) = varint(welcome.get(6..).ok_or("short")?)?;
+    if secrets % new != 0 {
+        return Err(format!("{secrets} bytes for {new} members"));
+    }
+    Ok(secrets / new)
+}
+
+/// Alice adds `LARGEST - 1` members in one commit. The group exports and imports with the
+/// commit pending, after it, and on the joiner's side; one more member is refused and the
+/// group carries on. `add` counts members, so this covers the receiver's state too.
+fn the_largest_group(identity_len: usize) -> TestResult {
+    let alice = client(&identity(0, identity_len))?;
     let mut a = G::create_with_rng(&mut OsRng, &alice).map_err(e("create"))?;
-    let mut kps = Vec::new();
+    let mut kps = Vec::with_capacity(LARGEST);
     let mut joiner = None;
     for i in 1..LARGEST {
-        let mut party = client(format!("member-{i}").as_bytes())?;
+        let mut party = client(&identity(i, identity_len))?;
         kps.push(trusted(&mut party, Suite::default())?);
         if i == 1 {
             joiner = Some(party);
@@ -906,13 +939,36 @@ fn the_largest_welcome_works_and_one_more_member_is_refused() -> TestResult {
     let out = a
         .add_with_rng(&mut OsRng, &kps)
         .map_err(e("add the largest"))?;
+
+    // With the commit pending: the imported copy confirms it and has every member.
+    let mut pending = exported(&a, 1, "pending")?;
+    pending
+        .confirm_commit()
+        .map_err(e("confirm the imported"))?;
+    exported(&pending, LARGEST, "confirmed from the import")?;
+
     a.confirm_commit().map_err(e("confirm"))?;
+    let mut a = exported(&a, LARGEST, "confirmed")?;
     let mut joiner = joiner.ok_or("no joiner")?;
-    let mut b = join(&mut joiner, welcome(&out)?, &alice)?;
-    if a.members().map_err(e("m"))?.len() != LARGEST {
-        return Err("size".into());
+    let invitation = welcome(&out)?;
+    let entry = entry_len(invitation, LARGEST - 1)?;
+    println!(
+        "a Welcome for {} members with identities of {identity_len} bytes: {} bytes, {entry} \
+         for each",
+        LARGEST - 1,
+        invitation.len()
+    );
+    // `join` reads a Welcome of up to 2 MiB; `src/openmls/group.rs` counts 256 bytes for
+    // each new member when it proves at compile time that `add` cannot make a longer one.
+    if invitation.len() > (2 << 20) / 2 || entry > 256 {
+        return Err("the largest Welcome is not far below the length cap".into());
     }
-    let mut extra = client(format!("member-{LARGEST}").as_bytes())?;
+    let from_welcome = join(&mut joiner, invitation, &alice)?;
+    let mut b = exported(&from_welcome, LARGEST, "joined")?;
+    say(&mut a, &mut [&mut b], b"from alice")?;
+    say(&mut b, &mut [&mut a], b"from the joiner")?;
+
+    let mut extra = client(&identity(LARGEST, identity_len))?;
     let epoch = a.epoch();
     match a.add_with_rng(&mut OsRng, &[trusted(&mut extra, Suite::default())?]) {
         Err(Error::InvalidParameter) => {}
@@ -922,7 +978,79 @@ fn the_largest_welcome_works_and_one_more_member_is_refused() -> TestResult {
         return Err("the refused add changed the group".into());
     }
     say(&mut a, &mut [&mut b], b"still usable")?;
+    say(&mut b, &mut [&mut a], b"and back")?;
+
+    // The limit counts the members there are plus the new ones: 1 + 1000 is refused too.
+    kps.push(trusted(&mut extra, Suite::default())?);
+    let mut fresh = G::create_with_rng(&mut OsRng, &alice).map_err(e("create"))?;
+    match fresh.add_with_rng(&mut OsRng, &kps) {
+        Err(Error::InvalidParameter) => {}
+        other => return Err(format!("1001 in one add: {other:?}")),
+    }
+    if fresh.has_pending_commit() || fresh.epoch() != 0 {
+        return Err("the refused add changed the new group".into());
+    }
     Ok(())
+}
+
+#[test]
+fn a_group_of_1000_works_and_one_more_member_is_refused() -> TestResult {
+    the_largest_group(10)
+}
+
+/// The longest identity with which 1000 members fit under the group information bound
+/// (`MAX_MLS_INFO_LEN`) when one member adds everyone at once; the public docs give this
+/// number.
+const LONGEST_AT_LARGEST: usize = 356;
+
+#[test]
+fn a_group_of_1000_with_identities_near_the_bound_exports_and_imports() -> TestResult {
+    the_largest_group(LONGEST_AT_LARGEST)
+}
+
+/// With identities of 1024 bytes the group information, not the member count, is what
+/// limits a group: 439 members fit and 440 do not.
+#[test]
+fn with_identities_of_1024_bytes_the_group_information_limits_the_group() -> TestResult {
+    const LEN: usize = 1024;
+    const FITS: usize = 439;
+    let alice = client(&identity(0, LEN))?;
+    let mut a = G::create_with_rng(&mut OsRng, &alice).map_err(e("create"))?;
+    let mut kps = Vec::with_capacity(LARGEST);
+    let mut joiner = None;
+    for i in 1..LARGEST {
+        let mut party = client(&identity(i, LEN))?;
+        kps.push(trusted(&mut party, Suite::default())?);
+        if i == 1 {
+            joiner = Some(party);
+        }
+    }
+    // 1000 members, and one more than fits: refused, the group unchanged and usable.
+    for count in [LARGEST - 1, FITS] {
+        let extra = kps.get(..count).ok_or("too few packages")?;
+        match a.add_with_rng(&mut OsRng, extra) {
+            Err(Error::InvalidParameter) => {}
+            other => return Err(format!("{} members: {other:?}", count + 1)),
+        }
+        if a.has_pending_commit() || a.epoch() != 0 {
+            return Err("the refused add changed the group".into());
+        }
+        exported(&a, 1, "after a refused add")?;
+        a.encrypt_with_rng(&mut OsRng, b"still usable")
+            .map_err(e("encrypt"))?;
+    }
+
+    let out = a
+        .add_with_rng(&mut OsRng, kps.get(..FITS - 1).ok_or("too few packages")?)
+        .map_err(e("add the largest that fits"))?;
+    exported(&a, 1, "pending")?;
+    a.confirm_commit().map_err(e("confirm"))?;
+    let mut a = exported(&a, FITS, "confirmed")?;
+    let mut joiner = joiner.ok_or("no joiner")?;
+    let mut b = join(&mut joiner, welcome(&out)?, &alice)?;
+    exported(&b, FITS, "joined")?;
+    say(&mut a, &mut [&mut b], b"from alice")?;
+    say(&mut b, &mut [&mut a], b"from the joiner")
 }
 
 /// An MLS variable-length integer at the start of `bytes` (RFC 9420 §2.1.2): its value and
@@ -937,12 +1065,12 @@ fn varint(bytes: &[u8]) -> Result<(usize, usize), String> {
     Ok((value, len))
 }
 
-/// A Welcome whose `encrypted_group_info` is bigger than the HPKE `info` bound is
-/// `Rejected` (never a panic) and the client is unchanged. The `info` bound itself is
-/// checked at the provider seam in `src/openmls/group.rs`: lunecrypto cannot produce a
-/// real over-bound Welcome, because its own provider refuses to seal one.
+/// A Welcome with a forged, long `encrypted_group_info` (over 65535 bytes, the sealed box
+/// bound) is `Rejected` (never a panic) and the client is unchanged. The `info` bound itself
+/// (512 KiB) is checked at the provider seam in `src/openmls/group.rs` and, from the
+/// joiner's side, in `tests/welcome_bound.rs`.
 #[test]
-fn a_welcome_beyond_the_info_bound_is_rejected() -> TestResult {
+fn a_welcome_with_a_forged_long_group_info_is_rejected() -> TestResult {
     let alice = client(b"alice")?;
     let mut bob = client(b"bob")?;
     let mut a = G::create_with_rng(&mut OsRng, &alice).map_err(e("create"))?;
@@ -964,7 +1092,7 @@ fn a_welcome_beyond_the_info_bound_is_rejected() -> TestResult {
     forged.extend(std::iter::repeat_n(0xA5u8, big));
     let before = snapshot(&bob)?;
     if bob.join_with_rng(&mut OsRng, &forged).err() != Some(Error::Rejected) {
-        return Err("an over-bound welcome".into());
+        return Err("a forged welcome".into());
     }
     if snapshot(&bob)? != before {
         return Err("the client changed".into());

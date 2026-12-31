@@ -15,7 +15,7 @@
 //! ([`Client::export`], [`Group::export`]) is lunecrypto's own encrypted envelope, suite id
 //! `0x0005`.
 //!
-//! The protocol engine is `openmls` 0.9.2, run over a provider built on lunecrypto's own
+//! The protocol engine is `openmls` 0.10.0, run over a provider built on lunecrypto's own
 //! primitives. The default cipher suite is `0x0003`
 //! (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`, the suite RFC 9420
 //! requires every implementation to support, is accepted to join and interoperate with groups
@@ -30,12 +30,13 @@
 //!   deprecates all other elliptic curves smaller than 384 bits, so both suites are affected.
 //!   For two parties who need post-quantum confidentiality use `session` (PQXDH with
 //!   ML-KEM-1024); no MLS cipher suite with a post-quantum key exchange has an assigned code
-//!   point yet, so none ships here.
+//!   point yet, so none ships here. What an application does about it, today and later:
+//!   `docs/guide/security.md`, "Moving sessions and groups off Ed25519".
 //! - **It is unaudited glue over a library with a reported audit.** The provider that connects
 //!   openmls to lunecrypto's primitives, the trust gates and the state envelopes are
 //!   lunecrypto's own and have had no outside review. openmls's project reports an independent
-//!   audit (SRLabs, published 2026-05-27); lunecrypto has not read the report, so whether it
-//!   covers 0.9.2 is not verified (`docs/guide/security.md`).
+//!   audit (SRLabs, published 2026-05-27) of a commit from October 2025, so it is not shown
+//!   to cover 0.10.0 (`docs/guide/security.md`).
 //! - **Fingerprints are yours to bring.** MLS authenticates keys, not people. Every trust
 //!   decision here takes the fingerprint of the other party that you learned out of band (in
 //!   person, from a directory you trust) and lunecrypto compares it: [`TrustedKeyPackage::verify`]
@@ -52,10 +53,19 @@
 //!   accept one commit per epoch and deliver them in order; members whose commit lost call
 //!   [`Group::discard_commit`] and process the winner. Messages of an earlier epoch cannot be
 //!   read once the group has moved on (`max_past_epochs` is 0, for forward secrecy).
-//! - **Groups hold about 350 members.** The Welcome carries the ratchet tree, and the key
-//!   schedule's HPKE `info` input is bounded (measured: 361 members with identities of 8 to 10
-//!   bytes; longer identities lower it). [`Group::add`] refuses a commit whose Welcome would
-//!   exceed it.
+//! - **Groups hold up to 1000 members, and an invitation holds at most 512 KiB of group
+//!   information.** [`Group::add`] refuses, with `InvalidParameter` and the group unchanged,
+//!   a commit that would take the group past 1000 members or make the group information in
+//!   the Welcome longer than 512 KiB. That information holds the whole ratchet tree, with
+//!   every member's identity: when one member adds everyone at once, 1000 members fit with
+//!   identities of up to 356 bytes (about 270 once every member has committed), and with
+//!   identities of 1024 bytes 439 members fit. [`Client::join`] applies the same 512 KiB,
+//!   so a larger group made by another implementation cannot be joined.
+//!   [`Group::process`] does not count members. The work of one `add` grows with the number
+//!   of new members times the size of the group. A peer still on lunecrypto 1.0.0 cannot
+//!   join once the group information in the Welcome is over 65530 bytes (about 360 members
+//!   with identities of 8 to 10 bytes); 1.0.0 members already in the group stay in it, but
+//!   cannot add members.
 //! - **No external commits, external proposals or pre-shared keys.** Every commit carries its
 //!   proposals inline, handshake messages are encrypted, and credentials are Basic ones. An
 //!   incoming external commit or proposal is `Rejected`.
@@ -64,9 +74,10 @@
 //!   encrypts update-path nodes on several threads on native targets. So key packages, commits,
 //!   Welcomes, messages and exports are not reproducible under an injected [`Rng`], though every
 //!   byte of randomness is drawn from it.
-//! - **Untrusted input reaches a large parser.** Sizes are capped before parsing (key
-//!   packages 1 MiB, Welcomes and commits 16 MiB), and every failure is `Rejected` without a
-//!   reason, but the parser is openmls's.
+//! - **Untrusted input reaches a large parser.** The size (key packages 1 MiB, Welcomes 2 MiB,
+//!   commits and other group messages 16 MiB) and the message type are checked before parsing,
+//!   and every failure is `Rejected` without a reason, but the parser is openmls's.
+//!   [`Client::join`] says what a hostile Welcome costs.
 //!
 //! # State: persist before you act
 //!
@@ -566,15 +577,26 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// - [`Error::Rejected`] if the Welcome is over 16 MiB, does not parse, names none of this
-    ///   client's key packages, does not decrypt or verify, is in an unsupported suite, or
-    ///   carries a member without a Basic credential.
+    /// - [`Error::Rejected`] if the Welcome is over 2 MiB or its group information is over
+    ///   512 KiB, does not parse, names none of this client's key packages, does not decrypt
+    ///   or verify, is in an unsupported suite, or carries a member without a Basic
+    ///   credential.
     /// - [`Error::Rng`] if the operating system's randomness source failed.
     ///
     /// # Security
     ///
     /// Takes untrusted input. Nothing in a Welcome is trustworthy until
-    /// [`PendingJoin::accept`] has compared the inviter's fingerprint.
+    /// [`PendingJoin::accept`] has compared the inviter's fingerprint. Two parts are decoded
+    /// before the sender can be checked, so a hostile Welcome costs memory and time:
+    ///
+    /// - The list of new members, from anyone: a 2 MiB Welcome of empty entries costs about
+    ///   57 MB and 35 ms.
+    /// - The ratchet tree, from anyone who holds one of your key packages: with both parts at
+    ///   their limits a call costs about 176 MB and 0.1 s, and other tree shapes take about
+    ///   0.24 s with less memory.
+    ///
+    /// These were measured on a Mac mini (release build, whole process). A longer Welcome and
+    /// any other type of message are refused before they are decoded.
     ///
     /// # Examples
     ///
@@ -1048,12 +1070,18 @@ impl Group {
     /// the new members through the delivery service, then [`Group::confirm_commit`] (it was
     /// accepted) or [`Group::discard_commit`] (another commit won the epoch).
     ///
+    /// The work grows with the number of new members times the size of the group, because
+    /// the encryption for each new member hashes the group information, ratchet tree
+    /// included: adding 999 members at once hashes about 180 MB with identities of 10 bytes
+    /// and about 520 MB with identities of 356 bytes.
+    ///
     /// # Errors
     ///
     /// - [`Error::InvalidParameter`] if `key_packages` is empty, a key package is in another
     ///   suite, has expired or is already a member's, if a commit is pending or staged, if the
-    ///   group is inactive, or if the Welcome would exceed the HPKE `info` bound (about 350
-    ///   members, see the [module documentation](crate::mls)).
+    ///   group is inactive, if the members of the group plus the new ones would be more than
+    ///   1000, or if the group information in the Welcome would be longer than 512 KiB (see
+    ///   the [module documentation](crate::mls)).
     /// - [`Error::Rng`] if the operating system's randomness source failed.
     ///
     /// The group is unchanged on every error.

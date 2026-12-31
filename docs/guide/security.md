@@ -40,7 +40,7 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | `primeorder` | 0.14.0 | Apache-2.0 OR MIT | The curve arithmetic under `p256` | Not audited. The README shipped in the 0.14.0 crate, read 2026-12-31: "The elliptic curve arithmetic contained in this crate has never been independently audited!" The field arithmetic below it is `primefield` 0.14.0, whose README states no audit, and `crypto-bigint` 0.7.12, whose README says it was audited by NCC Group with no significant findings and that "the implementation has diverged significantly since the last audit" (shipped READMEs, read 2026-12-31). | in use |
 | `crypto-bigint` | 0.7.12 | Apache-2.0 OR MIT | Big-integer arithmetic under `p256` and `ecdsa` (through `elliptic-curve`, `primefield` and `rfc6979`); not named by lunecrypto | Audited, then changed a lot. The README shipped in the 0.7.12 crate, read 2026-12-31: "This crate has been audited by NCC Group with no significant findings." and "Note that the implementation has diverged significantly since the last audit." The version in use is not shown to be covered. | in use |
 | `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
-| `ml-dsa` | 0.1.2 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/signatures/master/ml-dsa/README.md, read 2026-11-25). | in use |
+| `ml-dsa` | 0.1.3 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README shipped in the 0.1.3 crate, read 2026-12-31: "The implementation contained in this crate has never been independently audited!" | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only) for `pairing`; DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
 | `hpke` | 0.14.1 | MIT/Apache-2.0 | vodozemac's own HPKE module (its QR-code login), not called by lunecrypto; present only because vodozemac 0.11.2 requires it (the duplicate-version skip is in `deny.toml`, see "Duplicate hpke (D23)") | No paid audit stated: the 0.15.1 row's README quote is for the crate in general; the 0.14.1 README (the copy published on crates.io, read 2026-11-25) has the same "Audit History" text. Not verified elsewhere. | in use |
@@ -52,10 +52,10 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | `zeroize` | 1.9.2 | Apache-2.0 OR MIT | Zeroing secrets on drop | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/utils/master/zeroize/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `subtle` | 2.6.1 | BSD-3-Clause | Constant-time comparison | Quarkslab checked `subtle` (source and generated assembly for trivial time leaks, nightly-2019-06-11) in the 2019 dalek audit (https://blog.quarkslab.com/security-audit-of-dalek-libraries.html, read 2026-11-25); the crate version is not stated, so 2.6.1 is not shown to be covered. The README states no audit (https://raw.githubusercontent.com/dalek-cryptography/subtle/main/README.md, read 2026-11-25). | in use |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | JSON for the stored form of the Olm session state (`lunecrypto-session`), for the MLS storage values (`lunecrypto-mls`, as openmls writes them; step 4), and tooling in `xtask` and the testkit; not a cryptographic algorithm | No audit stated in the README (the crate README as published on crates.io at 1.0.157, read 2026-12-30). Not verified elsewhere. | in use |
-| `openmls` | 0.9.2 | MIT | MLS (RFC 9420) group engine for `lunecrypto-mls` (named only in its `openmls` module), run over a provider built on lunecrypto's own primitives, never over openmls's stock providers (decision D14); no default features, `js` on wasm32-unknown-unknown only; the draft features (`virtual-clients-draft`, `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`), `test-utils`, `libcrux-provider`, `sqlite-provider` and `fork-resolution` are off and `cargo xtask boundaries` fails if one comes on | The crate README states no audit (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/README.md, read 2026-11-25). The project's blog reports an independent audit by SRLabs, funded by the Sovereign Tech Agency (https://blog.openmls.tech/posts/2026-05-27-independent-audit/, dated 2026-05-27, read 2026-11-25): 8 issues, one rated High (improper authentication of MACs), fixed in releases the post names as "8.1 and 7.3" (read as 0.8.1 and 0.7.3, not verified), and one Low issue still open when it was written. The report was read (https://blog.openmls.tech/SRL-OpenMLS_security_assurance_assessment.pdf, linked from that post, read 2026-11-25): SRLabs, version 1.2 of 11 March 2026, twelve weeks from 16 October 2025, the `openmls`, `traits` and `basic_credential` crates up to commit a3402f2 of 22 October 2025. The `v0.9.2` tag is 214 commits after that commit (GitHub compare API, read 2026-11-25), so 0.9.2 is not shown to be covered. Its status table: eight issues, one High (S3-7, MAC verification accepts truncated or empty tags) and three Medium, all marked mitigated; S1-3 (Low, state and storage provider can desynchronise) acknowledged; S0-1 (Info, unbounded allocations) risk accepted. The blog post's open Low issue is therefore not identified in the report; its state is not verified. The repository lists seven security advisories (https://github.com/openmls/openmls/security/advisories, read 2026-11-25 through the GitHub API); each one's advisory page names a patched version at or below 0.9.2, among them GHSA-gc79-23g3-8g52 (patched 0.9.1), GHSA-p276-g3f3-wwgh and GHSA-94v4-rg25-x625 (both patched 0.9.2, published 2026-10-22). They were published between 2025-09-26 and 2026-10-22, so more are to be expected; a bump of openmls is its own commit. | in use |
-| `openmls_traits` | 0.6.0 | MIT | The provider traits (`OpenMlsCrypto`, `OpenMlsRand`, `StorageProvider`) that `lunecrypto-mls` implements over lunecrypto's primitives (decisions D85, D86); no feature of lunecrypto's is on (`default` is empty and comes from openmls itself); `cargo xtask boundaries` fails if another one comes on | No audit stated in its README (https://raw.githubusercontent.com/openmls/openmls/v0.9.2/traits/README.md, read 2026-11-25). It is part of the openmls repository; the SRLabs report named under `openmls` lists the `traits` crate in scope (medium priority) at the commit named there, so it is not shown to cover version 0.6.0. | in use |
+| `openmls` | 0.10.0 | MIT | MLS (RFC 9420) group engine for `lunecrypto-mls` (named only in its `openmls` module), run over a provider built on lunecrypto's own primitives, never over openmls's stock providers (decision D14); no default features, `js` on wasm32-unknown-unknown only; the draft features (`virtual-clients-draft`, `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`), `test-utils`, `libcrux-provider`, `sqlite-provider`, `fork-resolution`, `async`, `migration-import`, `unchecked-conversions`, `0-8-1-storage-format` and `generate-kats` are off and `cargo xtask boundaries` fails if one comes on | The crate README states no audit (https://raw.githubusercontent.com/openmls/openmls/openmls-v0.10.0/README.md, read 2026-12-31). The project's blog reports an independent audit by SRLabs, funded by the Sovereign Tech Agency (https://blog.openmls.tech/posts/2026-05-27-independent-audit/, dated 2026-05-27, read 2026-11-25): 8 issues, one rated High (improper authentication of MACs), fixed in releases the post names as "8.1 and 7.3" (read as 0.8.1 and 0.7.3, not verified), and one Low issue still open when it was written. The report was read (https://blog.openmls.tech/SRL-OpenMLS_security_assurance_assessment.pdf, linked from that post, read 2026-11-25): SRLabs, version 1.2 of 11 March 2026, twelve weeks from 16 October 2025, the `openmls`, `traits` and `basic_credential` crates up to commit a3402f2 of 22 October 2025. The `openmls-v0.10.0` tag is 300 commits after that commit (GitHub compare API, read 2026-12-31), so 0.10.0 is not shown to be covered. Its status table: eight issues, one High (S3-7, MAC verification accepts truncated or empty tags) and three Medium, all marked mitigated; S1-3 (Low, state and storage provider can desynchronise) acknowledged; S0-1 (Info, unbounded allocations) risk accepted. The blog post's open Low issue is therefore not identified in the report; its state is not verified. The repository lists seven security advisories (https://github.com/openmls/openmls/security/advisories, read 2026-12-31 through the GitHub API); each one names a patched version at or below 0.9.2, so all are older than 0.10.0, among them GHSA-gc79-23g3-8g52 (patched 0.9.1), GHSA-p276-g3f3-wwgh and GHSA-94v4-rg25-x625 (both patched 0.9.2, published 2026-10-22). They were published between 2025-09-26 and 2026-10-22, so more are to be expected; a bump of openmls is its own commit. | in use |
+| `openmls_traits` | 0.7.0 | MIT | The provider traits (`OpenMlsCrypto`, `OpenMlsRand`, `StorageProvider`) that `lunecrypto-mls` implements over lunecrypto's primitives (decisions D85, D86); no feature of lunecrypto's is on (`default` is empty and comes from openmls itself); `cargo xtask boundaries` fails if another one comes on | No audit stated in its README (https://raw.githubusercontent.com/openmls/openmls/openmls-v0.10.0/traits/README.md, read 2026-12-31). It is part of the openmls repository; the SRLabs report named under `openmls` lists the `traits` crate in scope (medium priority) at the commit named there, so it is not shown to cover version 0.7.0. | in use |
 | `tls_codec` | 0.5.0 | Apache-2.0 OR MIT | TLS presentation-language encoding (RFC 8446 with the extensions MLS needs) that openmls uses for every MLS message; transitive, brought in by openmls and re-exported by it, so lunecrypto does not name it. It parses untrusted network bytes inside openmls; lunecrypto caps every input before parsing (decision D89) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/formats/master/tls_codec/README.md, read 2026-11-25). Not verified elsewhere. | in use |
-| `rayon` | 1.12.0 | MIT OR Apache-2.0 | Data parallelism; a required dependency of openmls 0.9.2, which encrypts update-path nodes in `par_iter` on native targets (sequential on wasm32), so commit bytes are not reproducible under a fixed Rng there (decision D95). Transitive; lunecrypto does not name it | No audit stated in the README (https://raw.githubusercontent.com/rayon-rs/rayon/main/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `rayon` | 1.12.0 | MIT OR Apache-2.0 | Data parallelism; a required dependency of openmls 0.10.0, which encrypts update-path nodes in `par_iter` on native targets (sequential on wasm32), so commit bytes are not reproducible under a fixed Rng there (decision D95). Transitive; lunecrypto does not name it | No audit stated in the README (https://raw.githubusercontent.com/rayon-rs/rayon/main/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `web-time` | 1.1.0 | MIT OR Apache-2.0 | `std::time` replacement for wasm32-unknown-unknown, switched on by openmls's `js` feature (key-package lifetimes and secret-tree timestamps read it); transitive, present only in the wasm32 graph | No audit stated in the README (https://raw.githubusercontent.com/daxpedda/web-time/main/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 <!-- deps-table:end -->
 
@@ -75,17 +75,22 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   `ed25519-dalek`, `x25519-dalek`, `hpke` and `vodozemac`) computed wrong results for scalar
   multiplication on an attacker-chosen point, on the AVX-512 backend only. No lunecrypto build
   turns that backend on, and the lock now holds 5.1.0, the first fixed release.
-- **Newer releases.** crates.io's newest stable release of every crate in the table is the version
-  in use (the two `hpke` rows are the 0.15.1 pin and vodozemac's 0.14.1). The only newer
-  versions are release candidates of the MLS engine: `openmls` 0.10.0-rc.1 and `openmls_traits`
-  0.7.0-rc.1, both published 2026-11-23. The 0.10.0 changelog (as tagged in the repository) lists no
-  security fix that 0.9.2 lacks: its security entries (GHSA-p276-g3f3-wwgh, GHSA-94v4-rg25-x625,
-  GHSA-gc79-23g3-8g52) are the ones already patched in 0.9.1 and 0.9.2. It also raises openmls's
-  minimum Rust version to 1.94, so adopting it is a bump of its own (a minor release of lunecrypto
-  that raises the MSRV) and is not done here. A bump is never made without reading the changelog.
-- **vodozemac, unreleased.** vodozemac's main branch lists `Session::from_root_key_material_inbound`
-  (the receiving counterpart lunecrypto needs, see D25 below) under "Unreleased". 0.11.2, the
-  newest release, does not have it, and lunecrypto does not depend on it.
+- **Newer releases.** crates.io's newest stable release of every crate in the table was the version
+  in use (the two `hpke` rows are the 0.15.1 pin and vodozemac's 0.14.1), except for the MLS engine,
+  which was moved later: `openmls` to 0.10.0 and `openmls_traits` to 0.7.0 on 2026-12-31. vodozemac
+  has since released 0.12.0 (below). A bump is never made without reading the changelog.
+- **The move to openmls 0.10.0 (changelog read 2026-12-31).** Its advisory entries
+  (GHSA-p276-g3f3-wwgh, GHSA-94v4-rg25-x625, GHSA-gc79-23g3-8g52) are the ones already patched in
+  0.9.1 and 0.9.2, and the repository lists no advisory beyond the seven counted above. The changelog
+  also says that 0.10.0 no longer leaves some old private encryption keys in storage (keys of its own
+  update leaf nodes, of past epochs after a removal, and of replaced groups), and that it does not
+  remove the ones an earlier version already left there: group state exported by an earlier lunecrypto
+  may still hold such keys. The release raises the minimum Rust version to 1.94 (decisions D143,
+  D144).
+- **vodozemac 0.12.0 (released 2026-12-02, changelog read 2027-01-01).** It adds
+  `Session::from_root_key_material_inbound` (the receiving counterpart lunecrypto needs, see D25
+  below). lunecrypto stays on 0.11.2, which does not have it and does not depend on it: the 0.12.0
+  changelog lists no security fix, and the release needs Rust 1.96, above lunecrypto's 1.94.
 
 ## Mitigations
 
@@ -124,14 +129,66 @@ What this touches in lunecrypto:
 - **Sessions.** Identities and bundle signatures are Ed25519 (with X25519 for key agreement). The
   first key agreement also uses ML-KEM-1024, so its confidentiality is post-quantum; the
   authentication and the ratchet after the first message are classical. No other identity type is
-  offered.
+  offered (see [Moving sessions and groups off Ed25519](#moving-sessions-and-groups-off-ed25519)).
 - **MLS groups.** Both suites use X25519 and Ed25519, so a group has no post-quantum protection at
-  all. No other suite is offered.
+  all. No other suite is offered (see the same section).
 - **Raw X25519 (`kex::x25519`).** The defaults of `kem`, `sealed` and `kex` use X-Wing, which
   combines X25519 with ML-KEM-768, so an attacker must break both.
 
 Nothing is removed or switched off: these are frozen 1.0 interfaces and formats, and a caller has
 to choose.
+
+## Moving sessions and groups off Ed25519
+
+Session and group identities are Ed25519, and lunecrypto offers no other identity for either. This
+is where the standards stand, which way lunecrypto means to go, and what an application does today.
+
+- **What NIST permits.** NIST's transition timelines
+  (https://csrc.nist.gov/projects/crypto-transitions/timelines, updated 2026-12-30, read
+  2026-12-31) say of elliptic-curve key agreement: "After initiation is disallowed, the scheme can
+  still be one input to an approved composite (hybrid) key-establishment technique, such as one
+  that combines it with ML-KEM, as long as another input comes from an approved key-establishment
+  scheme." Of Ed25519 they say: "After signature generation is disallowed, the algorithm can still
+  be one component of a dual signature, as long as at least one other component algorithm is
+  approved for signature generation." So a dual (hybrid) signature is permitted and not required.
+  X25519 is not named on that page: that the hybrid rule also covers it, as in X-Wing, is
+  lunecrypto's reading and not NIST's words.
+- **Sessions.** PQXDH (Revision 3, last updated 2024-01-23,
+  https://signal.org/docs/specifications/pqxdh/, read 2026-12-31) says in section 4.1:
+  "Authentication in PQXDH is not quantum-secure." and "Post-quantum secure deniable mutual
+  authentication is an open research problem which we hope to address with a future revision of
+  this protocol." Section 4.8 says it is "tempting to consider adding a post-quantum identity key"
+  that signs the post-quantum prekeys, "but it does not provide mutual authentication". So session
+  identities stay as they are, and lunecrypto does not make up its own replacement.
+- **Which way sessions go.** The direction for two parties is a post-quantum MLS group of two, once
+  lunecrypto offers a post-quantum group suite. It is a direction, not a feature: this version has
+  nothing of it and no date is set. Such a group is not the same thing as a session: every MLS
+  message is signed, so a recipient can prove who wrote it, and a message is much larger (a 5-byte
+  message took 2506 bytes with the draft suite below and 150 bytes with `0x0003`, measured with
+  openmls 0.10.0 on 2026-12-31). Sessions stay and keep working.
+- **Groups.** The IETF draft draft-ietf-mls-pq-ciphersuites-09 (2026-12-23, read 2026-12-31)
+  defines suite `0x0020`: key agreement with X25519 and ML-KEM-768 together, ML-DSA-44
+  signatures, ChaCha20-Poly1305 and SHA-384. It is a draft. IANA's MLS registry (last updated
+  2025-11-17, read 2026-12-31) has assigned neither that number nor any post-quantum suite, and
+  lunecrypto does not offer it. openmls 0.10.0 has the draft's numbers behind a feature that
+  lunecrypto keeps off. Work on the suite starts only when both of these hold: IANA lists
+  `0x0020`, and draft-ietf-hpke-pq, which defines the suite's key derivation (its revision -05 of
+  2026-07-06 is a working group draft), has IESG approval. No date is promised.
+
+**What to do today.** A move would give every member a new key, and a new key means a new
+fingerprint. The frozen 1.0 interfaces and stored forms hold an Ed25519 key, so a post-quantum
+identity could only come as new types with new groups; nothing would convert a session or a group
+you have.
+
+- Keep the way you hand out and check fingerprints repeatable: you will have to run it again for
+  every contact. A new fingerprint sent inside an already verified session or group is only as
+  trustworthy as Ed25519 is on that day.
+- Store, with each fingerprint, which algorithm it belongs to.
+- Never accept a changed fingerprint silently.
+- Once a peer has a post-quantum fingerprint on file, refuse its classical one. Otherwise an
+  attacker who can forge Ed25519 signatures pushes you back to it.
+
+A signature of your own, outside sessions and groups, can move today: use ML-DSA (`sign`).
 
 ## Unaudited post-quantum crates
 
@@ -294,8 +351,8 @@ vodozemac repository only, and it leaves three of its 18 items unresolved (see t
 `low-level-api` constructors that this composition uses are newer than it:
 `Session::from_root_key_material` was added in 0.11.0 (2026-09-11; the changelog's 0.11.0 section,
 https://raw.githubusercontent.com/matrix-org/vodozemac/main/CHANGELOG.md, read 2026-11-25), and
-`from_root_key_material_inbound` is listed under "Unreleased" there, not in 0.11.2. They are not
-covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
+`from_root_key_material_inbound` came in 0.12.0 (2026-12-02, read 2027-01-01), not in 0.11.2.
+They are not covered by the audit. vodozemac 0.11.2 is a dependency of `lunecrypto-session` (row above); its
 public API is `lunecrypto::session` (feature `session`), described in "Sessions: PQXDH and the
 Double Ratchet (M5)" below.
 
@@ -384,7 +441,8 @@ on vodozemac for the ratchet. The byte-level definition is in [formats](formats.
   §4.8). The ratchet after the first message is classical (X25519, Olm). NIST deprecated Ed25519
   on 2026-12-30 and disallows new signatures with it after 2027 (see "NIST deprecation of P-256
   and Ed25519"); ML-DSA is the replacement for signatures, and session identities do not offer
-  it.
+  it. What to do about it: [Moving sessions and groups off
+  Ed25519](#moving-sessions-and-groups-off-ed25519).
 - **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
   inside it. A server can substitute its own bundle unless the initiator compares the identity
   fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
@@ -396,8 +454,9 @@ The deviations from the specifications, each a decision of the milestone:
   lunecrypto uses an Ed25519 signing key and an X25519 key under one 65-byte identity, which also
   avoids the key reuse that the specification's own proof excludes. Cost: no wire interoperability
   with Signal's bundles (not a goal). No new primitive was written for it.
-- **Olm's `KDF_RK` is copied (D25).** No vodozemac release has the receiver-side constructor for a
-  PQXDH start (it is merged upstream but unreleased). Bob's accept builds an Olm session from
+- **Olm's `KDF_RK` is copied (D25).** vodozemac 0.11.2 has no receiver-side constructor for a
+  PQXDH start (0.12.0 adds one, see "Newer releases and advisories"). Bob's accept builds an Olm
+  session from
   the PQXDH-derived root key with a placeholder chain, and Alice runs one Olm `KDF_RK` step
   herself (HKDF-SHA-256, info `OLM_RATCHET`) before handing the result to vodozemac. That is the
   published Double Ratchet initialisation (Revision 4 §3.3, §7.1) with Olm's KDF, but lunecrypto's
@@ -450,7 +509,7 @@ undefined behaviour, and Go and JavaScript cannot wipe the copies their runtimes
 ## Groups: MLS (M6)
 
 `lunecrypto::mls` (feature `mls`; C `lc_mls_*`; Go `mls`; JavaScript `MlsClient`, `MlsGroup`,
-`MlsPendingJoin`) runs MLS groups (RFC 9420) on openmls 0.9.2, over a crypto provider that
+`MlsPendingJoin`) runs MLS groups (RFC 9420) on openmls 0.10.0, over a crypto provider that
 lunecrypto writes over its own primitives (decision D14: openmls's stock providers are never
 dependencies). **The glue between lunecrypto and openmls (the provider, the storage, the trust
 gates, the envelopes) is lunecrypto's own, has had no independent review and is unaudited, and its
@@ -462,12 +521,13 @@ and is not shown to cover this version or this glue. What it gives and what it d
   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is supported to
   join and create groups that need it. Every other suite is refused. **Neither is post-quantum**:
   a quantum adversary who breaks X25519 or Ed25519 reads recorded groups and can impersonate
-  members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
-  draft has no code points), and openmls's own post-quantum code points are not the draft's, so
-  none ships. A group therefore has no post-quantum protection at all, and NIST deprecated the
+  members. No post-quantum MLS suite ships: the IETF draft that defines them
+  (draft-ietf-mls-pq-ciphersuites) is not an RFC yet, the IANA registry had none of its suites on
+  2026-12-31, and lunecrypto keeps openmls's feature for them off. A group therefore has no post-quantum protection at all, and NIST deprecated the
   curves of both suites' signatures and key agreement on 2026-12-30 and disallows new Ed25519
   signatures after 2027; ML-DSA is the replacement, which MLS here does not offer (see "NIST
-  deprecation of P-256 and Ed25519").
+  deprecation of P-256 and Ed25519", and [Moving sessions and groups off
+  Ed25519](#moving-sessions-and-groups-off-ed25519)).
 - **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
   it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
   out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an
@@ -502,32 +562,65 @@ and is not shown to cover this version or this glue. What it gives and what it d
   parser negatives made from recorded bytes); everything else is covered by a fixture recorded
   once and checked by import and process, and by round trips that assert behaviour. Stored X25519
   private keys are in the clamped form of the `hpke` crate; only public keys are exchanged.
-- **Groups hold about 350 members (decision D101).** The Welcome carries the ratchet tree, and the
-  HPKE `info` input of its encryption is bounded by the `hpke` crate (it panics at 2^16 bytes, so
-  lunecrypto refuses at 65530). Measured: 361 members work and the 362nd is refused, with identities of
-  8 to 10 bytes; longer identities lower the limit. An add that would exceed it is
-  `InvalidParameter` and leaves the group unchanged; joining such a Welcome is `Rejected`; never a
-  panic. A larger group needs the tree delivered out of band, which v1 does not offer.
+- **Groups hold up to 1000 members, and an invitation holds at most 512 KiB of group information
+  (decision D142).** An add that would take a group past 1000 members, or make the group information
+  in its Welcome longer than 512 KiB, is `InvalidParameter` and leaves the group unchanged, with
+  nothing to send. The group information holds the whole ratchet tree, with every member's identity.
+  When one member adds everyone at once, 1000 members fit with identities of up to 356 bytes (about
+  270 once every member has committed), and with identities of 1024 bytes 439 members fit; both
+  are tested to export and import again, as are 1000 members with identities of 10 bytes. Joining
+  applies the same 512 KiB, so **a larger group made by another implementation cannot be joined**.
+  Commits are not checked for the number of members (`process` does not count them), because
+  refusing one member's commit would split the group; the 16 MiB parse cap of a commit stands.
+  Why the bound is this small: a joiner decodes parts of a Welcome before it can check who sent it,
+  so a hostile Welcome costs memory and time on every attempt, although it is `Rejected`. Two bounds
+  limit that, the 512 KiB of group information and 2 MiB for the whole Welcome (one for 999 new
+  members takes 642,124 bytes at the group information bound). What it costs, measured on a Mac mini
+  (release build, memory of the whole process):
+  - **Anyone** can pad the list of new members, which is decoded first: about 57 MB and 35 ms.
+  - **Someone who holds one of your key packages** can also make you decode a ratchet tree. A tree of
+    blank nodes and a padded list, both at their bounds, cost about 176 MB and 0.1 s; other tree
+    shapes take about 0.24 s with about 78 MB.
+  - A longer Welcome, or a message of another type given to `join`, is refused before it is decoded.
+    So is every message given to `process` that is not a `PrivateMessage`. A `PrivateMessage` of
+    16 MiB from outside the group costs about 39 MB, itself included, and 2 ms. What a member of the
+    group encrypts is decoded in full, up to that 16 MiB cap, before its signature is checked.
+
+  A future post-quantum suite needs a bound of its own, because its tree is several times larger.
+  Technically, the group information goes into the HPKE `info` input of the Welcome's encryption,
+  so the DHKEM suites MLS uses accept an `info` of up to 512 KiB; the sealed box, `kex` and pairing
+  keep 65530. RFC 9180 itself allows far more with HKDF, and the `hpke` crate's 65535-byte limit
+  applies only to its SHAKE key derivation, which lunecrypto does not use. The work of one add grows
+  with the number of new members times the size of the group: adding 999 members at once hashes
+  about 180 MB with identities of 10 bytes and about 520 MB with identities of 356 bytes.
+  **A peer still on lunecrypto 1.0.0** cannot join once the group information in the Welcome is over
+  65530 bytes (about 360 members with identities of 8 to 10 bytes); 1.0.0 members already in the
+  group stay in it and can send, receive and commit updates, but cannot add members.
 - **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the
-  gate and needs the network. It clones openmls at tag `v0.9.2`, proves the clone's `openmls/src`,
+  gate and needs the network. It clones openmls at tag `openmls-v0.10.0`, proves the clone's `openmls/src`,
   `traits/src` and `openmls_test/src` equal the crates.io packages, builds a shim named
   `openmls_rust_crypto` over lunecrypto's provider (the same `RustCryptoMls` instantiation the
   facade ships, reachable only through a feature, `upstream-harness`, that `cargo xtask boundaries`
   proves is on in no workspace graph), and runs openmls's whole test suite, every KAT included,
-  once with the stock provider (the baseline) and once with the shim. One upstream test is patched:
-  the encryption KAT runs every vector without asking the provider which suites it supports, so
-  the patch (`scripts/mls-upstream/kat_encryption.patch`, checked by hash) adds that filter and
-  counts the vectors that ran. The P256 copies of each test (suite `0x0002`, which lunecrypto does
-  not support) are excluded by name; there is no other skip list. The shim passes when its passing
-  set is the baseline's minus the P256 names, exactly, with at least one test run for each of
-  `0x0001` and `0x0003`, the encryption KAT's count equal to the number of `0x0001` and `0x0003`
-  vectors in the file, one `openmls_traits` in the tree, the harness lock aligned with the
-  repository's `Cargo.lock`, and the two-provider interop passing in both roles. A test that
-  fails against the stock provider too is reported as upstream-red, never skipped. At the first
-  run (M6 step 0) the baseline passed 912 tests and the shim 641, the 274 absent names all being
-  P256. The latest result is the log of the `mls-upstream` job in CI and is recorded for each
-  milestone when its final tip is run; a change to openmls, the provider or the primitives
-  re-runs it.
+  once with the stock provider (the baseline) and once with the shim. Two upstream tests are
+  patched, each patch checked by hash. The encryption KAT runs every vector without asking the
+  provider which suites it supports, so `scripts/mls-upstream/kat_encryption.patch` adds that
+  filter and counts the vectors that ran. One group test compares the whole store through a public
+  map that only openmls's own store has, so `scripts/mls-upstream/mls_group.patch` compares
+  lunecrypto's store with a method that exists only under the harness feature; what the test
+  asserts is the same. The stock provider has two suites that lunecrypto does not support, P256
+  (`0x0002`) and P384 (`0x0007`). Their copies of each test are excluded by the full suite name,
+  and the run fails if the baseline has no test of an excluded suite; there is no other skip
+  list. The shim passes when its passing set is the baseline's minus those names, exactly, with
+  at least one test run for each of `0x0001` and `0x0003`, the encryption KAT's count equal to
+  the number of `0x0001` and `0x0003` vectors in the file, one `openmls_traits` in the tree, the
+  harness lock aligned with the repository's `Cargo.lock`, and the two-provider interop passing
+  in both roles, including, for suite `0x0003`, a Welcome whose HPKE `info` is over 65536 bytes
+  (D142). A test that fails against the stock provider too is reported as upstream-red, never
+  skipped. At the first run (M6 step 0) the baseline passed 912 tests and the shim 641, the 274
+  absent names all being P256. The latest result is the log of the `mls-upstream` job in CI and
+  is recorded for each milestone when its final tip is run; a change to openmls, the provider or
+  the primitives re-runs it.
 - **The vendored vectors and their licence (decision D99).** `crypto-basics.json`, the one MLS
   test-vector file the offline gate reads, is vendored under
   `crates/lunecrypto-testkit/vectors/mlswg/` from openmls v0.9.2 (commit
@@ -536,12 +629,12 @@ and is not shown to cover this version or this glue. What it gives and what it d
   the URL, commit and sha256 of both files. The other 18 KAT files need openmls internals and run
   only in the harness, from the clone.
 - **openmls can panic on bad input, and lunecrypto does not hide it (decision D98).** The rules
-  against `unwrap` and `panic!` bind lunecrypto's code, not openmls's. lunecrypto caps every input
-  before parsing (1 MiB for a key package, 16 MiB for a Welcome or a commit, the plaintext plus
-  1 MiB for a message), refuses an oversize one as `Rejected`, and runs a deterministic mutation
-  test (at least 10,000 single-byte and truncation mutations per input kind) that must end in `Ok`
-  or `Err`. A panic found is reported upstream and to the user; it is never wrapped in
-  `catch_unwind`. In WebAssembly a panic is an opaque trap that ends the module.
+  against `unwrap` and `panic!` bind lunecrypto's code, not openmls's. lunecrypto checks the length
+  of every input (at most 1 MiB for a key package, 2 MiB for a Welcome, 16 MiB for a commit or
+  another group message) and its message type before parsing, refuses any other as `Rejected`, and
+  runs a deterministic mutation test (at least 10,000 single-byte and truncation mutations per input
+  kind) that must end in `Ok` or `Err`. A panic found is reported upstream and to the user; it is
+  never wrapped in `catch_unwind`. In WebAssembly a panic is an opaque trap that ends the module.
 - **What the bindings copy.** The JavaScript binding copies every byte input into a zeroizing
   buffer in wasm memory. The C and Go bindings read the caller's buffer in place (the caller owns
   and wipes it). Bytes the library produces and that are secret (a decrypted plaintext) are copies

@@ -6,7 +6,7 @@
 // application messages are RFC 9420 `MLSMessage` bytes any MLS implementation can read. MLS
 // here is X25519 and Ed25519 and is not post-quantum. NIST deprecated Ed25519 on 2026-12-30 and
 // disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not
-// offer.
+// offer (docs/guide/security.md, "Moving sessions and groups off Ed25519").
 //
 // # The flow
 //
@@ -456,9 +456,14 @@ func (c *Client) ForgetKeyPackagesBefore(notBefore uint64) (int, error) {
 // the pending join. The client is not changed: inspect the pending join, then
 // PendingJoin.Accept with the inviter's fingerprint learned out of band.
 //
-// It returns lunecrypto.ErrRejected if the Welcome is over 16 MiB, does not parse, names none of
-// this client's key packages, does not decrypt or verify, is in an unsupported suite or carries
-// a member without a Basic credential; the error never says which.
+// A hostile Welcome costs memory and time before it is refused: about 57 MB and 35 ms from
+// anyone, about 176 MB and 0.1 to 0.24 s from someone who holds one of this client's key packages
+// (measured on a Mac mini; docs/guide/security.md, "Groups hold up to 1000 members").
+//
+// It returns lunecrypto.ErrRejected if the Welcome is over 2 MiB or its group information is
+// over 512 KiB, does not parse, names none of this client's key packages, does not decrypt or
+// verify, is in an unsupported suite or carries a member without a Basic credential; the error
+// never says which. A larger group made by another implementation cannot be joined.
 func (c *Client) Join(welcome []byte) (*PendingJoin, error) {
 	h, err := c.open()
 	if err != nil {
@@ -749,8 +754,11 @@ func outgoing(h ffi.GroupHandle) (*Outgoing, error) {
 // It returns lunecrypto.ErrRejected when a key package does not parse or validate or its
 // fingerprint is not the one verified, and lunecrypto.ErrInvalidParameter for no key package, a
 // key package in another suite, expired or already a member's, a commit that is pending or
-// staged, an inactive group, or a Welcome that would exceed the HPKE info bound (about 350
-// members). It returns lunecrypto.ErrRng if the randomness source fails.
+// staged, an inactive group, if the group's members plus the new ones would be more than
+// 1000, or if the group information in the Welcome would be over 512 KiB (1000 members fit
+// with identities of up to 356 bytes when one member adds everyone, fewer for longer
+// identities). It returns lunecrypto.ErrRng if the randomness source fails. The work grows
+// with the number of new members times the size of the group.
 func (g *Group) Add(keyPackages []TrustedKeyPackage) (*Outgoing, error) {
 	h, err := g.open()
 	if err != nil {

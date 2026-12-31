@@ -183,8 +183,8 @@ fn state_of<T>(handle: *const T) -> Vec<Vec<u8>> {
             continue;
         }
         let held = block_of(start);
-        for word in held.chunks_exact(size_of::<usize>()) {
-            let address = usize::from_ne_bytes(word.try_into().unwrap());
+        for word in held.as_chunks::<{ size_of::<usize>() }>().0 {
+            let address = usize::from_ne_bytes(*word);
             if let Some(child) = live.iter().find(|b| b.0.addr() == address) {
                 queue.push(child.0);
             }

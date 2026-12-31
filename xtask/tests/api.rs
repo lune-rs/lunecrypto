@@ -153,7 +153,7 @@ fn a_cfg_gated_item_carries_its_cfg() -> TestResult {
     assert!(v.lines.contains("fx::m::h fn h() @cfg(feature = \"x\")"));
     // Removing the cfg changes the line (it is reported, then judged by a person).
     let plain = lib("pub fn g() {}")?;
-    assert!(!dropped(&v, &plain).is_empty());
+    assert_ne!(dropped(&v, &plain).len(), 0);
     Ok(())
 }
 

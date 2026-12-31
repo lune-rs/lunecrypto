@@ -224,7 +224,8 @@ XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0
 8-byte-MAC configuration. The authentication is Ed25519 and X25519, so it is not post-quantum
 (PQXDH §4.8); the confidentiality of the key agreement is. NIST deprecated Ed25519, and curves
 smaller than 384 bits generally, on 2026-12-30, and disallows new Ed25519 signatures after 2027;
-ML-DSA is the replacement, which session identities do not offer (see [security](security.md)).
+ML-DSA is the replacement, which session identities do not offer (see [Moving sessions and groups
+off Ed25519](security.md#moving-sessions-and-groups-off-ed25519)).
 
 Notation: `‖` is concatenation. Integers are big-endian. A *key id* is a `u32`. "Strict Ed25519"
 is RFC 8032 pure Ed25519 with the empty context, verifying with the strict rules (a small-order
@@ -533,7 +534,7 @@ producer may be corrected in place with the user's decision; after the merge, ne
 
 ## MLS state envelopes and member fingerprints (suite `0x0005`)
 
-`lunecrypto::mls` (feature `mls`, milestone M6) runs RFC 9420 groups through openmls 0.9.2. Two
+`lunecrypto::mls` (feature `mls`, milestone M6) runs RFC 9420 groups through openmls 0.10.0. Two
 things in it are lunecrypto's own and are defined here: the **member fingerprint** and the **state
 envelopes** that persist a client and a group. Everything the protocol puts on the wire (key
 packages, Welcomes, commits, application messages) is a plain RFC 9420 `MLSMessage` with no
@@ -545,7 +546,8 @@ The default cipher suite of a group is MLS `0x0003`
 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
 and interoperate. Neither is post-quantum, and NIST deprecated curves smaller than 384 bits
 (Ed25519 by name) on 2026-12-30 and disallows new Ed25519 signatures after 2027; ML-DSA is the
-replacement, which MLS here does not offer (see [security](security.md)). Do not confuse the MLS
+replacement, which MLS here does not offer (see [Moving sessions and groups off
+Ed25519](security.md#moving-sessions-and-groups-off-ed25519)). Do not confuse the MLS
 code point (a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
 
 Notation: `‖` is concatenation. Integers are big-endian.
@@ -600,7 +602,7 @@ entry = table u8 ‖ key_len u32 ‖ key ‖ value_len u32 ‖ value
 ```
 
 An entry is one record of the store behind openmls's storage trait (storage version 1, the
-`StorageProvider<1>` of openmls 0.9); `key` and `value` are openmls's own `serde_json` bytes.
+`StorageProvider<1>`); `key` and `value` are openmls's own `serde_json` bytes.
 `table` is one of:
 
 | `table` | Records | `table` | Records |
@@ -793,7 +795,7 @@ Suite ids form one registry for every lunecrypto wire format, in
 | `0x0002` | AES-256-GCM AEAD | AEAD box v1 |
 | `0x0003` | HPKE: X-Wing, HKDF-SHA256, ChaCha20-Poly1305 (sealed box) | Sealed box v1 |
 | `0x0004` | Sessions: PQXDH (X25519, SHA-256, ML-KEM-1024), Ed25519 + X25519 identities, XChaCha20-Poly1305 initial box, Olm v1 Double Ratchet (vodozemac 0.11.2) | Session objects v1 (M5) |
-| `0x0005` | MLS state envelopes: openmls 0.9 storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
+| `0x0005` | MLS state envelopes: openmls storage v1 entries in an XChaCha20-Poly1305 box under the caller's key; kinds `0x01` client and `0x02` group | MLS envelopes v1 (M6) |
 | `0x0006` | Pairing: HPKE PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only); header of the pairing message | Pairing message v1 |
 
 M2 adds no id: its algorithms have no lunecrypto format. Id `0x0004` is assigned to the session objects of M5 ("Session objects v1" above); their layouts are frozen at 1.0. Id `0x0005` is assigned to the MLS state envelopes of M6 ("MLS state envelopes and member fingerprints" above); their layout is frozen at 1.0. MLS messages themselves (key packages, Welcomes, commits, application messages) are RFC 9420 bytes with no lunecrypto header and no suite id. Id `0x0006` is assigned to the pairing message ("Pairing message v1" above); like every v1 layout it only gains, never changes. `kex` writes no id (its message is the bare

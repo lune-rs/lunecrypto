@@ -609,7 +609,8 @@ typedef lc_kem_xwing_encapsulation_key_t lc_sealed_public_key_t;
 
 // A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public. NIST
 // deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
-// the replacement, which session identities do not offer.
+// the replacement, which session identities do not offer (`docs/guide/security.md`, "Moving
+// sessions and groups off Ed25519").
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SESSION_IDENTITY_KEY_LEN];
@@ -653,7 +654,8 @@ typedef lc_sign_mldsa65_verifying_key_t lc_sign_verifying_key_t;
 
 // An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`. NIST
 // deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
-// the replacement.
+// the replacement. Session and group identities are Ed25519 too and cannot use it yet
+// (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_SIGNING_KEY_LEN];
@@ -2088,7 +2090,7 @@ int32_t lc_mls_key_package_identity(const uint8_t *key_package,
 // Ed25519 signing key from the operating system's randomness, and stores its handle in
 // `*client`. Free it with `lc_mls_client_free`. NIST deprecated Ed25519 on 2026-12-30 and
 // disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does
-// not offer.
+// not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 //
 // # Safety
 //
@@ -2221,6 +2223,11 @@ int32_t lc_mls_client_forget_key_packages_before(lc_mls_client_t *client,
 // (`lc_mls_pending_join_inviter`, `lc_mls_pending_join_member`), then
 // `lc_mls_pending_join_accept` with the inviter's fingerprint learned out of band.
 //
+// A hostile Welcome costs memory and time before it is refused: about 57 MB and 35 ms from
+// anyone, about 176 MB and 0.1 to 0.24 s from someone who holds one of this client's key
+// packages (measured on a Mac mini; `docs/guide/security.md`, "Groups hold up to 1000
+// members").
+//
 // # Safety
 //
 // - `client` must be a live client handle, not used by another thread during the call.
@@ -2230,9 +2237,10 @@ int32_t lc_mls_client_forget_key_packages_before(lc_mls_client_t *client,
 //
 // # Errors
 //
-// - `LC_ERROR_REJECTED`: the Welcome is over 16 MiB, does not parse, names none of this
-//   client's key packages, does not decrypt or verify, is in an unsupported suite, or
-//   carries a member without a Basic credential. One opaque error.
+// - `LC_ERROR_REJECTED`: the Welcome is over 2 MiB or its group information is over
+//   512 KiB, does not parse, names none of this client's key packages, does not decrypt or
+//   verify, is in an unsupported suite, or carries a member without a Basic credential.
+//   One opaque error. A larger group made by another implementation cannot be joined.
 // - `LC_ERROR_RNG`: the randomness source failed.
 // - `LC_ERROR_INVALID_PARAMETER`: a NULL pointer that is not allowed, a NULL `welcome` with
 //   a non-zero length, or a length above `PTRDIFF_MAX`.
@@ -2497,7 +2505,9 @@ void lc_mls_group_free(lc_mls_group_t *group);
 // - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, an array is NULL with a non-zero count,
 //   a length above `PTRDIFF_MAX`, `count` is 0, a key package is in another suite, has
 //   expired or is already a member's, a commit is pending or staged, the group is inactive,
-//   or the Welcome would exceed the HPKE `info` bound (about 350 members).
+//   the group's members plus the new ones would be more than 1000, or the group information
+//   in the Welcome would be over 512 KiB (1000 members fit with identities of up to 356
+//   bytes when one member adds everyone, fewer for longer identities).
 // - `LC_ERROR_RNG`: the randomness source failed.
 int32_t lc_mls_group_add(lc_mls_group_t *group,
                          const uint8_t *const *key_packages,
@@ -3564,7 +3574,7 @@ int32_t lc_sealed_open(const lc_sealed_secret_key_t *key,
 // PQ prekey) from the operating system's randomness and stores its handle in `*account`.
 // Free it with `lc_session_account_free`. NIST deprecated Ed25519 on 2026-12-30 and disallows
 // new signatures with it after 2027; ML-DSA is the replacement, which session identities do
-// not offer.
+// not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
 //
 // # Safety
 //

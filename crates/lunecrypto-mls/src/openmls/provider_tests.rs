@@ -486,11 +486,11 @@ fn signature_key_gen_returns_the_drawn_seed_and_its_public_key() -> TestResult {
 fn clamp(bytes: &[u8]) -> Result<[u8; 32], String> {
     let mut key = <[u8; 32]>::try_from(bytes).map_err(|_| "not 32 bytes".to_string())?;
     if let Some(first) = key.first_mut() {
-        *first &= 248;
+        *first &= 0xf8;
     }
     if let Some(last) = key.last_mut() {
-        *last &= 127;
-        *last |= 64;
+        *last &= 0x7f;
+        *last |= 0x40;
     }
     Ok(key)
 }
@@ -1344,6 +1344,23 @@ mod harness {
         assert_eq!(read_index(&original, b"after-copy")?, None);
         store_index(&original, b"before", 4)?;
         assert_eq!(read_index(&copy, b"before")?, Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn same_records_sees_every_difference() -> TestResult {
+        let original = Harness::new(Box::new(OsRng));
+        store_index(&original, b"before", 1)?;
+        let copy = original.clone();
+        assert!(original.storage().harness_same_records(copy.storage()));
+        assert!(original.storage().harness_same_records(original.storage()));
+        // A changed value, then an added record, each seen from both sides.
+        for (group, index) in [(&b"before"[..], 2), (b"added", 1)] {
+            let changed = original.clone();
+            store_index(&changed, group, index)?;
+            assert!(!original.storage().harness_same_records(changed.storage()));
+            assert!(!changed.storage().harness_same_records(original.storage()));
+        }
         Ok(())
     }
 

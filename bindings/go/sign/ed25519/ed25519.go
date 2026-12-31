@@ -2,7 +2,8 @@
 // bytes) and an audited classical implementation. Verification is strict. Ed25519 is not
 // post-quantum: when the signature must resist a quantum computer use package sign. NIST deprecated
 // Ed25519 on 2026-12-30 and disallows new signatures with it after 2027: use package sign (ML-DSA)
-// for anything new.
+// for anything new. Session and group identities are Ed25519 too and cannot use it yet
+// (docs/guide/security.md, "Moving sessions and groups off Ed25519").
 package ed25519
 
 import (

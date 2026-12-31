@@ -240,7 +240,7 @@ export class EcdsaP256VerifyingKey {
 }
 
 /**
- * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
+ * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Session and group identities are Ed25519 too and cannot use it yet (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
  */
 export class Ed25519SigningKey {
     private constructor();
@@ -689,7 +689,7 @@ export class MlsClient {
      * Creates a client for an application identity (1 to 1024 bytes) with a fresh Ed25519
      * signing key from the platform's randomness. NIST deprecated Ed25519 on 2026-12-30 and
      * disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here
-     * does not offer.
+     * does not offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
      *
      * # Errors
      *
@@ -715,11 +715,17 @@ export class MlsClient {
      * not changed: inspect the pending join, then `MlsPendingJoin.accept` with the inviter's
      * fingerprint learned out of band.
      *
+     * A hostile Welcome costs memory and time before it is refused: about 57 MB and 35 ms
+     * from anyone, about 176 MB and 0.1 to 0.24 s from someone who holds one of this client's
+     * key packages (measured with the native build on a Mac mini, not in WebAssembly;
+     * `docs/guide/security.md`, "Groups hold up to 1000 members").
+     *
      * # Errors
      *
-     * `Rejected` (code 1) if the Welcome is over 16 MiB, does not parse, names none of this
-     * client's key packages, does not decrypt or verify, is in an unsupported suite or carries
-     * a member without a Basic credential; the error never says which.
+     * `Rejected` (code 1) if the Welcome is over 2 MiB or its group information is over
+     * 512 KiB, does not parse, names none of this client's key packages, does not decrypt or
+     * verify, is in an unsupported suite or carries a member without a Basic credential; the
+     * error never says which. A larger group made by another implementation cannot be joined.
      */
     join(welcome: Uint8Array): MlsPendingJoin;
     /**
@@ -774,8 +780,10 @@ export class MlsGroup {
      * `Rejected` (code 1) if a key package does not parse or validate or its fingerprint is
      * not the one given; `InvalidParameter` (code 3) if the two arrays differ in length or are
      * empty, an element is not a `Uint8Array`, a key package is in another suite, has expired
-     * or is already a member's, a commit is pending or staged, the group is inactive, or the
-     * Welcome would exceed the HPKE `info` bound (about 350 members); `Rng` (code 2) if the
+     * or is already a member's, a commit is pending or staged, the group is inactive, the
+     * group's members plus the new ones would be more than 1000, or the group information in
+     * the Welcome would be over 512 KiB (1000 members fit with identities of up to 356 bytes
+     * when one member adds everyone, fewer for longer identities); `Rng` (code 2) if the
      * randomness source failed.
      */
     add(packages: Uint8Array[], fingerprints: Uint8Array[]): MlsOutgoing;
@@ -1398,7 +1406,8 @@ export class SessionAccount {
      * Creates an account (an Ed25519 + X25519 identity, one signed prekey and one
      * last-resort PQ prekey) from the platform's randomness. NIST deprecated Ed25519 on
      * 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
-     * which session identities do not offer.
+     * which session identities do not offer (`docs/guide/security.md`, "Moving sessions and
+     * groups off Ed25519").
      *
      * # Errors
      *
@@ -1473,7 +1482,7 @@ export class SessionBundle {
  * A party's public identity: an Ed25519 signing key and an X25519 key (65 bytes, the first
  * one `0x03`). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new
  * signatures with it after 2027; ML-DSA is the replacement, which session identities do not
- * offer.
+ * offer (`docs/guide/security.md`, "Moving sessions and groups off Ed25519").
  */
 export class SessionIdentityKey {
     private constructor();

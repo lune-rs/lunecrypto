@@ -238,16 +238,18 @@ required = ["low-level-api", "wasm_js"]
 # lunecrypto-mls); its implicit `getrandom` feature is on only because `js` implies it, which the
 # checker allows without a row. Off by omission, and failing if enabled: `virtual-clients-draft`,
 # `targeted-messages-draft`, `extensions-draft`, `draft-ietf-mls-pq-ciphersuites`, `test-utils`,
-# `libcrux-provider`, `sqlite-provider`, `fork-resolution`, `crypto-debug`, `content-debug`.
+# `libcrux-provider`, `sqlite-provider`, `fork-resolution`, `crypto-debug`, `content-debug`,
+# `async`, `migration-import`, `unchecked-conversions`, `0-8-1-storage-format`, `generate-kats`.
 [[feature_rule]]
 crate = "openmls"
 owner = "lunecrypto-mls"
 allowed = ["js"]
 required = ["js"]
 
-# openmls_traits: no feature of ours. `default` (an empty feature, `default = []` in 0.6.0) is on
+# openmls_traits: no feature of ours. `default` (an empty feature, `default = []` in 0.7.0) is on
 # because openmls itself depends on it with default features; a registry crate's choice has no
-# owner to check. Any other feature (`test-utils`, `crypto-debug`, the draft features) fails.
+# owner to check. Any other feature (`test-utils`, `crypto-debug`, `async`, the draft features)
+# fails.
 [[feature_rule]]
 crate = "openmls_traits"
 owner = "lunecrypto-mls"

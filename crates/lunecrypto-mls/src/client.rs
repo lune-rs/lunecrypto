@@ -226,11 +226,21 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Client<P, E> {
     ///
     /// # Errors
     ///
-    /// [`Error::Rejected`] if the Welcome is over 16 MiB, does not parse, names none of this
-    /// client's key packages, does not decrypt or verify, is in an unsupported suite, or
-    /// carries a member without a Basic credential. A Welcome whose group information
-    /// exceeds the HPKE `info` bound (about 350 members with the tree inside, D57) is
-    /// `Rejected` too. [`Error::Rng`] if `rng` fails.
+    /// [`Error::Rejected`] if the Welcome is over 2 MiB or its group information is over
+    /// 512 KiB ([`MAX_MLS_INFO_LEN`](lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN), D142),
+    /// does not parse, names none of this client's key packages, does not decrypt or verify,
+    /// is in an unsupported suite, or carries a member without a Basic credential. A group
+    /// whose invitation carries more than that, as a larger group made by another
+    /// implementation can, cannot be joined. [`Error::Rng`] if `rng` fails.
+    ///
+    /// # Security
+    ///
+    /// Takes untrusted input, and decodes two parts of it before the sender can be checked.
+    /// The list of new members needs no key package of this client: a 2 MiB Welcome of empty
+    /// entries costs about 57 MB of memory and 35 ms. The ratchet tree needs one: with both
+    /// parts at their limits a call costs about 176 MB and 0.1 s, and other tree shapes take
+    /// about 0.24 s with less memory (measured on a Mac mini, release build, whole process).
+    /// A longer Welcome and any other type of message are refused before they are decoded.
     ///
     /// # Examples
     ///

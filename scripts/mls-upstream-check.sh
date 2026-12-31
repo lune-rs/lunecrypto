@@ -10,15 +10,18 @@
 #   --cache      where everything is cloned, generated and built
 #                (default: ${XDG_CACHE_HOME:-$HOME/.cache}/lunecrypto/mls-upstream)
 #
-# It runs openmls v0.9.2's own test suite (every KAT included) twice: once as released
+# It runs openmls 0.10.0's own test suite (every KAT included) twice: once as released
 # (the baseline) and once with a generated `openmls_rust_crypto` shim whose provider is
 # `lunecrypto_mls::HarnessProvider<RustCryptoMls>`. Then a two-provider interop crate runs
-# the stock provider against lunecrypto's, in both roles, for suites 0x0001 and 0x0003.
+# the stock provider against lunecrypto's, in both roles, for suites 0x0001 and 0x0003, and
+# a Welcome whose HPKE `info` is over 65536 bytes, in both roles, for suite 0x0003 (D142).
 #
 # Pass rule: the shim's passing tests are exactly the baseline's minus the copies for the
-# P256 suite 0x0002 (which lunecrypto does not support), with 0 failures, both supported
-# suites counted above 0, the one patched KAT's vector count equal to the JSON's, one
-# `openmls_traits`, the lock aligned with the workspace's, and interop green.
+# two suites of the stock provider that lunecrypto does not support, P256 (0x0002) and
+# P384 (0x0007), each excluded by its full name and each with tests in the baseline, with
+# 0 failures, both supported suites counted above 0, the one patched KAT's vector count
+# equal to the JSON's, one `openmls_traits`, the lock aligned with the workspace's, and
+# interop green.
 #
 # Exit: 0 pass; 1 a lunecrypto failure (or a broken harness); 2 the baseline itself has
 # failing tests (upstream-red: report to the user, never skip).
@@ -36,14 +39,16 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --workspace) workspace="$(cd "${2:?--workspace needs a directory}" && pwd)"; shift 2 ;;
     --cache) cache="${2:?--cache needs a directory}"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) echo "mls-upstream: unknown argument $1" >&2; exit 1 ;;
   esac
 done
 
-TAG=v0.9.2
-TAG_SHA=8a8f83b4b61fc45f28facec25e914992b3465de6
-P256=DHKEMP256_AES128GCM_SHA256_P256
+TAG=openmls-v0.10.0
+TAG_SHA=b6ba93c45caede1161d2397e1d346b819ba53d1c
+# The stock provider's suites that lunecrypto does not offer: the only names left out.
+P256=MLS_128_DHKEMP256_AES128GCM_SHA256_P256
+P384=MLS_256_DHKEMP384_AES256GCM_SHA384_P384
 SUITE1=DHKEMX25519_AES128GCM_SHA256_Ed25519
 SUITE3=DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519
 
@@ -58,7 +63,7 @@ unset CARGO_TARGET_DIR
 
 mkdir -p "$cache"
 cache="$(cd "$cache" && pwd -P)"
-clone="$cache/openmls-src"
+clone="$cache/openmls-src-$TAG" # per tag: a cache from an older pin is never reused
 harness="$cache/harness"
 interop="$cache/interop"
 probe="$cache/registry-probe"
@@ -81,8 +86,8 @@ head_sha="$(git -C "$clone" rev-parse HEAD)"
 [ -z "$(git -C "$clone" status --porcelain --untracked-files=no)" ] || fail "the pristine clone has local edits"
 echo "mls-upstream: openmls $TAG at $head_sha"
 
-# 2. The clone's sources equal the crates.io packages (openmls 0.9.2, openmls_traits 0.6.0,
-#    openmls_test 0.3.0), whose paths cargo metadata gives.
+# 2. The clone's sources equal the crates.io packages (openmls 0.10.0, openmls_traits 0.7.0,
+#    openmls_test 0.4.0), whose paths cargo metadata gives.
 rm -rf "$probe"
 mkdir -p "$probe/src"
 cat > "$probe/Cargo.toml" <<'EOF'
@@ -93,17 +98,17 @@ edition = "2021"
 publish = false
 [workspace]
 [dependencies]
-openmls = { version = "=0.9.2", default-features = false }
-openmls_traits = { version = "=0.6.0", default-features = false }
-openmls_test = { version = "=0.3.0", default-features = false }
+openmls = { version = "=0.10.0", default-features = false }
+openmls_traits = { version = "=0.7.0", default-features = false }
+openmls_test = { version = "=0.4.0", default-features = false }
 EOF
 : > "$probe/src/lib.rs"
 "${cargo[@]}" metadata --format-version 1 --manifest-path "$probe/Cargo.toml" > "$logs/probe-metadata.json"
 python3 - "$logs/probe-metadata.json" > "$logs/registry-sources.txt" <<'PY'
 import json, sys
 meta = json.load(open(sys.argv[1]))
-want = {("openmls", "0.9.2"): "openmls", ("openmls_traits", "0.6.0"): "traits",
-        ("openmls_test", "0.3.0"): "openmls_test"}
+want = {("openmls", "0.10.0"): "openmls", ("openmls_traits", "0.7.0"): "traits",
+        ("openmls_test", "0.4.0"): "openmls_test"}
 found = {}
 for p in meta["packages"]:
     key = (p["name"], p["version"])
@@ -118,7 +123,7 @@ while read -r dir registry; do
   diff -r "$clone/$dir/src" "$registry/src" > /dev/null || fail "$dir/src differs from the crates.io package"
 done < "$logs/registry-sources.txt"
 [ "$(wc -l < "$logs/registry-sources.txt")" -eq 3 ] || fail "expected 3 registry sources"
-echo "mls-upstream: clone sources equal crates.io openmls 0.9.2, openmls_traits 0.6.0, openmls_test 0.3.0"
+echo "mls-upstream: clone sources equal crates.io openmls 0.10.0, openmls_traits 0.7.0, openmls_test 0.4.0"
 
 render() { # render <template> <output>: substitute the workspace path
   python3 - "$1" "$2" "$workspace" <<'PY'
@@ -136,12 +141,17 @@ mkdir -p "$harness/shim/src"
 render "$templates/shim.Cargo.toml.in" "$harness/shim/Cargo.toml"
 cp "$templates/shim.lib.rs" "$harness/shim/src/lib.rs"
 
-# 4. The one test-source edit: kat_encryption gets the supports() filter every other KAT
-#    loop has, and counts its vectors.
-(cd "$harness" && patch -p1 -s < "$templates/kat_encryption.patch")
-kat_file="$harness/openmls/src/tree/tests_and_kats/kats/kat_encryption.rs"
-[ "$(shasum -a 256 "$kat_file" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < "$templates/kat_encryption.patched.sha256")" ] \
-  || fail "the patched kat_encryption.rs does not have the recorded sha256"
+# 4. The two test-source edits, each checked by the patched file's sha256. kat_encryption
+#    gets the supports() filter every other KAT loop has, and counts its vectors. One test
+#    of mls_group compares the whole store through MemoryStorage's public `values` map,
+#    which no other store has: it compares through MlsStore::harness_same_records instead.
+patched() { # patched <patch name> <file in the harness>
+  (cd "$harness" && patch -p1 -s < "$templates/$1.patch")
+  [ "$(shasum -a 256 "$harness/$2" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < "$templates/$1.patched.sha256")" ] \
+    || fail "the patched $1.rs does not have the recorded sha256"
+}
+patched kat_encryption openmls/src/tree/tests_and_kats/kats/kat_encryption.rs
+patched mls_group openmls/src/group/mls_group/tests_and_kats/tests/mls_group.rs
 
 # 5. The root manifest: members, the shim as openmls_rust_crypto, openmls_traits patched to
 #    the clone's (the only one in the graph). openmls itself cannot be patched (a cycle:
@@ -156,10 +166,10 @@ new, n = re.subn(r'members = \[.*?\]', 'members = [\n' + ''.join('    "%s",\n' %
                  text, count=1, flags=re.S)
 if n != 1:
     sys.exit("no members list")
-old = 'openmls_rust_crypto = { version = "0.6.0", path = "openmls_rust_crypto" }'
+old = 'openmls_rust_crypto = { version = "0.7.0", path = "openmls_rust_crypto" }'
 if new.count(old) != 1:
     sys.exit("no openmls_rust_crypto workspace dependency")
-new = new.replace(old, 'openmls_rust_crypto = { version = "0.6.0", path = "shim" }')
+new = new.replace(old, 'openmls_rust_crypto = { version = "0.7.0", path = "shim" }')
 if "[patch.crates-io]" in new:
     sys.exit("the manifest already has a [patch.crates-io]")
 new += '\n[patch.crates-io]\nopenmls_traits = { path = "traits" }\n'
@@ -235,17 +245,17 @@ render "$templates/interop/Cargo.toml.in" "$interop/Cargo.toml"
 cp "$templates/interop/src/lib.rs" "$interop/src/lib.rs"
 cp "$templates/interop/tests/interop.rs" "$interop/tests/interop.rs"
 # Start from the workspace's lock, so shared crates keep its versions: a fresh resolution takes
-# the newest ones, which may need a newer Rust (openmls_serialization_helpers 0.1.1 needs 1.94).
+# the newest ones, which may need a newer Rust.
 cp "$workspace/Cargo.lock" "$interop/Cargo.lock"
 interop_rc=0
 (cd "$interop" && "${cargo[@]}" test -- --nocapture --test-threads=1 > "$logs/interop.out" 2> "$logs/interop.err") || interop_rc=$?
 traits_nodes "$interop" > "$logs/traits-interop.txt"
 
 rc=0
-python3 - "$logs" "$expected_kat" "$kat_rc" "$interop_rc" "$P256" "$SUITE1" "$SUITE3" <<'PY' || rc=$?
+python3 - "$logs" "$expected_kat" "$kat_rc" "$interop_rc" "$P256" "$P384" "$SUITE1" "$SUITE3" <<'PY' || rc=$?
 import collections, re, sys
 
-logs, expected_kat, kat_rc, interop_rc, p256, suite1, suite3 = sys.argv[1:8]
+logs, expected_kat, kat_rc, interop_rc, p256, p384, suite1, suite3 = sys.argv[1:9]
 expected_kat, kat_rc, interop_rc = int(expected_kat), int(kat_rc), int(interop_rc)
 problems, upstream_red = [], []
 
@@ -290,7 +300,24 @@ def parse(name):
 base = parse("baseline")
 shim = parse("shim")
 B, S = base["ok"], shim["ok"]
-P = collections.Counter({n: c for n, c in B.items() if p256 in n})
+
+def names_suite(name, suite):
+    """Whether a test name carries this full suite name, not merely a longer one that begins with it."""
+    return re.search(re.escape(suite) + r'(?![A-Za-z0-9_])', name) is not None
+
+excluded = (p256, p384)
+
+def is_excluded(name):
+    return any(names_suite(name, suite) for suite in excluded)
+
+# A suite that the baseline no longer tests must not stay on the list.
+in_baseline = {}
+for suite in excluded:
+    in_baseline[suite] = sum(c for status in base.values() for n, c in status.items() if names_suite(n, suite))
+    if in_baseline[suite] == 0:
+        problems.append("stale exclusion: %s has 0 tests in the baseline" % suite)
+
+P = collections.Counter({n: c for n, c in B.items() if is_excluded(n)})
 expected_ok = B - P
 missing, extra = expected_ok - S, S - expected_ok
 if missing:
@@ -299,11 +326,12 @@ if extra:
     problems.append("ok in the shim, not in the baseline (%d): %s" % (sum(extra.values()), sorted(extra)[:40]))
 if shim["FAILED"]:
     problems.append("shim failures (%d): %s" % (sum(shim["FAILED"].values()), sorted(shim["FAILED"])[:40]))
-ign_expected = collections.Counter({n: c for n, c in base["ignored"].items() if p256 not in n})
+ign_expected = collections.Counter({n: c for n, c in base["ignored"].items() if not is_excluded(n)})
 if shim["ignored"] != ign_expected:
-    problems.append("ignored sets differ: shim %s, baseline minus P256 %s" % (sorted(shim["ignored"]), sorted(ign_expected)))
-if any(p256 in n for n in list(S) + list(shim["FAILED"]) + list(shim["ignored"])):
-    problems.append("a P256 test ran in the shim")
+    problems.append("ignored sets differ: shim %s, baseline minus P256 and P384 %s" % (sorted(shim["ignored"]), sorted(ign_expected)))
+ran_excluded = sorted(n for n in list(S) + list(shim["FAILED"]) + list(shim["ignored"]) if is_excluded(n))
+if ran_excluded:
+    problems.append("an excluded suite's test ran in the shim (%d): %s" % (len(ran_excluded), ran_excluded[:40]))
 upstream_red = sorted(base["FAILED"])
 
 count = lambda c, marker: sum(v for n, v in c.items() if marker in n)
@@ -318,26 +346,33 @@ if kat_rc != 0 or not ran or any(n != expected_kat for n in ran):
 
 interop = open("%s/interop.out" % logs, errors="replace").read()
 # --nocapture interleaves the printed pair lines with libtest's, so names and the verdict
-# are read separately: every expected test started, and libtest counts 4 passed, 0 failed.
+# are read separately: every expected test started, and libtest counts 6 passed, 0 failed.
 pairs = re.findall(r'interop (MLS_\S+ alice=\S+ bob=\S+: .*)$', interop, flags=re.M)
+longs = re.findall(r'interop-long (MLS_\S+ alice=\S+ bob=\S+: encrypted_group_info \d+ bytes, .*)$',
+                   interop, flags=re.M)
 interop_ok = re.findall(r'test (\S+) \.\.\. ', interop)
-if not re.search(r'test result: ok\. 4 passed; 0 failed;', interop):
+if not re.search(r'test result: ok\. 6 passed; 0 failed;', interop):
     interop_ok = []
 want_interop = {"stock_alice_lunecrypto_bob", "lunecrypto_alice_stock_bob", "control_stock_stock",
-                "control_lunecrypto_lunecrypto"}
-if interop_rc != 0 or set(interop_ok) != want_interop or len(pairs) != 8:
-    problems.append("interop: exit %d, ok %s, %d pair lines" % (interop_rc, sorted(interop_ok), len(pairs)))
+                "control_lunecrypto_lunecrypto", "long_welcome_stock_adds_lunecrypto_joins",
+                "long_welcome_lunecrypto_adds_stock_joins"}
+if interop_rc != 0 or set(interop_ok) != want_interop or len(pairs) != 8 or len(longs) != 2:
+    problems.append("interop: exit %d, ok %s, %d pair lines, %d long welcome lines"
+                    % (interop_rc, sorted(interop_ok), len(pairs), len(longs)))
 traits = [l for l in open("%s/traits-interop.txt" % logs).read().splitlines() if l]
 if len(traits) != 1:
     problems.append("interop openmls_traits nodes: %s" % traits)
 
 print("mls-upstream: baseline %d ok, %d failed, %d ignored" % (sum(B.values()), sum(base["FAILED"].values()), sum(base["ignored"].values())))
 print("mls-upstream: shim     %d ok, %d failed, %d ignored" % (sum(S.values()), sum(shim["FAILED"].values()), sum(shim["ignored"].values())))
-print("mls-upstream: |P| (baseline ok, P256 suite 0x0002) = %d" % sum(P.values()))
-print("mls-upstream: per suite in the shim: 0x0001 %d ok, 0x0003 %d ok, 0x0002 %d" % (s1, s3, count(S, p256)))
+print("mls-upstream: |P| (baseline ok, excluded suites 0x0002 and 0x0007) = %d" % sum(P.values()))
+print("mls-upstream: excluded tests in the baseline: %s" % ", ".join("%s %d" % (s, in_baseline[s]) for s in excluded))
+print("mls-upstream: per suite in the shim: 0x0001 %d ok, 0x0003 %d ok, excluded %d" % (s1, s3, len(ran_excluded)))
 print("mls-upstream: kat_encryption vectors ran %s, expected %d" % (ran, expected_kat))
 for pair in pairs:
     print("mls-upstream: interop " + pair)
+for pair in longs:
+    print("mls-upstream: interop long welcome " + pair)
 print("mls-upstream: interop openmls_traits: %s" % traits)
 if problems:
     for p in problems:

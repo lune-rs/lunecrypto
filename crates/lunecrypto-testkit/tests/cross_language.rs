@@ -124,7 +124,7 @@ fn every_line_obeys_the_line_rule() -> TestResult {
     for (number, line) in text.lines().enumerate() {
         check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
     }
-    assert!(!non_comment_lines(&text).is_empty());
+    assert_ne!(non_comment_lines(&text).len(), 0);
     Ok(())
 }
 
@@ -945,7 +945,7 @@ mod session_file {
         for (number, line) in text.lines().enumerate() {
             check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
         }
-        assert!(!non_comment_lines(&text).is_empty());
+        assert_ne!(non_comment_lines(&text).len(), 0);
         Ok(())
     }
 
@@ -1298,7 +1298,7 @@ mod mls_file {
         for (number, line) in text.lines().enumerate() {
             check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
         }
-        assert!(!non_comment_lines(&text).is_empty());
+        assert_ne!(non_comment_lines(&text).len(), 0);
         Ok(())
     }
 
@@ -1712,7 +1712,7 @@ mod pairing_file {
         for (number, line) in text.lines().enumerate() {
             check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
         }
-        assert!(!non_comment_lines(&text).is_empty());
+        assert_ne!(non_comment_lines(&text).len(), 0);
         Ok(())
     }
 
@@ -1787,10 +1787,10 @@ mod pairing_file {
             (initiator.confirmation_tag(), responder.confirmation_tag());
         let initiator = initiator.confirm(&responder_tag)?;
         let responder = responder.confirm(&initiator_tag)?;
-        assert!(initiator.send_key() == responder.receive_key());
-        assert!(initiator.receive_key() == responder.send_key());
-        assert!(initiator.comparison_secret() == responder.comparison_secret());
-        assert!(initiator.saved_key() == responder.saved_key());
+        assert_eq!(initiator.send_key(), responder.receive_key());
+        assert_eq!(initiator.receive_key(), responder.send_key());
+        assert_eq!(initiator.comparison_secret(), responder.comparison_secret());
+        assert_eq!(initiator.saved_key(), responder.saved_key());
         Ok((initiator, responder))
     }
 
@@ -2008,7 +2008,7 @@ mod sign_mac_file {
         for (number, line) in text.lines().enumerate() {
             check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
         }
-        assert!(!non_comment_lines(&text).is_empty());
+        assert_ne!(non_comment_lines(&text).len(), 0);
         Ok(())
     }
 

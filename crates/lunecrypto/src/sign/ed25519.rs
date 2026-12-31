@@ -7,7 +7,9 @@
 //! any Ed25519 implementation that signs with the empty context.
 //!
 //! NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027.
-//! ML-DSA ([`sign`](crate::sign)) is the replacement: use it for anything new.
+//! ML-DSA ([`sign`](crate::sign)) is the replacement: use it for anything new. Session and group
+//! identities are Ed25519 too and cannot use it yet: see `docs/guide/security.md`, "Moving
+//! sessions and groups off Ed25519".
 //!
 //! # When to use
 //!

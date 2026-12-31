@@ -17,7 +17,7 @@
 
 <p align="center">
   <img alt="Rust" src="https://img.shields.io/badge/100%25-Rust-f0743e?style=flat-square&logo=rust&logoColor=white">
-  <img alt="Rust 1.92.0, MSRV 1.91" src="https://img.shields.io/badge/rust-1.92.0%20(MSRV%201.91)-7c9cff?style=flat-square">
+  <img alt="Rust 1.99.1, MSRV 1.94" src="https://img.shields.io/badge/rust-1.99.1%20(MSRV%201.94)-7c9cff?style=flat-square">
   <img alt="Languages" src="https://img.shields.io/badge/bindings-C%20·%20Go%20·%20JS%2FTS-5cc98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3c4255?style=flat-square">
   <img alt="Status" src="https://img.shields.io/badge/status-1.0.0%2C%20frozen-5cc98a?style=flat-square">
@@ -67,7 +67,8 @@ and uses it correctly.
   with the shared secret mixed into the keys. 1:1 sessions are post-quantum for the key agreement
   only: their identities, signatures and the ratchet after the first message are classical. MLS
   groups use classical suites and have no post-quantum protection. Ed25519 and ES256 are classical
-  too. The security page says why.
+  too. The security page says why, and
+  [what to do about sessions and groups](docs/guide/security.md#moving-sessions-and-groups-off-ed25519).
 - 🧱 **No homemade primitives.** Every primitive comes from an established crate (RustCrypto,
   hpke, vodozemac, openmls). Our own compositions are the PQXDH key agreement in
   `lunecrypto-session` and the key splitting and confirmation tags of `pairing` (both scoped
@@ -224,7 +225,7 @@ is not part of this repository. Where a rule matters, the document states it.
 
 ## 🔧 Build and test
 
-Rust 1.92.0 is pinned in `rust-toolchain.toml` and installed by rustup on first use.
+Rust 1.99.1 is pinned in `rust-toolchain.toml` and installed by rustup on first use.
 
 ```sh
 cargo build --workspace

@@ -1071,7 +1071,9 @@ mod tests {
                 p.bob.bundles(&mut p.brng, n).map(|_| ()),
                 Err(Error::InvalidParameter)
             );
-            assert!(before == p.bob.snapshot());
+            // Not `assert_eq!`: a failure would print the key bytes.
+            let unchanged = before == p.bob.snapshot();
+            assert!(unchanged);
         }
         let batch = p.bob.bundles(&mut p.brng, 100)?;
         assert_eq!(batch.len(), 100);
@@ -1087,7 +1089,8 @@ mod tests {
             p.bob.bundles(&mut p.brng, 1).map(|_| ()),
             Err(Error::InvalidParameter)
         );
-        assert!(before == p.bob.snapshot());
+        let unchanged = before == p.bob.snapshot();
+        assert!(unchanged);
         Ok(())
     }
 
@@ -1102,7 +1105,9 @@ mod tests {
                 inner: rng(0x99),
             };
             assert_eq!(p.bob.bundles(&mut failing, 3).map(|_| ()), Err(Error::Rng));
-            assert!(before == p.bob.snapshot());
+            // Not `assert_eq!`: a failure would print the key bytes.
+            let unchanged = before == p.bob.snapshot();
+            assert!(unchanged);
         }
         for budget in [0, 31, 32, 95] {
             let before = p.bob.snapshot();
@@ -1111,7 +1116,9 @@ mod tests {
                 inner: rng(0x99),
             };
             assert_eq!(p.bob.rotate_signed_prekeys(&mut failing), Err(Error::Rng));
-            assert!(before == p.bob.snapshot());
+            // Not `assert_eq!`: a failure would print the key bytes.
+            let unchanged = before == p.bob.snapshot();
+            assert!(unchanged);
         }
         Ok(())
     }
@@ -1129,7 +1136,9 @@ mod tests {
             alice.encrypt(&mut failing, b"m2").map(|_| ()),
             Err(Error::Rng)
         );
-        assert!(*before == *alice.ratchet_json()?);
+        // Not `assert_eq!`: a failure would print the ratchet's secrets.
+        let unchanged = *before == *alice.ratchet_json()?;
+        assert!(unchanged);
         let m2 = alice.encrypt(&mut p.arng, b"m2")?;
         let mut bob = p.bob.accept(&m1)?.session;
         assert_eq!(bob.decrypt(&m2)?.expose_secret(), b"m2");

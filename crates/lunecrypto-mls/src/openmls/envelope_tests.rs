@@ -934,7 +934,7 @@ fn a_key_package_moves_between_stores_by_type() -> TestResult {
             .count())
     };
     assert_eq!(count(client, Table::KeyPackage)?, 2);
-    // openmls 0.9.2 keeps the leaf's private encryption key inside the bundle; no separate
+    // openmls 0.10.0 keeps the leaf's private encryption key inside the bundle; no separate
     // encryption key pair is written for a key package.
     assert_eq!(count(client, Table::EncryptionKeyPair)?, 0);
 
@@ -949,7 +949,9 @@ fn a_key_package_moves_between_stores_by_type() -> TestResult {
             .map_err(e("read"))?;
     let copied = copied.ok_or("not copied")?;
     assert_eq!(copied.key_package(), first.key_package());
-    assert!(copied.init_private_key().to_vec() == first.init_private_key().to_vec());
+    // Not `assert_eq!`: a failure would print the private key.
+    let same_key = copied.init_private_key().to_vec() == first.init_private_key().to_vec();
+    assert!(same_key);
     assert_eq!(count(&group_store, Table::KeyPackage)?, 1);
     // The client is unchanged until its commit point.
     assert_eq!(count(client, Table::KeyPackage)?, 2);

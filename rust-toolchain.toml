@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.92.0"
+channel = "1.99.1"
 components = ["rustfmt", "clippy"]
 # wasm32: the no_std claim (gate); the two mobile targets: `cargo check` of the C ABI crate (D66).
 targets = ["wasm32-unknown-unknown", "aarch64-apple-ios", "aarch64-linux-android"]
