@@ -331,6 +331,7 @@ function rtSealed(lc) {
 
 function rtSign(lc, { gen, verifying, sign, verify, sigLen, maxSigLen = sigLen }) {
   return (c) => {
+    if (c.expect !== 'OK') throw fail(c, `a round trip expects OK, not ${c.expect}`);
     want(c, 1);
     const msg = bytesArg(c, 0);
     withKeys((own) => {

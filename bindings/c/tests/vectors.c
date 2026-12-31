@@ -1017,6 +1017,9 @@ done:
         size_t sig_len = sizeof sig, msg_len;                                               \
         uint8_t *msg, *other;                                                               \
         int rc = 1;                                                                         \
+        if (strcmp(c->expect, "OK") != 0) {                                                 \
+            return fail(c, "a round trip expects OK, not %s", c->expect);                   \
+        }                                                                                   \
         if (want_args(c, 1) || arg_bytes(c, 0, &msg, &msg_len)) {                           \
             return 1;                                                                       \
         }                                                                                   \

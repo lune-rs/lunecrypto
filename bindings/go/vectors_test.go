@@ -791,6 +791,9 @@ func opRtSealed(c *kase) error {
 
 func rtSignOp[SK wiper, VK any](sigLen int, gen func() (SK, error), derive func(SK) VK, sign func(SK, []byte) ([]byte, error), verify func(VK, []byte, []byte) error) opFunc {
 	return func(c *kase) error {
+		if c.expect != "OK" {
+			return c.fail("a round trip expects OK, not %s", c.expect)
+		}
 		if err := c.want(1); err != nil {
 			return err
 		}
