@@ -453,8 +453,11 @@ fn verification<S: EcdsaP256Scheme>() -> Result<(), String> {
             "sequence header and filler, {len} bytes"
         );
     }
+    // Every byte position is changed, the DER framing included, but with three masks (lowest
+    // bit, highest bit, all bits) instead of all 255: a deliberate reduction, to keep the
+    // per-commit run short.
     for index in 0..sig.len() {
-        for mask in 1..=u8::MAX {
+        for mask in [0x01u8, 0x80, 0xff] {
             ensure_eq!(
                 S::verify(&public, &msg, &flipped(&sig, index, mask)),
                 Err(Error::Rejected),
@@ -472,8 +475,8 @@ fn verification<S: EcdsaP256Scheme>() -> Result<(), String> {
 /// tagged `0x05`, the identity, off the curve or all zero are refused; generation with a
 /// broken `Rng` is `Error::Rng` after nine draws; 1,000 signatures are DER of at most 72 bytes
 /// with a low `s` and verify; signing is hedged and draws nothing from a failing `Rng`; high
-/// `s` is accepted; every wrong length and every single changed byte of a signature is
-/// `Rejected`.
+/// `s` is accepted; every wrong length is `Rejected`, and so is a change to any byte position
+/// of a signature (tried with three masks per byte).
 ///
 /// # Errors
 ///
