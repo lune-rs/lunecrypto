@@ -486,11 +486,11 @@ fn signature_key_gen_returns_the_drawn_seed_and_its_public_key() -> TestResult {
 fn clamp(bytes: &[u8]) -> Result<[u8; 32], String> {
     let mut key = <[u8; 32]>::try_from(bytes).map_err(|_| "not 32 bytes".to_string())?;
     if let Some(first) = key.first_mut() {
-        *first &= 248;
+        *first &= 0xf8;
     }
     if let Some(last) = key.last_mut() {
-        *last &= 127;
-        *last |= 64;
+        *last &= 0x7f;
+        *last |= 0x40;
     }
     Ok(key)
 }

@@ -13,7 +13,7 @@ cargo build --workspace --exclude xtask --exclude lunecrypto-testkit --exclude l
 # the way the workspace build above does: the default feature set must keep building for wasm32 (M5, P6).
 cargo build -p lunecrypto --target wasm32-unknown-unknown
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo +1.91.0 check --workspace                          # MSRV (D8, D36), proven not assumed
+cargo +1.94.0 check --workspace                          # MSRV (D143, D36), proven not assumed
 cargo deny check                                         # advisories, bans, licenses, sources (D35)
 scripts/check-boundaries.sh                              # vendor and dependency boundaries (D33); a missing script fails the gate
 cargo xtask doc-contract                                 # rustdoc contract of core, backend and facade (D34)

@@ -1035,11 +1035,11 @@ mod tests {
     fn clamped(bytes: &[u8]) -> Vec<u8> {
         let mut out = bytes.to_vec();
         if let Some(first) = out.first_mut() {
-            *first &= 248;
+            *first &= 0xf8;
         }
         if let Some(last) = out.last_mut() {
-            *last &= 127;
-            *last |= 64;
+            *last &= 0x7f;
+            *last |= 0x40;
         }
         out
     }

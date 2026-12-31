@@ -77,8 +77,8 @@ lunecrypto = { path = "../lunecrypto/crates/lunecrypto", features = ["session", 
 ```
 
 Then `cargo build` in `work/myapp`. Import only from `lunecrypto` (`use lunecrypto::aead;`). The
-checkout builds with Rust 1.91 or later (the minimum supported version; the repository itself is
-built with 1.92.0 through `rust-toolchain.toml`, which does not apply to your project).
+checkout builds with Rust 1.94 or later (the minimum supported version; the repository itself is
+built with 1.99.1 through `rust-toolchain.toml`, which does not apply to your project).
 
 - **Keep the checkout beside your project, not inside it.** If it lies inside your project
   directory (say `myapp/lunecrypto`, with `path = "lunecrypto/crates/lunecrypto"`), do not add a

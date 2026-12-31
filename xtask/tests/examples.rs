@@ -117,7 +117,7 @@ fn the_pinned_toolchain_is_read_from_the_channel() -> TestResult {
     assert!(pinned_toolchain("[toolchain]\n").is_err());
     assert_eq!(
         pinned_toolchain(&repo_file("rust-toolchain.toml")?)?,
-        "1.92.0"
+        "1.99.1"
     );
     Ok(())
 }

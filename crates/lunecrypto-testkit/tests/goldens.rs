@@ -367,7 +367,7 @@ fn libsodium_verified_the_goldens_and_the_library_accepts_libsodium() -> TestRes
         verified, goldens,
         "libsodium verified different strings than the goldens file holds"
     );
-    assert!(!goldens.is_empty());
+    assert_ne!(goldens.len(), 0);
     // 4 passwords at 32 bytes, and the ascii password at 16 and 48.
     assert_eq!(reference.cases.len(), 6);
     for case in &reference.cases {
@@ -723,7 +723,7 @@ fn go_verified_exactly_the_goldens() -> TestResult {
         verified, goldens,
         "Go verified different boxes than the goldens file holds"
     );
-    assert!(!goldens.is_empty());
+    assert_ne!(goldens.len(), 0);
 
     let (_, kex_file) = load_kex()?;
     let verified: Vec<_> = reference
@@ -740,7 +740,7 @@ fn go_verified_exactly_the_goldens() -> TestResult {
         verified, goldens,
         "Go verified different kex pairs than the goldens file holds"
     );
-    assert!(!goldens.is_empty());
+    assert_ne!(goldens.len(), 0);
     Ok(())
 }
 
@@ -2101,7 +2101,7 @@ mod pairing_goldens {
         let reference = load_reference(name)?;
         assert_eq!(reference.format, "pairing_v1", "{name}");
         let (_, file) = load()?;
-        assert!(!file.cases.is_empty());
+        assert_ne!(file.cases.len(), 0);
         assert!(
             reference.verified == file.cases,
             "{name} verified different values than the goldens file holds"

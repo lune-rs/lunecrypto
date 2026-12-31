@@ -563,13 +563,14 @@ fn shadowing_modules_and_path_attributes() -> TestResult {
 #[test]
 fn rows_for_absent_crates_are_vacuous_and_present_ones_apply() -> TestResult {
     // Session and mls own vendors in the table but are absent: nothing to report.
-    assert!(
+    assert_eq!(
         violations_of(
             &[package("lunecrypto-core", "")],
             &["lunecrypto-core"],
             &mem(&["lunecrypto-core"])
         )?
-        .is_empty()
+        .len(),
+        0
     );
     // When mls appears, its own module tree may name openmls (and a module may carry the
     // name), and naming it elsewhere is a violation.
@@ -1203,7 +1204,7 @@ fn an_implied_feature_needs_every_enabler_to_be_a_fine_feature() -> TestResult {
     let check = |tree: &str| check_features(&table, "openmls", tree);
     // `getrandom` enabled only by the allowed `js`: nothing to report.
     let implied = "openmls v0.9.2\n├── openmls feature \"getrandom\"\n│   └── openmls feature \"js\"\n│       └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n└── openmls feature \"js\" (*)\n";
-    assert!(check(implied)?.is_empty());
+    assert_eq!(check(implied)?.len(), 0);
     // The same feature also enabled by a workspace crate of its own: not implied.
     let direct = "openmls v0.9.2\n├── openmls feature \"getrandom\"\n│   ├── lunecrypto v0.0.0 (/fixture/crates/lunecrypto)\n│   └── openmls feature \"js\"\n│       └── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n└── openmls feature \"js\" (*)\n";
     let found = not_allowed(&check(direct)?)?;
@@ -1215,7 +1216,7 @@ fn an_implied_feature_needs_every_enabler_to_be_a_fine_feature() -> TestResult {
     // A registry crate enabling an allowed feature has no owner to check; a workspace
     // crate that is not the owner does.
     let by_registry = "openmls v0.9.2\n├── openmls feature \"js\"\n│   ├── lunecrypto-mls v0.0.0 (/fixture/crates/lunecrypto-mls)\n│   └── some-dependency v1.0.0\n";
-    assert!(check(by_registry)?.is_empty());
+    assert_eq!(check(by_registry)?.len(), 0);
     let by_other = "openmls v0.9.2\n└── openmls feature \"js\"\n    └── lunecrypto-ffi v0.0.0 (/fixture/crates/lunecrypto-ffi)\n";
     expect_one(
         &check(by_other)?,
@@ -1310,6 +1311,7 @@ fn every_denied_crate_is_found_wherever_it_sits_in_the_graph() -> TestResult {
         package("openmls_traits", ""),
         package("hpke", ""),
     ];
-    assert!(violations_of(&packages, &["lunecrypto-core"], &mem(&["lunecrypto-core"]))?.is_empty());
+    let found = violations_of(&packages, &["lunecrypto-core"], &mem(&["lunecrypto-core"]))?;
+    assert_eq!(found.len(), 0);
     Ok(())
 }

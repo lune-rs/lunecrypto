@@ -3653,7 +3653,7 @@ mod session_abi {
     fn account_state(a: *const lc_session_account_t) -> Vec<u8> {
         let key = store_key();
         let state = inner(&export_with(a, &key, lc_session_account_export), &key);
-        assert!(!state.is_empty());
+        assert_ne!(state.len(), 0);
         state
     }
 
@@ -5296,7 +5296,7 @@ mod mls_abi {
         assert_eq!(code(unsafe { lc_mls_group_confirm_commit(gb) }), 0);
         let (s, kind) = process(ga, &update[0]);
         assert_eq!((s, kind), (0, LC_MLS_PROCESSED_COMMIT));
-        assert!(group_outputs(ga).is_empty());
+        assert_eq!(group_outputs(ga).len(), 0);
         // SAFETY: `ga` is a live handle; a plain key update needs no fingerprint (NULL, 0).
         assert_eq!(code(unsafe { lc_mls_group_merge_staged(ga, null(), 0) }), 0);
         assert_eq!(authenticator(ga), authenticator(gb));
@@ -5546,7 +5546,7 @@ mod mls_abi {
         // secret-tree entries), so equality above means something.
         let (s, fresh) = import_group(&envelope);
         assert_eq!(s, 0);
-        assert!(!group_snapshot(gb).is_empty());
+        assert_ne!(group_snapshot(gb).len(), 0);
         assert_ne!(group_snapshot(fresh), group_snapshot(gb));
         free_all(&[alice, bob, carol], &[ga, gb, twin, fresh]);
     }
