@@ -17,9 +17,11 @@
 # a Welcome whose HPKE `info` is over 65536 bytes, in both roles, for suite 0x0003 (D142).
 #
 # Pass rule: the shim's passing tests are exactly the baseline's minus the copies for the
-# P256 suite 0x0002 (which lunecrypto does not support), with 0 failures, both supported
-# suites counted above 0, the one patched KAT's vector count equal to the JSON's, one
-# `openmls_traits`, the lock aligned with the workspace's, and interop green.
+# two suites of the stock provider that lunecrypto does not support, P256 (0x0002) and
+# P384 (0x0007), each excluded by its full name and each with tests in the baseline, with
+# 0 failures, both supported suites counted above 0, the one patched KAT's vector count
+# equal to the JSON's, one `openmls_traits`, the lock aligned with the workspace's, and
+# interop green.
 #
 # Exit: 0 pass; 1 a lunecrypto failure (or a broken harness); 2 the baseline itself has
 # failing tests (upstream-red: report to the user, never skip).
@@ -37,14 +39,16 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --workspace) workspace="$(cd "${2:?--workspace needs a directory}" && pwd)"; shift 2 ;;
     --cache) cache="${2:?--cache needs a directory}"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) echo "mls-upstream: unknown argument $1" >&2; exit 1 ;;
   esac
 done
 
 TAG=openmls-v0.10.0
 TAG_SHA=b6ba93c45caede1161d2397e1d346b819ba53d1c
-P256=DHKEMP256_AES128GCM_SHA256_P256
+# The stock provider's suites that lunecrypto does not offer: the only names left out.
+P256=MLS_128_DHKEMP256_AES128GCM_SHA256_P256
+P384=MLS_256_DHKEMP384_AES256GCM_SHA384_P384
 SUITE1=DHKEMX25519_AES128GCM_SHA256_Ed25519
 SUITE3=DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519
 
@@ -248,10 +252,10 @@ interop_rc=0
 traits_nodes "$interop" > "$logs/traits-interop.txt"
 
 rc=0
-python3 - "$logs" "$expected_kat" "$kat_rc" "$interop_rc" "$P256" "$SUITE1" "$SUITE3" <<'PY' || rc=$?
+python3 - "$logs" "$expected_kat" "$kat_rc" "$interop_rc" "$P256" "$P384" "$SUITE1" "$SUITE3" <<'PY' || rc=$?
 import collections, re, sys
 
-logs, expected_kat, kat_rc, interop_rc, p256, suite1, suite3 = sys.argv[1:8]
+logs, expected_kat, kat_rc, interop_rc, p256, p384, suite1, suite3 = sys.argv[1:9]
 expected_kat, kat_rc, interop_rc = int(expected_kat), int(kat_rc), int(interop_rc)
 problems, upstream_red = [], []
 
@@ -296,7 +300,24 @@ def parse(name):
 base = parse("baseline")
 shim = parse("shim")
 B, S = base["ok"], shim["ok"]
-P = collections.Counter({n: c for n, c in B.items() if p256 in n})
+
+def names_suite(name, suite):
+    """Whether a test name carries this full suite name, not merely a longer one that begins with it."""
+    return re.search(re.escape(suite) + r'(?![A-Za-z0-9_])', name) is not None
+
+excluded = (p256, p384)
+
+def is_excluded(name):
+    return any(names_suite(name, suite) for suite in excluded)
+
+# A suite that the baseline no longer tests must not stay on the list.
+in_baseline = {}
+for suite in excluded:
+    in_baseline[suite] = sum(c for status in base.values() for n, c in status.items() if names_suite(n, suite))
+    if in_baseline[suite] == 0:
+        problems.append("stale exclusion: %s has 0 tests in the baseline" % suite)
+
+P = collections.Counter({n: c for n, c in B.items() if is_excluded(n)})
 expected_ok = B - P
 missing, extra = expected_ok - S, S - expected_ok
 if missing:
@@ -305,11 +326,12 @@ if extra:
     problems.append("ok in the shim, not in the baseline (%d): %s" % (sum(extra.values()), sorted(extra)[:40]))
 if shim["FAILED"]:
     problems.append("shim failures (%d): %s" % (sum(shim["FAILED"].values()), sorted(shim["FAILED"])[:40]))
-ign_expected = collections.Counter({n: c for n, c in base["ignored"].items() if p256 not in n})
+ign_expected = collections.Counter({n: c for n, c in base["ignored"].items() if not is_excluded(n)})
 if shim["ignored"] != ign_expected:
-    problems.append("ignored sets differ: shim %s, baseline minus P256 %s" % (sorted(shim["ignored"]), sorted(ign_expected)))
-if any(p256 in n for n in list(S) + list(shim["FAILED"]) + list(shim["ignored"])):
-    problems.append("a P256 test ran in the shim")
+    problems.append("ignored sets differ: shim %s, baseline minus P256 and P384 %s" % (sorted(shim["ignored"]), sorted(ign_expected)))
+ran_excluded = sorted(n for n in list(S) + list(shim["FAILED"]) + list(shim["ignored"]) if is_excluded(n))
+if ran_excluded:
+    problems.append("an excluded suite's test ran in the shim (%d): %s" % (len(ran_excluded), ran_excluded[:40]))
 upstream_red = sorted(base["FAILED"])
 
 count = lambda c, marker: sum(v for n, v in c.items() if marker in n)
@@ -343,8 +365,9 @@ if len(traits) != 1:
 
 print("mls-upstream: baseline %d ok, %d failed, %d ignored" % (sum(B.values()), sum(base["FAILED"].values()), sum(base["ignored"].values())))
 print("mls-upstream: shim     %d ok, %d failed, %d ignored" % (sum(S.values()), sum(shim["FAILED"].values()), sum(shim["ignored"].values())))
-print("mls-upstream: |P| (baseline ok, P256 suite 0x0002) = %d" % sum(P.values()))
-print("mls-upstream: per suite in the shim: 0x0001 %d ok, 0x0003 %d ok, 0x0002 %d" % (s1, s3, count(S, p256)))
+print("mls-upstream: |P| (baseline ok, excluded suites 0x0002 and 0x0007) = %d" % sum(P.values()))
+print("mls-upstream: excluded tests in the baseline: %s" % ", ".join("%s %d" % (s, in_baseline[s]) for s in excluded))
+print("mls-upstream: per suite in the shim: 0x0001 %d ok, 0x0003 %d ok, excluded %d" % (s1, s3, len(ran_excluded)))
 print("mls-upstream: kat_encryption vectors ran %s, expected %d" % (ran, expected_kat))
 for pair in pairs:
     print("mls-upstream: interop " + pair)

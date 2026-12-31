@@ -532,18 +532,19 @@ and is not shown to cover this version or this glue. What it gives and what it d
   filter and counts the vectors that ran. One group test compares the whole store through a public
   map that only openmls's own store has, so `scripts/mls-upstream/mls_group.patch` compares
   lunecrypto's store with a method that exists only under the harness feature; what the test
-  asserts is the same. The P256 copies of each test (suite `0x0002`, which lunecrypto does
-  not support) are excluded by name; there is no other skip list. The shim passes when its passing
-  set is the baseline's minus the P256 names, exactly, with at least one test run for each of
-  `0x0001` and `0x0003`, the encryption KAT's count equal to the number of `0x0001` and `0x0003`
-  vectors in the file, one `openmls_traits` in the tree, the harness lock aligned with the
-  repository's `Cargo.lock`, and the two-provider interop passing in both roles, including, for
-  suite `0x0003`, a Welcome whose HPKE `info` is over 65536 bytes (D142). A test that
-  fails against the stock provider too is reported as upstream-red, never skipped. At the first
-  run (M6 step 0) the baseline passed 912 tests and the shim 641, the 274 absent names all being
-  P256. The latest result is the log of the `mls-upstream` job in CI and is recorded for each
-  milestone when its final tip is run; a change to openmls, the provider or the primitives
-  re-runs it.
+  asserts is the same. The stock provider has two suites that lunecrypto does not support, P256
+  (`0x0002`) and P384 (`0x0007`). Their copies of each test are excluded by the full suite name,
+  and the run fails if the baseline has no test of an excluded suite; there is no other skip
+  list. The shim passes when its passing set is the baseline's minus those names, exactly, with
+  at least one test run for each of `0x0001` and `0x0003`, the encryption KAT's count equal to
+  the number of `0x0001` and `0x0003` vectors in the file, one `openmls_traits` in the tree, the
+  harness lock aligned with the repository's `Cargo.lock`, and the two-provider interop passing
+  in both roles, including, for suite `0x0003`, a Welcome whose HPKE `info` is over 65536 bytes
+  (D142). A test that fails against the stock provider too is reported as upstream-red, never
+  skipped. At the first run (M6 step 0) the baseline passed 912 tests and the shim 641, the 274
+  absent names all being P256. The latest result is the log of the `mls-upstream` job in CI and
+  is recorded for each milestone when its final tip is run; a change to openmls, the provider or
+  the primitives re-runs it.
 - **The vendored vectors and their licence (decision D99).** `crypto-basics.json`, the one MLS
   test-vector file the offline gate reads, is vendored under
   `crates/lunecrypto-testkit/vectors/mlswg/` from openmls v0.9.2 (commit
