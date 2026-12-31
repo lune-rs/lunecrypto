@@ -6,6 +6,9 @@
 //! encoding (`R ‖ S`) and keys the standard 32-byte encodings, so they interoperate with
 //! any Ed25519 implementation that signs with the empty context.
 //!
+//! NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027.
+//! ML-DSA ([`sign`](crate::sign)) is the replacement: use it for anything new.
+//!
 //! # When to use
 //!
 //! When size matters (tokens, QR codes, constrained links), when a verifier you do not

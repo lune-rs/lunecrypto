@@ -25,7 +25,8 @@
 //!
 //! - **It is not post-quantum.** Both suites use X25519 and Ed25519. A recording of the
 //!   traffic can be read by a later quantum computer, and a quantum adversary can forge
-//!   signatures. For two parties who need post-quantum confidentiality use `session` (PQXDH
+//!   signatures. On 2026-12-30 NIST deprecated Ed25519 and all other elliptic curves smaller
+//!   than 384 bits, so both suites are affected. For two parties who need post-quantum confidentiality use `session` (PQXDH
 //!   with ML-KEM-1024); no MLS cipher suite with a post-quantum key exchange has an assigned
 //!   code point yet, so none ships here.
 //! - **It is unaudited glue over a library with a reported audit.** The provider that connects

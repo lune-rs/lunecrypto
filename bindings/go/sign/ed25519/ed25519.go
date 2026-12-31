@@ -1,6 +1,8 @@
 // Package ed25519 is digital signatures with Ed25519 (RFC 8032): small keys and signatures (32 and 64
 // bytes) and an audited classical implementation. Verification is strict. Ed25519 is not
-// post-quantum: when the signature must resist a quantum computer use package sign.
+// post-quantum: when the signature must resist a quantum computer use package sign. NIST deprecated
+// Ed25519 on 2026-12-30 and disallows new signatures with it after 2027: use package sign (ML-DSA)
+// for anything new.
 package ed25519
 
 import (
