@@ -209,10 +209,10 @@ it, as in Rust.
 Typed keys are the binding's form of hard rule 7: in Go and TypeScript a 32-byte AEAD key and an
 HMAC key are different types, so one cannot be passed for the other, and in C every fixed-size
 key, digest, tag and shared secret is its own struct type. **The one exception is the C HMAC
-key**: its length is chosen by the caller (any length of at least one byte), so
-`lc_mac_generate_key`, `lc_mac_compute` and `lc_mac_verify` take it as a byte input
-`(key, key_len)` and the C compiler does not stop you from passing an AEAD key's `bytes` as a MAC
-key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
+keys**: their length is chosen by the caller (any length of at least one byte), so the
+`lc_mac_*` functions (HMAC-SHA-256, `lc_mac_hmac_sha512_*` and `lc_mac_legacy_hmac_sha1_*`
+included) take a key as a byte input `(key, key_len)` and the C compiler does not stop you from
+passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
