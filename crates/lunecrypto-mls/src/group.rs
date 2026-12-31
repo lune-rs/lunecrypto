@@ -460,14 +460,18 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Group<P, E> {
     /// Commits adding the members of `key_packages`. The commit is pending: send its bytes,
     /// then [`Self::confirm_commit`] or [`Self::discard_commit`].
     ///
+    /// The work grows with the number of new members times the size of the group, because
+    /// the encryption for each new member hashes the group information, ratchet tree
+    /// included: adding 999 members at once hashes about 180 MB with identities of 10 bytes
+    /// and about 1.2 GB with identities of 1024 bytes.
+    ///
     /// # Errors
     ///
     /// [`Error::InvalidParameter`] if `key_packages` is empty, a key package is in another
     /// suite, has expired or is already a member's, if a commit is pending or staged, if the
-    /// group is inactive, or if the Welcome would exceed the HPKE `info` bound: with the
-    /// ratchet tree inside the Welcome (D90), about 350 members (D57; measured: 361 with
-    /// identities of 8 to 10 bytes; longer identities lower it). [`Error::Rng`] if `rng`
-    /// fails. The group is unchanged on every error.
+    /// group is inactive, or if the members of the group plus the new ones would be more than
+    /// 1000 (D142; receiving a larger group is not refused for its member count).
+    /// [`Error::Rng`] if `rng` fails. The group is unchanged on every error.
     ///
     /// # Security
     ///

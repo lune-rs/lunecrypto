@@ -725,6 +725,7 @@ lunecrypto_core::hpke_suite::HpkeSuite::open fn open(sk: &Self::DecapsulationKey
 lunecrypto_core::hpke_suite::HpkeSuite::seal fn seal(pk: &Self::EncapsulationKey, info: &[u8], aad: &[u8], plaintext: &[u8], rng: &mut dyn Rng) -> Result<(Vec<u8>, Vec<u8>), Error> // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto_core::hpke_suite::MAX_IKM_LEN const: usize
 lunecrypto_core::hpke_suite::MAX_INFO_LEN const: usize
+lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN const: usize
 lunecrypto_core::hpke_suite::SealedBoxSuite required {const SUITE}
 lunecrypto_core::hpke_suite::SealedBoxSuite trait: HpkeSuite
 lunecrypto_core::hpke_suite::SealedBoxSuite::SUITE const: SuiteId

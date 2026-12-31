@@ -8,7 +8,7 @@ use lunecrypto_backend_rustcrypto::{
     DhKemX25519HkdfSha256Aes128Gcm, DhKemX25519HkdfSha256ChaCha20Poly1305,
 };
 use lunecrypto_core::Error;
-use lunecrypto_core::hpke_suite::{DeriveKeyPair, HpkeSuite, MAX_IKM_LEN, MAX_INFO_LEN};
+use lunecrypto_core::hpke_suite::{DeriveKeyPair, HpkeSuite, MAX_IKM_LEN, MAX_MLS_INFO_LEN};
 use lunecrypto_core::kex::{X25519PublicKey, X25519SecretKey};
 use lunecrypto_testkit::hpke_vectors::{HpkeVector, hpke_vectors, select};
 use lunecrypto_testkit::rng::{CountingRng, FailingRng, FixedRng};
@@ -160,7 +160,7 @@ fn spi_rules<S: Dhkem>() -> TestResult {
     }
 
     // An info over the limit is InvalidParameter before any draw; the limit itself works.
-    let long = vec![0u8; MAX_INFO_LEN + 1];
+    let long = vec![0u8; MAX_MLS_INFO_LEN + 1];
     let mut rng = CountingRng::new(FixedRng::new([6u8; 32]));
     for result in [
         S::seal(&pk, &long, b"", b"m", &mut rng).map(|_| ()),
@@ -175,10 +175,19 @@ fn spi_rules<S: Dhkem>() -> TestResult {
     if rng.delivered() != 0 {
         return Err("a draw happened for a long info".into());
     }
-    let exact = vec![7u8; MAX_INFO_LEN];
+    // 16 MiB works, sealing, opening and exporting both ways.
+    let exact = vec![7u8; MAX_MLS_INFO_LEN];
     let (e2, c2) = S::seal(&pk, &exact, b"", b"m", &mut FixedRng::new([8u8; 32]))
         .map_err(|e| e.to_string())?;
-    S::open(&sk, &e2, &exact, b"", &c2).map_err(|e| e.to_string())?;
+    let back = S::open(&sk, &e2, &exact, b"", &c2).map_err(|e| e.to_string())?;
+    if back.expose_secret() != b"m" {
+        return Err("a 16 MiB info did not round trip".into());
+    }
+    let (e3, s3) = S::export_sender(&pk, &exact, b"c", &mut FixedRng::new([9u8; 32]))
+        .map_err(|e| e.to_string())?;
+    if S::export_receiver(&sk, &e3, &exact, b"c").map_err(|e| e.to_string())? != s3 {
+        return Err("a 16 MiB info did not export".into());
+    }
 
     // DeriveKeyPair: deterministic, any length up to the limit, InvalidParameter above.
     if S::derive_key_pair(&[1u8; 32]).map_err(|e| e.to_string())? != sk {

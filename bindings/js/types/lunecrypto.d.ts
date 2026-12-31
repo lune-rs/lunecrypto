@@ -775,7 +775,7 @@ export class MlsGroup {
      * not the one given; `InvalidParameter` (code 3) if the two arrays differ in length or are
      * empty, an element is not a `Uint8Array`, a key package is in another suite, has expired
      * or is already a member's, a commit is pending or staged, the group is inactive, or the
-     * Welcome would exceed the HPKE `info` bound (about 350 members); `Rng` (code 2) if the
+     * group's members plus the new ones would be more than 1000; `Rng` (code 2) if the
      * randomness source failed.
      */
     add(packages: Uint8Array[], fingerprints: Uint8Array[]): MlsOutgoing;

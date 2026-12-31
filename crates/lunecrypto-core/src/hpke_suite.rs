@@ -41,11 +41,15 @@ use crate::kex::X25519SecretKey;
 use crate::wire::SuiteId;
 use crate::{Error, PublicKeyBytes, Rng, Secret, SecretVec};
 
-/// The longest HPKE `info` an [`HpkeSuite`] accepts, in bytes.
+/// The longest HPKE `info` the sealed box suite (X-Wing) accepts, and the longest `info`
+/// and `psk_id` together that the PSK suite accepts, in bytes.
 ///
-/// RFC 9180 bounds the key-schedule inputs to 2^16 bytes including their labels; an
-/// implementation refuses a longer `info` with [`Error::InvalidParameter`] before any
-/// vendor call (D57).
+/// Each [`HpkeSuite`] states its own bound and refuses a longer `info` with
+/// [`Error::InvalidParameter`] before any vendor call; the DHKEM(X25519) suites MLS uses
+/// accept [`MAX_MLS_INFO_LEN`]. RFC 9180 does not set this number: with HKDF-SHA256 it
+/// allows `info` of up to 2^61 - 91 bytes (§7.2.1). The `hpke` crate has a 65535-byte
+/// limit only on its SHAKE (one-stage) key derivation, which lunecrypto does not use. This
+/// bound stays because formats that are already published depend on it (D57, D142).
 ///
 /// # Examples
 ///
@@ -56,13 +60,31 @@ use crate::{Error, PublicKeyBytes, Rng, Secret, SecretVec};
 /// ```
 pub const MAX_INFO_LEN: usize = 65530;
 
+/// The longest HPKE `info` the two DHKEM(X25519) suites of the MLS provider accept, in
+/// bytes: 16 MiB, the same as the largest Welcome lunecrypto parses.
+///
+/// MLS puts the whole encrypted group information, ratchet tree included, into `info`
+/// when it encrypts a Welcome (RFC 9420 §12.4.3.1), so this bound limits how large a
+/// group can be. A longer `info` is [`Error::InvalidParameter`] before any other work.
+///
+/// # Examples
+///
+/// ```
+/// use lunecrypto_core::hpke_suite::{MAX_INFO_LEN, MAX_MLS_INFO_LEN};
+///
+/// assert_eq!(MAX_MLS_INFO_LEN, 16 * 1024 * 1024);
+/// assert!(MAX_MLS_INFO_LEN > MAX_INFO_LEN);
+/// ```
+pub const MAX_MLS_INFO_LEN: usize = 16 << 20;
+
 /// One RFC 9180 HPKE suite implemented by a backend (SPI): base mode, single-shot.
 /// Associated functions only: a backend holds no state.
 ///
 /// Error rules (D57), binding on every implementation:
 ///
-/// - Every function refuses `info` longer than [`MAX_INFO_LEN`] with
-///   [`Error::InvalidParameter`], before any other work.
+/// - Each suite states its own bound on `info`: [`MAX_INFO_LEN`] for the sealed box suite,
+///   [`MAX_MLS_INFO_LEN`] for the DHKEM(X25519) suites. Every function refuses a longer
+///   `info` with [`Error::InvalidParameter`], before any other work.
 /// - [`seal`](Self::seal) and [`export_sender`](Self::export_sender): an encapsulation key
 ///   that fails the algorithm's decoding checks (the ML-KEM check) is [`Error::Rejected`],
 ///   before any randomness is drawn; a failed `Rng` is [`Error::Rng`], whatever error it
@@ -132,7 +154,7 @@ pub trait HpkeSuite {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidParameter`] if `info` is longer than [`MAX_INFO_LEN`].
+    /// - [`Error::InvalidParameter`] if `info` is longer than the suite's bound.
     /// - [`Error::Rejected`] if `pk` fails the KEM's checks; nothing is drawn then.
     /// - [`Error::Rng`] if `rng` failed.
     ///
@@ -168,7 +190,7 @@ pub trait HpkeSuite {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidParameter`] if `info` is longer than [`MAX_INFO_LEN`];
+    /// [`Error::InvalidParameter`] if `info` is longer than the suite's bound;
     /// [`Error::Rejected`] for every other failure, never saying which check failed.
     ///
     /// # Security
@@ -202,7 +224,7 @@ pub trait HpkeSuite {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidParameter`] if `info` is longer than [`MAX_INFO_LEN`].
+    /// - [`Error::InvalidParameter`] if `info` is longer than the suite's bound.
     /// - [`Error::Rejected`] if `pk` fails the KEM's checks; nothing is drawn then.
     /// - [`Error::Rng`] if `rng` failed.
     ///
@@ -236,7 +258,7 @@ pub trait HpkeSuite {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidParameter`] if `info` is longer than [`MAX_INFO_LEN`];
+    /// [`Error::InvalidParameter`] if `info` is longer than the suite's bound;
     /// [`Error::Rejected`] if `enc` is not [`ENC_LEN`](Self::ENC_LEN) bytes. A modified
     /// `enc` of the right length gives a different secret, not an error.
     ///

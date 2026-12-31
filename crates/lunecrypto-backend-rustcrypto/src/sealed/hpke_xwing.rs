@@ -49,7 +49,7 @@ use hpke::{
 };
 use lunecrypto_core::hpke_psk::{PskExporter, PskHpkeSuite};
 use lunecrypto_core::hpke_suite::{
-    DeriveKeyPair, HpkeSuite, MAX_IKM_LEN, MAX_INFO_LEN, SealedBoxSuite,
+    DeriveKeyPair, HpkeSuite, MAX_IKM_LEN, MAX_INFO_LEN, MAX_MLS_INFO_LEN, SealedBoxSuite,
 };
 use lunecrypto_core::kem::{
     Kem as CoreKem, MlKem1024DecapsulationKey, MlKem1024EncapsulationKey, XWingDecapsulationKey,
@@ -127,10 +127,18 @@ type ReceiverCtx<A, K> = AeadCtxR<A, VendorKdf, K>;
 #[derive(Debug, Clone, Copy)]
 pub struct XWingHkdfSha256ChaCha20Poly1305;
 
-/// Refuses an `info` the vendor would panic on (D57); the vendor limit is 2^16 including
-/// its own 5 bytes of framing.
+/// The sealed box suite's bound on `info` (D57).
 fn check_info(info: &[u8]) -> Result<(), Error> {
     if info.len() > MAX_INFO_LEN {
+        return Err(Error::InvalidParameter);
+    }
+    Ok(())
+}
+
+/// The DHKEM suites' bound on `info` (D142): HKDF-SHA256 takes any length, and MLS puts
+/// the whole encrypted group information there.
+fn check_mls_info(info: &[u8]) -> Result<(), Error> {
+    if info.len() > MAX_MLS_INFO_LEN {
         return Err(Error::InvalidParameter);
     }
     Ok(())
@@ -411,7 +419,7 @@ fn dh_seal<A: VendorAeadTrait>(
     plaintext: &[u8],
     rng: &mut dyn Rng,
 ) -> Result<(Vec<u8>, Vec<u8>), Error> {
-    check_info(info)?;
+    check_mls_info(info)?;
     let pk = dh_public(pk)?;
     let mut generator = seeded(rng)?;
     seal_inner::<A, VendorDhKem, _>(&pk, info, aad, plaintext, &mut generator)
@@ -425,7 +433,7 @@ fn dh_open<A: VendorAeadTrait>(
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<SecretVec, Error> {
-    check_info(info)?;
+    check_mls_info(info)?;
     let enc = dh_enc(enc)?;
     let sk = dh_private(sk)?;
     open_inner::<A, VendorDhKem>(&sk, &enc, info, aad, ciphertext)
@@ -438,7 +446,7 @@ fn dh_export_sender<A: VendorAeadTrait>(
     context: &[u8],
     rng: &mut dyn Rng,
 ) -> Result<(Vec<u8>, Secret<32>), Error> {
-    check_info(info)?;
+    check_mls_info(info)?;
     let pk = dh_public(pk)?;
     let mut generator = seeded(rng)?;
     export_sender_inner::<A, VendorDhKem, _>(&pk, info, context, &mut generator)
@@ -451,7 +459,7 @@ fn dh_export_receiver<A: VendorAeadTrait>(
     info: &[u8],
     context: &[u8],
 ) -> Result<Secret<32>, Error> {
-    check_info(info)?;
+    check_mls_info(info)?;
     let enc = dh_enc(enc)?;
     let sk = dh_private(sk)?;
     export_receiver_inner::<A, VendorDhKem>(&sk, &enc, info, context)
@@ -479,8 +487,9 @@ fn dh_derive_key_pair(ikm: &[u8]) -> Result<X25519SecretKey, Error> {
 /// types. `seal` and `export_sender` draw 32 bytes from the `Rng` before any vendor call
 /// (a failed `Rng` is [`Error::Rng`]); a low-order public key is [`Error::Rejected`] after
 /// the draw (RFC 9180's all-zero check needs the encapsulation); every `open` failure is
-/// [`Error::Rejected`]; an `info` longer than [`MAX_INFO_LEN`] is
-/// [`Error::InvalidParameter`] before any other work.
+/// [`Error::Rejected`]; an `info` longer than [`MAX_MLS_INFO_LEN`] (not the sealed box
+/// suite's shorter [`MAX_INFO_LEN`]: MLS puts the encrypted group information there, D142)
+/// is [`Error::InvalidParameter`] before any other work.
 ///
 /// # Security
 ///
@@ -647,8 +656,8 @@ impl DeriveKeyPair for DhKemX25519HkdfSha256Aes128Gcm {
     }
 }
 
-/// Refuses, before any other work, an empty `psk_id` and an `info` and `psk_id` the vendor
-/// would panic on (the same 2^16 bound as `check_info`, over their sum).
+/// Refuses, before any other work, an empty `psk_id`, and an `info` and `psk_id` over the
+/// suite's bound (the same as `check_info`, over their sum).
 fn check_psk_inputs(info: &[u8], psk_id: &[u8]) -> Result<(), Error> {
     let fits = info
         .len()

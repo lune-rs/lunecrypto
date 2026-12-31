@@ -749,8 +749,9 @@ func outgoing(h ffi.GroupHandle) (*Outgoing, error) {
 // It returns lunecrypto.ErrRejected when a key package does not parse or validate or its
 // fingerprint is not the one verified, and lunecrypto.ErrInvalidParameter for no key package, a
 // key package in another suite, expired or already a member's, a commit that is pending or
-// staged, an inactive group, or a Welcome that would exceed the HPKE info bound (about 350
-// members). It returns lunecrypto.ErrRng if the randomness source fails.
+// staged, an inactive group, or if the group's members plus the new ones would be more than
+// 1000. It returns lunecrypto.ErrRng if the randomness source fails. The work grows with the
+// number of new members times the size of the group.
 func (g *Group) Add(keyPackages []TrustedKeyPackage) (*Outgoing, error) {
 	h, err := g.open()
 	if err != nil {

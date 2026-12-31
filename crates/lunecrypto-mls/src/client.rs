@@ -228,9 +228,10 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Client<P, E> {
     ///
     /// [`Error::Rejected`] if the Welcome is over 16 MiB, does not parse, names none of this
     /// client's key packages, does not decrypt or verify, is in an unsupported suite, or
-    /// carries a member without a Basic credential. A Welcome whose group information
-    /// exceeds the HPKE `info` bound (about 350 members with the tree inside, D57) is
-    /// `Rejected` too. [`Error::Rng`] if `rng` fails.
+    /// carries a member without a Basic credential. A Welcome is not refused for the number of
+    /// members: [`Group::add_with_rng`](crate::Group::add_with_rng) stops at 1000, and a larger group from
+    /// another implementation is limited only by the 16 MiB above (D142). [`Error::Rng`] if
+    /// `rng` fails.
     ///
     /// # Examples
     ///

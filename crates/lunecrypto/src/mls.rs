@@ -52,10 +52,13 @@
 //!   accept one commit per epoch and deliver them in order; members whose commit lost call
 //!   [`Group::discard_commit`] and process the winner. Messages of an earlier epoch cannot be
 //!   read once the group has moved on (`max_past_epochs` is 0, for forward secrecy).
-//! - **Groups hold about 350 members.** The Welcome carries the ratchet tree, and the key
-//!   schedule's HPKE `info` input is bounded (measured: 361 members with identities of 8 to 10
-//!   bytes; longer identities lower it). [`Group::add`] refuses a commit whose Welcome would
-//!   exceed it.
+//! - **Groups hold up to 1000 members.** [`Group::add`] refuses a commit that would take the
+//!   group past 1000. Receiving is not limited, so a larger group made elsewhere is not
+//!   refused for its member count, but it is not tested. The Welcome carries the whole
+//!   ratchet tree, and the work of one `add` grows with the number of new members times the
+//!   size of the group. A peer still on lunecrypto 1.0.0 cannot join once the group
+//!   information in the Welcome is over 65530 bytes (about 360 members with identities of 8
+//!   to 10 bytes); 1.0.0 members already in the group stay in it, but cannot add members.
 //! - **No external commits, external proposals or pre-shared keys.** Every commit carries its
 //!   proposals inline, handshake messages are encrypted, and credentials are Basic ones. An
 //!   incoming external commit or proposal is `Rejected`.
@@ -1048,12 +1051,17 @@ impl Group {
     /// the new members through the delivery service, then [`Group::confirm_commit`] (it was
     /// accepted) or [`Group::discard_commit`] (another commit won the epoch).
     ///
+    /// The work grows with the number of new members times the size of the group, because
+    /// the encryption for each new member hashes the group information, ratchet tree
+    /// included: adding 999 members at once hashes about 180 MB with identities of 10 bytes
+    /// and about 1.2 GB with identities of 1024 bytes.
+    ///
     /// # Errors
     ///
     /// - [`Error::InvalidParameter`] if `key_packages` is empty, a key package is in another
     ///   suite, has expired or is already a member's, if a commit is pending or staged, if the
-    ///   group is inactive, or if the Welcome would exceed the HPKE `info` bound (about 350
-    ///   members, see the [module documentation](crate::mls)).
+    ///   group is inactive, or if the members of the group plus the new ones would be more
+    ///   than 1000 (see the [module documentation](crate::mls)).
     /// - [`Error::Rng`] if the operating system's randomness source failed.
     ///
     /// The group is unchanged on every error.

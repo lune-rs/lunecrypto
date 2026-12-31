@@ -38,6 +38,10 @@ use super::storage::{MlsStore, Table};
 use crate::envelope::{MAX_IDENTITY_LEN, MAX_KEY_PACKAGES};
 use crate::trust::{Member, Suite};
 
+/// The most members a group `add` makes (D142): a number that is tested to export and
+/// import again. Only `add` enforces it: refusing a larger group on the receiving side would
+/// split the group.
+const MAX_GROUP_MEMBERS: usize = 1000;
 /// The largest key package `parse_key_package` reads (D89), checked before parsing.
 pub(crate) const MAX_KEY_PACKAGE_LEN: usize = 1 << 20;
 /// The largest Welcome `join` reads (D89), checked before parsing.
@@ -817,7 +821,9 @@ impl GroupCore {
         rng: &mut (dyn Rng + Send),
         key_packages: &[&ValidKeyPackage],
     ) -> Result<OutgoingCore, Error> {
-        if key_packages.is_empty() {
+        let members = self.mls.members().count();
+        if key_packages.is_empty() || members.saturating_add(key_packages.len()) > MAX_GROUP_MEMBERS
+        {
             return Err(Error::InvalidParameter);
         }
         let adds: Vec<KeyPackage> = key_packages.iter().map(|kp| kp.0.clone()).collect();
@@ -1025,7 +1031,7 @@ mod tests {
     //! Welcome `info` bound at the provider seam.
 
     use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls as P};
-    use lunecrypto_core::hpke_suite::MAX_INFO_LEN;
+    use lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN;
     use openmls::prelude::{
         LeafNodeParameters, NewSignerBundle, PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
     };
@@ -1358,8 +1364,8 @@ mod tests {
 
     #[test]
     fn welcome_info_beyond_the_hpke_bound_is_an_error_not_a_panic() -> TestResult {
-        // D57: `info` up to MAX_INFO_LEN works; one byte more is refused when sealing and
-        // when opening (the joiner's side of a too-large Welcome), never a panic.
+        // D142: `info` up to MAX_MLS_INFO_LEN works through the provider; one byte more is
+        // refused when sealing and when opening (the joiner's side), never a panic.
         let config = || {
             HpkeConfig(
                 HpkeKemType::DhKem25519,
@@ -1373,8 +1379,8 @@ mod tests {
             let pair = crypto
                 .derive_hpke_keypair(config(), &[7u8; 32])
                 .map_err(|_| Error::InvalidParameter)?;
-            let at = vec![1u8; MAX_INFO_LEN];
-            let over = vec![1u8; MAX_INFO_LEN + 1];
+            let at = vec![1u8; MAX_MLS_INFO_LEN];
+            let over = vec![1u8; MAX_MLS_INFO_LEN + 1];
             let sealed = crypto
                 .hpke_seal(config(), &pair.public, &at, b"", b"group secrets")
                 .map_err(|_| Error::InvalidParameter)?;

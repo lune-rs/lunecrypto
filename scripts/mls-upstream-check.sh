@@ -13,7 +13,8 @@
 # It runs openmls v0.9.2's own test suite (every KAT included) twice: once as released
 # (the baseline) and once with a generated `openmls_rust_crypto` shim whose provider is
 # `lunecrypto_mls::HarnessProvider<RustCryptoMls>`. Then a two-provider interop crate runs
-# the stock provider against lunecrypto's, in both roles, for suites 0x0001 and 0x0003.
+# the stock provider against lunecrypto's, in both roles, for suites 0x0001 and 0x0003, and
+# a Welcome whose HPKE `info` is over 65536 bytes, in both roles, for suite 0x0003 (D142).
 #
 # Pass rule: the shim's passing tests are exactly the baseline's minus the copies for the
 # P256 suite 0x0002 (which lunecrypto does not support), with 0 failures, both supported
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --workspace) workspace="$(cd "${2:?--workspace needs a directory}" && pwd)"; shift 2 ;;
     --cache) cache="${2:?--cache needs a directory}"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "mls-upstream: unknown argument $1" >&2; exit 1 ;;
   esac
 done
@@ -318,15 +319,19 @@ if kat_rc != 0 or not ran or any(n != expected_kat for n in ran):
 
 interop = open("%s/interop.out" % logs, errors="replace").read()
 # --nocapture interleaves the printed pair lines with libtest's, so names and the verdict
-# are read separately: every expected test started, and libtest counts 4 passed, 0 failed.
+# are read separately: every expected test started, and libtest counts 6 passed, 0 failed.
 pairs = re.findall(r'interop (MLS_\S+ alice=\S+ bob=\S+: .*)$', interop, flags=re.M)
+longs = re.findall(r'interop-long (MLS_\S+ alice=\S+ bob=\S+: encrypted_group_info \d+ bytes, .*)$',
+                   interop, flags=re.M)
 interop_ok = re.findall(r'test (\S+) \.\.\. ', interop)
-if not re.search(r'test result: ok\. 4 passed; 0 failed;', interop):
+if not re.search(r'test result: ok\. 6 passed; 0 failed;', interop):
     interop_ok = []
 want_interop = {"stock_alice_lunecrypto_bob", "lunecrypto_alice_stock_bob", "control_stock_stock",
-                "control_lunecrypto_lunecrypto"}
-if interop_rc != 0 or set(interop_ok) != want_interop or len(pairs) != 8:
-    problems.append("interop: exit %d, ok %s, %d pair lines" % (interop_rc, sorted(interop_ok), len(pairs)))
+                "control_lunecrypto_lunecrypto", "long_welcome_stock_adds_lunecrypto_joins",
+                "long_welcome_lunecrypto_adds_stock_joins"}
+if interop_rc != 0 or set(interop_ok) != want_interop or len(pairs) != 8 or len(longs) != 2:
+    problems.append("interop: exit %d, ok %s, %d pair lines, %d long welcome lines"
+                    % (interop_rc, sorted(interop_ok), len(pairs), len(longs)))
 traits = [l for l in open("%s/traits-interop.txt" % logs).read().splitlines() if l]
 if len(traits) != 1:
     problems.append("interop openmls_traits nodes: %s" % traits)
@@ -338,6 +343,8 @@ print("mls-upstream: per suite in the shim: 0x0001 %d ok, 0x0003 %d ok, 0x0002 %
 print("mls-upstream: kat_encryption vectors ran %s, expected %d" % (ran, expected_kat))
 for pair in pairs:
     print("mls-upstream: interop " + pair)
+for pair in longs:
+    print("mls-upstream: interop long welcome " + pair)
 print("mls-upstream: interop openmls_traits: %s" % traits)
 if problems:
     for p in problems:

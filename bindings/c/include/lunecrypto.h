@@ -2497,7 +2497,7 @@ void lc_mls_group_free(lc_mls_group_t *group);
 // - `LC_ERROR_INVALID_PARAMETER`: `group` is NULL, an array is NULL with a non-zero count,
 //   a length above `PTRDIFF_MAX`, `count` is 0, a key package is in another suite, has
 //   expired or is already a member's, a commit is pending or staged, the group is inactive,
-//   or the Welcome would exceed the HPKE `info` bound (about 350 members).
+//   or the group's members plus the new ones would be more than 1000.
 // - `LC_ERROR_RNG`: the randomness source failed.
 int32_t lc_mls_group_add(lc_mls_group_t *group,
                          const uint8_t *const *key_packages,
