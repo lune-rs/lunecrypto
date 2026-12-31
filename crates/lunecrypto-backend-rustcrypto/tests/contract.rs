@@ -1,8 +1,8 @@
 //! The generic contract suites, instantiated for this backend's types.
 
 use lunecrypto_backend_rustcrypto::{
-    Aes128Gcm, Aes256Gcm, Argon2id, Blake3, ChaCha20Poly1305, Ed25519, HkdfSha256, HmacSha256,
-    HmacSha512, LegacyHmacSha1, MlDsa44, MlDsa65, MlDsa87, MlKem768, MlKem1024,
+    Aes128Gcm, Aes256Gcm, Argon2id, Blake3, ChaCha20Poly1305, EcdsaP256, Ed25519, HkdfSha256,
+    HmacSha256, HmacSha512, LegacyHmacSha1, MlDsa44, MlDsa65, MlDsa87, MlKem768, MlKem1024,
     MlKem1024HkdfSha384Aes256GcmPsk, Sha3_256, Sha256, Sha512, X25519, XChaCha20Poly1305, XWing,
     XWingHkdfSha256ChaCha20Poly1305,
 };
@@ -173,4 +173,9 @@ fn psk_mlkem1024_hkdf_sha384_aes256gcm() -> Result<(), String> {
     contract::hpke_psk::<MlKem1024HkdfSha384Aes256GcmPsk>(|b| {
         MlKem1024DecapsulationKey::from_bytes([b; 64])
     })
+}
+
+#[test]
+fn ecdsa_p256() -> Result<(), String> {
+    contract::ecdsa_p256::<EcdsaP256>()
 }

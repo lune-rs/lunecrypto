@@ -45,6 +45,7 @@ Read before you use it:
 - [Sign data with ML-DSA-44](docs/guide/choose.md#sign-mldsa44): A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures).
 - [Sign data with ML-DSA-87](docs/guide/choose.md#sign-mldsa87): A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures).
 - [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation.
+- [Sign data with ES256, for compatibility only](docs/guide/choose.md#sign-ecdsa-p256): A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else.
 - [Agree a shared secret with X25519](docs/guide/choose.md#agree-x25519): A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret.
 - [Publish prekey bundles for end-to-end sessions](docs/guide/choose.md#publish-prekeys): Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it.
 - [Start and run an end-to-end session](docs/guide/choose.md#start-session): You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt.
@@ -125,6 +126,7 @@ Read before you use it:
 - [sign-ed25519 (C)](examples/sign-ed25519/c/main.c): runnable C example
 - [sign-ed25519 (Go)](examples/sign-ed25519/go/main.go): runnable Go example
 - [sign-ed25519 (TypeScript)](examples/sign-ed25519/ts/main.ts): runnable TypeScript example
+- [sign-ecdsa-p256](examples/sign-ecdsa-p256/rust/main.rs): runnable Rust example
 - [agree-x25519](examples/agree-x25519/rust/main.rs): runnable Rust example
 - [agree-x25519 (C)](examples/agree-x25519/c/main.c): runnable C example
 - [agree-x25519 (Go)](examples/agree-x25519/go/main.go): runnable Go example

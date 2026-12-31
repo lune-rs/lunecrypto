@@ -63,6 +63,7 @@ pub use sealed::hpke_xwing::{
     MlKem1024HkdfSha384Aes256GcmPsk, MlKem1024HkdfSha384Aes256GcmPskExporter,
     XWingHkdfSha256ChaCha20Poly1305,
 };
+pub use sign::ecdsa_p256::EcdsaP256;
 pub use sign::ed25519::Ed25519;
 pub use sign::mldsa::{MlDsa44, MlDsa65, MlDsa87};
 

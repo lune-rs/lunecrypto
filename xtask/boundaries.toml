@@ -169,6 +169,11 @@ owner = "lunecrypto-backend-rustcrypto"
 module = "sign::ed25519"
 
 [[vendor]]
+crate = "p256"
+owner = "lunecrypto-backend-rustcrypto"
+module = "sign::ecdsa_p256"
+
+[[vendor]]
 crate = "x25519-dalek"
 owner = "lunecrypto-backend-rustcrypto"
 module = "kex::x25519"

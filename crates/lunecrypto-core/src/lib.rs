@@ -31,6 +31,7 @@ mod secret;
 
 pub mod aead;
 pub mod aead_box;
+pub mod ecdsa_p256;
 pub mod hash;
 pub mod hpke_psk;
 pub mod hpke_suite;

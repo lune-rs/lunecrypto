@@ -55,6 +55,14 @@ sha256 = "b6c90477bdb4a6fc8ee3d1f7b2c0b69a8dfffab34718abaa6cabd71cc2ba1207"
 license = "Apache-2.0"
 
 [[file]]
+path = "wycheproof/ecdsa_secp256r1_sha256_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/ecdsa_secp256r1_sha256_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "182db4f3e230f6f9fa9f800d2a614dede30284b8e8438bbfe1171905402e9332"
+license = "Apache-2.0"
+
+[[file]]
 path = "wycheproof/hkdf_sha256_test.json"
 source = "wycheproof"
 url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/hkdf_sha256_test.json"

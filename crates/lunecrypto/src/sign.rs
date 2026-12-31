@@ -17,8 +17,9 @@
 //!
 //! [`mldsa65`] is the explicit form of the default, [`mldsa87`] the security category 5
 //! variant, [`mldsa44`] the smallest and weakest variant (category 2, for protocols that name
-//! it), and [`ed25519`] the classical signature. Signatures made here are the standard
-//! FIPS 204 encoding with the empty context.
+//! it), [`ed25519`] the classical signature, and [`ecdsa_p256`] is ES256, for compatibility
+//! with protocols that require it only. ML-DSA signatures made here are the standard FIPS 204
+//! encoding with the empty context.
 //!
 //! # When to use
 //!
@@ -54,6 +55,7 @@ use alloc::vec::Vec;
 use crate::Error;
 use crate::rng::Rng;
 
+pub mod ecdsa_p256;
 pub mod ed25519;
 pub mod mldsa44;
 pub mod mldsa65;

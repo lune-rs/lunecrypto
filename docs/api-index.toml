@@ -923,6 +923,22 @@ example_go = "examples/sign-ed25519/go/main.go"
 example_ts = "examples/sign-ed25519/ts/main.ts"
 
 [[task]]
+id = "sign-ecdsa-p256"
+title = "Sign data with ES256, for compatibility only"
+when = "A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`)."
+not_when = "You have any choice of algorithm (task sign is post-quantum, task sign-ed25519 is classical and audited), or both sides share a key (task authenticate-message)."
+rust = [
+  "sign::ecdsa_p256::SigningKey",
+  "sign::ecdsa_p256::VerifyingKey",
+  "sign::ecdsa_p256::MAX_SIGNATURE_LEN",
+  "sign::ecdsa_p256::generate_key",
+  "sign::ecdsa_p256::verifying_key",
+  "sign::ecdsa_p256::sign",
+  "sign::ecdsa_p256::verify",
+]
+example_rust = "examples/sign-ecdsa-p256/rust/main.rs"
+
+[[task]]
 id = "agree-x25519"
 title = "Agree a shared secret with X25519"
 when = "A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret. This is the raw function; for a general key exchange with a context use task exchange-key."
@@ -1385,6 +1401,8 @@ rust = [
   "sign::mldsa87::generate_key_with_rng",
   "sign::mldsa87::sign_with_rng",
   "sign::ed25519::generate_key_with_rng",
+  "sign::ecdsa_p256::generate_key_with_rng",
+  "sign::ecdsa_p256::sign_with_rng",
   "kex::x25519::generate_key_with_rng",
   "password::hash_with_rng",
   "password::argon2id::hash_with_rng",

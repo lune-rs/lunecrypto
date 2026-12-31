@@ -388,6 +388,22 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (Go):** [`examples/sign-ed25519/go/main.go`](../../examples/sign-ed25519/go/main.go)
 - **Example (TypeScript):** [`examples/sign-ed25519/ts/main.ts`](../../examples/sign-ed25519/ts/main.ts)
 
+<a id="sign-ecdsa-p256"></a>
+
+## Sign data with ES256, for compatibility only
+
+- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
+- **Do not use when:** You have any choice of algorithm (task sign is post-quantum, task sign-ed25519 is classical and audited), or both sides share a key (task authenticate-message).
+- **Items:**
+  - `lunecrypto::sign::ecdsa_p256::SigningKey`
+  - `lunecrypto::sign::ecdsa_p256::VerifyingKey`
+  - `lunecrypto::sign::ecdsa_p256::MAX_SIGNATURE_LEN`
+  - `lunecrypto::sign::ecdsa_p256::generate_key`
+  - `lunecrypto::sign::ecdsa_p256::verifying_key`
+  - `lunecrypto::sign::ecdsa_p256::sign`
+  - `lunecrypto::sign::ecdsa_p256::verify`
+- **Example:** [`examples/sign-ecdsa-p256/rust/main.rs`](../../examples/sign-ecdsa-p256/rust/main.rs)
+
 <a id="agree-x25519"></a>
 
 ## Agree a shared secret with X25519
@@ -553,6 +569,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::mldsa87::generate_key_with_rng`
   - `lunecrypto::sign::mldsa87::sign_with_rng`
   - `lunecrypto::sign::ed25519::generate_key_with_rng`
+  - `lunecrypto::sign::ecdsa_p256::generate_key_with_rng`
+  - `lunecrypto::sign::ecdsa_p256::sign_with_rng`
   - `lunecrypto::kex::x25519::generate_key_with_rng`
   - `lunecrypto::password::hash_with_rng`
   - `lunecrypto::password::argon2id::hash_with_rng`

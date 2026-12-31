@@ -74,6 +74,10 @@ name = "sign-ed25519"
 path = "../../examples/sign-ed25519/rust/main.rs"
 
 [[example]]
+name = "sign-ecdsa-p256"
+path = "../../examples/sign-ecdsa-p256/rust/main.rs"
+
+[[example]]
 name = "agree-x25519"
 path = "../../examples/agree-x25519/rust/main.rs"
 

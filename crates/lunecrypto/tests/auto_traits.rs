@@ -46,6 +46,8 @@ assert_send_sync! {
         lunecrypto::pairing::OneTimeSecret,
         lunecrypto::pairing::SavedKey,
         lunecrypto::pairing::ComparisonSecret,
+        lunecrypto::sign::ecdsa_p256::SigningKey,
+        lunecrypto::sign::ecdsa_p256::VerifyingKey,
         lunecrypto::sign::ed25519::SigningKey,
         lunecrypto::sign::ed25519::VerifyingKey,
         lunecrypto::sign::mldsa44::SigningKey,
