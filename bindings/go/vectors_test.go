@@ -1,7 +1,7 @@
 package lunecrypto_test
 
-// Runs every case of the cross-language vector file (D63) through the Go packages, which
-// call the C ABI. Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`.
+// Runs every case of the cross-language vector file (D63), and of the signature and MAC file,
+// through the Go packages, which call the C ABI. Every non-comment line is one case: `<op> <case-id> <arg>... <expect>`.
 // The runner fails on an unknown op, a wrong token count, a mismatch, and when the number of
 // cases it ran differs from the number of non-comment lines. Round trips (`rt_*`) draw their
 // keys and randomness from the library's own generator through the ABI.
@@ -36,16 +36,22 @@ import (
 	"lunecrypto/go/kex/x25519"
 	"lunecrypto/go/mac"
 	"lunecrypto/go/mac/hmacsha256"
+	"lunecrypto/go/mac/hmacsha512"
+	"lunecrypto/go/mac/legacyhmacsha1"
 	"lunecrypto/go/password"
 	"lunecrypto/go/password/argon2id"
 	"lunecrypto/go/sealed"
 	"lunecrypto/go/sign"
+	"lunecrypto/go/sign/ecdsap256"
 	"lunecrypto/go/sign/ed25519"
+	"lunecrypto/go/sign/mldsa44"
 	"lunecrypto/go/sign/mldsa65"
 	"lunecrypto/go/sign/mldsa87"
 )
 
 const vectorFile = "../../crates/lunecrypto-testkit/goldens/cross_language_v1.txt"
+
+const signMacFile = "../../crates/lunecrypto-testkit/goldens/sign_mac_cross_language_v1.txt"
 
 // kase is one parsed line.
 type kase struct {
@@ -1035,9 +1041,8 @@ func runLine(table map[string]opFunc, line string) error {
 }
 
 // runLines runs every non-comment line and returns how many passed and how many there were.
-func runLines(t *testing.T, lines []string) (ran, total int) {
+func runLines(t *testing.T, table map[string]opFunc, lines []string) (ran, total int) {
 	t.Helper()
-	table := ops()
 	for _, line := range lines {
 		if strings.HasPrefix(line, "#") || line == "" {
 			continue
@@ -1054,7 +1059,12 @@ func runLines(t *testing.T, lines []string) (ran, total int) {
 
 func readVectorLines(t *testing.T) []string {
 	t.Helper()
-	data, err := os.ReadFile(vectorFile)
+	return readLines(t, vectorFile)
+}
+
+func readLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1072,7 +1082,7 @@ func TestCrossLanguageVectors(t *testing.T) {
 	if noncomment == 0 {
 		t.Fatal("the vector file has no cases")
 	}
-	ran, total := runLines(t, lines)
+	ran, total := runLines(t, ops(), lines)
 	t.Logf("cases: %d", ran)
 	if total != noncomment || ran != noncomment {
 		t.Fatalf("ran %d of %d cases, the file has %d non-comment lines", ran, total, noncomment)
@@ -1131,6 +1141,180 @@ func TestRunnerRefusesWhatItMust(t *testing.T) {
 	for name, line := range bad {
 		if err := runLine(table, line); err == nil {
 			t.Errorf("the runner accepted a line with %s: %q", name, line)
+		}
+	}
+}
+
+// ----------------------------------------------------------------------------------------
+// The signature and MAC file
+// ----------------------------------------------------------------------------------------
+
+func opEs256SigningKeyImport(c *kase) error {
+	if err := c.want(1); err != nil {
+		return err
+	}
+	b, err := c.bytes(0)
+	if err != nil {
+		return err
+	}
+	sk, kerr := ecdsap256.SigningKeyFromBytes(b)
+	if kerr == nil {
+		sk.Wipe()
+	}
+	return c.expectStatus(kerr)
+}
+
+func opEs256VerifyingKeyImport(c *kase) error {
+	if err := c.want(1); err != nil {
+		return err
+	}
+	b, err := c.bytes(0)
+	if err != nil {
+		return err
+	}
+	_, kerr := ecdsap256.VerifyingKeyFromBytes(b)
+	return c.expectStatus(kerr)
+}
+
+func opEs256VerifyingKey(c *kase) error {
+	if err := c.want(1); err != nil {
+		return err
+	}
+	b, err := c.bytes(0)
+	if err != nil {
+		return err
+	}
+	sk, kerr := ecdsap256.SigningKeyFromBytes(b)
+	if kerr != nil {
+		return c.expectBytes(nil, kerr)
+	}
+	defer sk.Wipe()
+	vk, verr := sk.VerifyingKey()
+	if verr != nil {
+		return c.expectBytes(nil, verr)
+	}
+	return c.expectBytes(vk.Bytes(), nil)
+}
+
+// opRtSignEs256: like rtSignOp, but an ES256 signature has a variable length.
+func opRtSignEs256(c *kase) error {
+	if err := c.want(1); err != nil {
+		return err
+	}
+	msg, err := c.bytes(0)
+	if err != nil {
+		return err
+	}
+	if c.expect != "OK" {
+		return c.fail("a round trip expects OK, not %s", c.expect)
+	}
+	sk, err := ecdsap256.GenerateKey()
+	if err := needOK(c, "generate_key", err); err != nil {
+		return err
+	}
+	defer sk.Wipe()
+	vk, err := sk.VerifyingKey()
+	if err := needOK(c, "verifying_key", err); err != nil {
+		return err
+	}
+	sig, err := ecdsap256.Sign(sk, msg)
+	if err := needOK(c, "sign", err); err != nil {
+		return err
+	}
+	if len(sig) == 0 || len(sig) > ecdsap256.MaxSignatureLen {
+		return c.fail("signature is %d bytes", len(sig))
+	}
+	if err := needOK(c, "verify", ecdsap256.Verify(vk, msg, sig)); err != nil {
+		return err
+	}
+	other := append(bytes.Clone(msg), 0)
+	if err := needRejected(c, "verify of another message", ecdsap256.Verify(vk, other, sig)); err != nil {
+		return err
+	}
+	return needRejected(c, "verify of a flipped signature", ecdsap256.Verify(vk, msg, flipLast(sig)))
+}
+
+func signMacOps() map[string]opFunc {
+	return map[string]opFunc{
+		"mac_hmac_sha512_compute":      macCompute(hmacsha512.KeyFromBytes, hmacsha512.Compute),
+		"mac_hmac_sha512_verify":       macVerify(hmacsha512.KeyFromBytes, hmacsha512.Verify),
+		"mac_legacy_hmac_sha1_compute": macCompute(legacyhmacsha1.KeyFromBytes, legacyhmacsha1.Compute),
+		"mac_legacy_hmac_sha1_verify":  macVerify(legacyhmacsha1.KeyFromBytes, legacyhmacsha1.Verify),
+
+		"sign_mldsa44_verifying_key": signVerifyingKeyOp(mldsa44.SigningKeyFromBytes, (*mldsa44.SigningKey).VerifyingKey),
+		"sign_mldsa44_verify":        signVerifyOp(mldsa44.VerifyingKeyFromBytes, mldsa44.Verify),
+
+		"sign_ecdsa_p256_signing_key_import":   opEs256SigningKeyImport,
+		"sign_ecdsa_p256_verifying_key_import": opEs256VerifyingKeyImport,
+		"sign_ecdsa_p256_verifying_key":        opEs256VerifyingKey,
+		"sign_ecdsa_p256_verify":               signVerifyOp(ecdsap256.VerifyingKeyFromBytes, ecdsap256.Verify),
+
+		"rt_sign_mldsa44":    rtSignOp(2420, mldsa44.GenerateKey, (*mldsa44.SigningKey).VerifyingKey, mldsa44.Sign, mldsa44.Verify),
+		"rt_sign_ecdsa_p256": opRtSignEs256,
+	}
+}
+
+func TestSignMacVectors(t *testing.T) {
+	lines := readLines(t, signMacFile)
+	noncomment := 0
+	for _, l := range lines {
+		if !strings.HasPrefix(l, "#") {
+			noncomment++
+		}
+	}
+	if noncomment == 0 {
+		t.Fatal("the signature and MAC file has no cases")
+	}
+	ran, total := runLines(t, signMacOps(), lines)
+	t.Logf("signature and MAC cases: %d", ran)
+	if total != noncomment || ran != noncomment {
+		t.Fatalf("ran %d of %d cases, the file has %d non-comment lines", ran, total, noncomment)
+	}
+}
+
+// Every op of the file has a handler and every handler a case; and the runner refuses an
+// unknown op, a wrong expectation and a wrong argument count.
+func TestSignMacOpsAndRefusals(t *testing.T) {
+	table := signMacOps()
+	lines := readLines(t, signMacFile)
+	seen := map[string]bool{}
+	var good string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		op, _, _ := strings.Cut(l, " ")
+		seen[op] = true
+		if _, ok := table[op]; !ok {
+			t.Errorf("op %q in the file has no handler", op)
+		}
+		if good == "" && op == "sign_mldsa44_verify" && strings.HasSuffix(l, " OK") {
+			good = l
+		}
+	}
+	for op := range table {
+		if !seen[op] {
+			t.Errorf("handler %q has no case in the file", op)
+		}
+	}
+	if good == "" {
+		t.Fatal("no accepted sign_mldsa44_verify line in the file")
+	}
+	if err := runLine(table, good); err != nil {
+		t.Fatalf("the runner refused a good line: %v", err)
+	}
+	tokens := strings.Split(good, " ")
+	head := strings.Join(tokens[:len(tokens)-1], " ")
+	bad := map[string]string{
+		"unknown op":       strings.Replace(good, "sign_mldsa44_verify", "sign_mldsa44_verif", 1),
+		"wrong error code": head + " ERR:1",
+		"wrong expected":   head + " 00",
+		"short line":       "sign_mldsa44_verify",
+		"extra argument":   head + " 00 OK",
+	}
+	for name, line := range bad {
+		if err := runLine(table, line); err == nil {
+			t.Errorf("the runner accepted a line with %s", name)
 		}
 	}
 }

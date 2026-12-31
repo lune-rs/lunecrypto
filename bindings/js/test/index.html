@@ -103,7 +103,20 @@
     try { runLine(operations(lc), parts.join(' ')); } catch { pairingRefused = true; }
     check('runner refuses a wrong pairing expectation', pairingRefused);
 
-    window.__result = { done: true, checks, vectors, pairing };
+    // The signature and MAC file (ML-DSA-44, ES256, HMAC-SHA-512 and HMAC-SHA-1), every line.
+    const signMacText = await (await fetch('/vectors/sign_mac_cross_language_v1.txt')).text();
+    const signMac = runVectors(lc, signMacText);
+    check('signature and MAC vector cases all ran', signMac.ran === signMac.total && signMac.total > 0 && signMac.failures.length === 0);
+
+    // Instrument: the same for one of its lines.
+    const signed = signMacText.split('\n').find((l) => l.startsWith('sign_ecdsa_p256_verify ') && l.endsWith(' OK'));
+    const signedParts = signed.split(' ');
+    signedParts[signedParts.length - 1] = 'ERR:1';
+    let signMacRefused = false;
+    try { runLine(operations(lc), signedParts.join(' ')); } catch { signMacRefused = true; }
+    check('runner refuses a wrong signature expectation', signMacRefused);
+
+    window.__result = { done: true, checks, vectors, pairing, signMac };
   } catch (error) {
     window.__result = { done: true, checks, error: String(error && error.stack || error) };
   }

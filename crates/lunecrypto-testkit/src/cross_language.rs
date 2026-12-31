@@ -20,6 +20,10 @@
 //! The same command writes the pairing file, `goldens/pairing_cross_language_v1.txt`
 //! ([`generate_pairing`], [`execute_pairing`]): the pairing goldens' cases from the responder's
 //! side, their mutations, and a round-trip op for the runner's own initiator.
+//!
+//! It writes the signature and MAC file too, `goldens/sign_mac_cross_language_v1.txt`
+//! ([`generate_sign_mac`], [`execute_sign_mac`]): ML-DSA-44, ES256, HMAC-SHA-512 and legacy
+//! HMAC-SHA-1, from the Go standard library reference's values and the facade's answers.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -2510,4 +2514,461 @@ pub fn generate_pairing() -> Result<String, String> {
     pairing_family(&mut b)?;
     pairing_round_trips(&mut b);
     Ok(b.text_with(PAIRING_HEADER))
+}
+
+// ---- The signature and MAC file -----------------------------------------------------------------
+
+/// Where the committed signature and MAC file lives.
+#[must_use]
+pub fn sign_mac_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/sign_mac_cross_language_v1.txt")
+}
+
+/// The Go reference's committed output (`reference/sign_mac_v1`, Go standard library only).
+const SIGN_MAC_REFERENCE: &str = include_str!("../reference/sign_mac_v1.out.json");
+
+/// The comment header of the signature and MAC file. The line rules are those of
+/// `cross_language_v1.txt`; every runner reads this header as the specification of its dispatcher.
+const SIGN_MAC_HEADER: &str = "\
+# lunecrypto signature and MAC cross-language vectors, format v1: ML-DSA-44, ES256 (ECDSA P-256
+# with SHA-256), HMAC-SHA-512 and legacy HMAC-SHA-1. Frozen: a change of library behaviour is a
+# format change (hard rule 9); never regenerate this file to make a runner pass.
+# Written by `cargo run -p lunecrypto-testkit --bin write-cross-language` from the facade and the
+# output of the Go standard library reference (reference/sign_mac_v1.out.json).
+#
+# LINE RULES: the same as goldens/cross_language_v1.txt.
+#       <op> <case-id> <arg>... <expect>
+#   A byte argument is lowercase hex or '-' for no bytes; <expect> is lowercase hex, OK or
+#   ERR:<decimal code>. A runner fails on an unknown op, a wrong token count, a mismatch, and
+#   when the number of cases it ran differs from the number of non-comment lines. ERR:1 is
+#   Rejected. The runner compares the code only.
+#   Keys are raw bytes: an ML-DSA-44 signing key is its 32-byte seed; an ES256 signing key is
+#   the 32-byte scalar, big-endian; an ES256 verifying key is the 65-byte point 04 || x || y; an
+#   ES256 signature is DER. An HMAC key has at least one byte.
+#   C's keys are structs of the exact length. A verifying-key import line of another length is
+#   refused by the type: the C runner answers ERR:1 without a library call.
+#
+# DETERMINISTIC OPS (the runner calls the function and compares)
+#   mac_hmac_sha512_compute  <key> <data>  -> tag (64)
+#   mac_hmac_sha512_verify  <key> <data> <tag>  -> OK
+#   mac_legacy_hmac_sha1_compute  <key> <data>  -> tag (20)
+#   mac_legacy_hmac_sha1_verify  <key> <data> <tag>  -> OK
+#   sign_mldsa44_verifying_key  <signing-key>  -> verifying key (1312)
+#   sign_mldsa44_verify  <verifying-key> <msg> <sig>  -> OK
+#   sign_ecdsa_p256_signing_key_import  <signing-key>  -> OK
+#   sign_ecdsa_p256_verifying_key_import  <verifying-key>  -> OK
+#   sign_ecdsa_p256_verifying_key  <signing-key>  -> verifying key (65)
+#   sign_ecdsa_p256_verify  <verifying-key> <msg> <sig>  -> OK    (either form of s is accepted)
+#
+# ROUND TRIPS (the runner draws every key and every random byte from its own OS generator; the
+# line names only inputs; expect is always OK, meaning: signing succeeds, the other side accepts
+# it, and a one-bit change of the signature or the message is refused with ERR:1)
+#   rt_sign_mldsa44  <msg>
+#   rt_sign_ecdsa_p256  <msg>
+";
+
+/// Every op of the signature and MAC file, in the order the header lists them.
+pub const SIGN_MAC_OPS: &[&str] = &[
+    "mac_hmac_sha512_compute",
+    "mac_hmac_sha512_verify",
+    "mac_legacy_hmac_sha1_compute",
+    "mac_legacy_hmac_sha1_verify",
+    "sign_mldsa44_verifying_key",
+    "sign_mldsa44_verify",
+    "sign_ecdsa_p256_signing_key_import",
+    "sign_ecdsa_p256_verifying_key_import",
+    "sign_ecdsa_p256_verifying_key",
+    "sign_ecdsa_p256_verify",
+    "rt_sign_mldsa44",
+    "rt_sign_ecdsa_p256",
+];
+
+/// The facade's answer for one line of the signature and MAC file; see [`execute`].
+///
+/// # Errors
+///
+/// A message if the line is malformed or names an op that has no deterministic form (a round
+/// trip).
+pub fn execute_sign_mac(op: &str, args: &[String]) -> Result<String, String> {
+    let a = Args(args);
+    let outcome =
+        match op {
+            "mac_hmac_sha512_compute" => {
+                a.arity(op, 2)?;
+                let (key, data) = (a.bytes(0)?, a.bytes(1)?);
+                bytes_outcome(mac::hmac_sha512::Key::try_from_slice(&key).and_then(|k| {
+                    mac::hmac_sha512::compute(&k, &data).map(|t| t.as_bytes().to_vec())
+                }))
+            }
+            "mac_hmac_sha512_verify" => {
+                a.arity(op, 3)?;
+                let (key, data, tag) = (a.bytes(0)?, a.bytes(1)?, a.bytes(2)?);
+                status_outcome(
+                    mac::hmac_sha512::Key::try_from_slice(&key)
+                        .and_then(|k| mac::hmac_sha512::verify(&k, &data, &tag)),
+                )
+            }
+            "mac_legacy_hmac_sha1_compute" => {
+                a.arity(op, 2)?;
+                let (key, data) = (a.bytes(0)?, a.bytes(1)?);
+                bytes_outcome(
+                    mac::legacy_hmac_sha1::Key::try_from_slice(&key).and_then(|k| {
+                        mac::legacy_hmac_sha1::compute(&k, &data).map(|t| t.as_bytes().to_vec())
+                    }),
+                )
+            }
+            "mac_legacy_hmac_sha1_verify" => {
+                a.arity(op, 3)?;
+                let (key, data, tag) = (a.bytes(0)?, a.bytes(1)?, a.bytes(2)?);
+                status_outcome(
+                    mac::legacy_hmac_sha1::Key::try_from_slice(&key)
+                        .and_then(|k| mac::legacy_hmac_sha1::verify(&k, &data, &tag)),
+                )
+            }
+            "sign_mldsa44_verifying_key" => {
+                a.arity(op, 1)?;
+                let key = a.bytes(0)?;
+                bytes_outcome(
+                    sign::mldsa44::SigningKey::try_from_slice(&key)
+                        .map(|k| sign::mldsa44::verifying_key(&k).as_bytes().to_vec()),
+                )
+            }
+            "sign_mldsa44_verify" => {
+                a.arity(op, 3)?;
+                let (key, msg, sig) = (a.bytes(0)?, a.bytes(1)?, a.bytes(2)?);
+                status_outcome(
+                    sign::mldsa44::VerifyingKey::try_from_slice(&key)
+                        .and_then(|k| sign::mldsa44::verify(&k, &msg, &sig)),
+                )
+            }
+            "sign_ecdsa_p256_signing_key_import" => {
+                a.arity(op, 1)?;
+                let key = a.bytes(0)?;
+                status_outcome(sign::ecdsa_p256::SigningKey::try_from_slice(&key).map(|_| ()))
+            }
+            "sign_ecdsa_p256_verifying_key_import" => {
+                a.arity(op, 1)?;
+                let key = a.bytes(0)?;
+                status_outcome(sign::ecdsa_p256::VerifyingKey::try_from_slice(&key).map(|_| ()))
+            }
+            "sign_ecdsa_p256_verifying_key" => {
+                a.arity(op, 1)?;
+                let key = a.bytes(0)?;
+                bytes_outcome(
+                    sign::ecdsa_p256::SigningKey::try_from_slice(&key)
+                        .and_then(|k| sign::ecdsa_p256::verifying_key(&k))
+                        .map(|vk| vk.as_bytes().to_vec()),
+                )
+            }
+            "sign_ecdsa_p256_verify" => {
+                a.arity(op, 3)?;
+                let (key, msg, sig) = (a.bytes(0)?, a.bytes(1)?, a.bytes(2)?);
+                status_outcome(
+                    sign::ecdsa_p256::VerifyingKey::try_from_slice(&key)
+                        .and_then(|k| sign::ecdsa_p256::verify(&k, &msg, &sig)),
+                )
+            }
+            other => return Err(format!("`{other}` has no deterministic form")),
+        };
+    Ok(outcome)
+}
+
+/// The Go reference's output; see `reference/sign_mac_v1/main.go`.
+#[derive(serde::Deserialize)]
+struct SignMacReference {
+    order: String,
+    hmac: Vec<HmacReference>,
+    mldsa44: Vec<MldsaReference>,
+    es256: Vec<Es256Reference>,
+}
+
+#[derive(serde::Deserialize)]
+struct HmacReference {
+    id: String,
+    alg: String,
+    key: String,
+    data: String,
+    tag: String,
+}
+
+#[derive(serde::Deserialize)]
+struct MldsaReference {
+    id: String,
+    seed: String,
+    verifying_key: String,
+    message: String,
+    signature: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Es256Reference {
+    id: String,
+    signing_key: String,
+    verifying_key: String,
+    message: String,
+    signature: String,
+    high_s: bool,
+}
+
+impl Builder {
+    /// Adds a case of the signature and MAC file and requires the facade's answer to equal
+    /// `want`.
+    fn sign_mac(&mut self, op: &str, id: &str, args: &[&[u8]], want: &str) -> Result<(), String> {
+        let args: Vec<String> = args.iter().map(|a| hx(a)).collect();
+        let expect = execute_sign_mac(op, &args).map_err(|e| format!("{op} {id}: {e}"))?;
+        if expect != want {
+            return Err(format!(
+                "{op} {id}: the facade's answer is not the expected one"
+            ));
+        }
+        self.cases.push(Case {
+            op: op.to_string(),
+            id: id.to_string(),
+            args,
+            expect,
+        });
+        Ok(())
+    }
+}
+
+/// The compute and verify cases of one HMAC: the reference's tags, then every refusal.
+fn hmac_cases(b: &mut Builder, file: &SignMacReference, alg: &str) -> Result<(), String> {
+    let prefix = if alg == "sha1" {
+        "mac_legacy_hmac_sha1"
+    } else {
+        "mac_hmac_sha512"
+    };
+    let (compute, verify) = (format!("{prefix}_compute"), format!("{prefix}_verify"));
+    for case in file.hmac.iter().filter(|c| c.alg == alg) {
+        let (key, data, tag) = (unhex(&case.key)?, unhex(&case.data)?, unhex(&case.tag)?);
+        b.sign_mac(&compute, &case.id, &[&key, &data], &hx(&tag))?;
+        b.sign_mac(&verify, &case.id, &[&key, &data, &tag], "OK")?;
+    }
+    let case = file
+        .hmac
+        .iter()
+        .find(|c| c.alg == alg && c.id == "jefe")
+        .ok_or_else(|| format!("no {alg} HMAC reference `jefe`"))?;
+    let (key, data, tag) = (unhex(&case.key)?, unhex(&case.data)?, unhex(&case.tag)?);
+    b.sign_mac(&compute, "empty-key", &[&[], &data], "ERR:1")?;
+    b.sign_mac(&verify, "empty-key", &[&[], &data, &tag], "ERR:1")?;
+    for (name, bad) in mutations(&tag) {
+        b.sign_mac(
+            &verify,
+            &format!("tag-{name}"),
+            &[&key, &data, &bad],
+            "ERR:1",
+        )?;
+    }
+    let short = truncate(&tag, tag.len().saturating_sub(4));
+    b.sign_mac(
+        &verify,
+        "tag-truncate-to-len-4",
+        &[&key, &data, &short],
+        "ERR:1",
+    )?;
+    let other = flip(&data, 0);
+    b.sign_mac(&verify, "wrong-message", &[&key, &other, &tag], "ERR:1")?;
+    let other = flip(&key, 0);
+    b.sign_mac(&verify, "wrong-key", &[&other, &data, &tag], "ERR:1")?;
+    Ok(())
+}
+
+/// The ML-DSA-44 cases: the reference's keys and signatures, the library's signatures of the
+/// same messages (the reference's check mode verifies them), then every refusal.
+fn mldsa44_cases(b: &mut Builder, file: &SignMacReference) -> Result<(), String> {
+    let (verifying_key, verify) = ("sign_mldsa44_verifying_key", "sign_mldsa44_verify"); // gitleaks:allow (op names, not keys)
+    for (n, case) in (0u8..).zip(&file.mldsa44) {
+        let (seed, vk) = (unhex(&case.seed)?, unhex(&case.verifying_key)?);
+        let (msg, sig) = (unhex(&case.message)?, unhex(&case.signature)?);
+        b.sign_mac(verifying_key, &case.id, &[&seed], &hx(&vk))?;
+        b.sign_mac(verify, &format!("go-{}", case.id), &[&vk, &msg, &sig], "OK")?;
+        let key = lib(sign::mldsa44::SigningKey::try_from_slice(&seed))?;
+        let ours = lib(sign::mldsa44::sign_with_rng(&mut rng(40, n), &key, &msg))?;
+        b.sign_mac(
+            verify,
+            &format!("lib-{}", case.id),
+            &[&vk, &msg, &ours],
+            "OK",
+        )?;
+    }
+    let (first, last) = file
+        .mldsa44
+        .get(1)
+        .zip(file.mldsa44.last())
+        .ok_or("too few ML-DSA-44 reference cases")?;
+    let vk = unhex(&first.verifying_key)?;
+    let (msg, sig) = (unhex(&first.message)?, unhex(&first.signature)?);
+    for (name, bad) in mutations(&sig) {
+        b.sign_mac(verify, &format!("sig-{name}"), &[&vk, &msg, &bad], "ERR:1")?;
+    }
+    let other = flip(&msg, 0);
+    b.sign_mac(verify, "wrong-message", &[&vk, &other, &sig], "ERR:1")?;
+    let other = unhex(&last.verifying_key)?;
+    b.sign_mac(verify, "wrong-key", &[&other, &msg, &sig], "ERR:1")?;
+    Ok(())
+}
+
+/// The two integers of a short-form DER `Ecdsa-Sig-Value`, as their content bytes.
+fn der_integers(sig: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let bad = || "a reference signature is not short-form DER".to_string();
+    let [0x30, _, 0x02, r_len, rest @ ..] = sig else {
+        return Err(bad());
+    };
+    let (r, rest) = rest.split_at_checked(usize::from(*r_len)).ok_or_else(bad)?;
+    let [0x02, s_len, s @ ..] = rest else {
+        return Err(bad());
+    };
+    if s.len() != usize::from(*s_len) {
+        return Err(bad());
+    }
+    Ok((r.to_vec(), s.to_vec()))
+}
+
+/// A SEQUENCE of two INTEGERs with exactly these content bytes (short-form lengths).
+fn der_sequence(r: &[u8], s: &[u8]) -> Result<Vec<u8>, String> {
+    let length = |n: usize| u8::try_from(n).map_err(|e| e.to_string());
+    let mut body = vec![0x02, length(r.len())?];
+    body.extend_from_slice(r);
+    body.extend_from_slice(&[0x02, length(s.len())?]);
+    body.extend_from_slice(s);
+    let mut out = vec![0x30, length(body.len())?];
+    out.extend(body);
+    Ok(out)
+}
+
+/// An integer's content bytes as 32 big-endian bytes.
+fn scalar_bytes(integer: &[u8]) -> Vec<u8> {
+    let digits: Vec<u8> = integer.iter().copied().skip_while(|&b| b == 0).collect();
+    let mut out = vec![0; 32usize.saturating_sub(digits.len())];
+    out.extend(digits);
+    out
+}
+
+/// Encodings of one good signature that are not strict DER (or not DER at all).
+fn der_negatives(sig: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    let (r, s) = der_integers(sig)?;
+    let padded = [&[0u8][..], &r].concat();
+    let raw = [scalar_bytes(&r), scalar_bytes(&s)].concat();
+    let body = sig.get(2..).unwrap_or_default();
+    let length = u8::try_from(body.len()).map_err(|e| e.to_string())?;
+    let long_form = [&[0x30, 0x81, length][..], body].concat();
+    let longer = length.checked_add(1).ok_or("signature too long")?;
+    let inner = [&[0x30, longer][..], body, &[0]].concat();
+    Ok(vec![
+        ("trailing-byte", append(sig, 0)),
+        ("trailing-byte-inside", inner),
+        ("non-minimal-integer", der_sequence(&padded, &s)?),
+        ("long-form-length", long_form),
+        ("raw-64", raw),
+    ])
+}
+
+/// The ES256 cases: key import, the reference's keys and signatures (both forms of s), the
+/// library's signatures of the same messages, then every refusal.
+fn es256_cases(b: &mut Builder, file: &SignMacReference) -> Result<(), String> {
+    let import_private = "sign_ecdsa_p256_signing_key_import";
+    let import_public = "sign_ecdsa_p256_verifying_key_import";
+    let (verifying_key, verify) = ("sign_ecdsa_p256_verifying_key", "sign_ecdsa_p256_verify");
+    for (n, case) in (0u8..).zip(&file.es256) {
+        let (d, vk) = (unhex(&case.signing_key)?, unhex(&case.verifying_key)?);
+        let (msg, sig) = (unhex(&case.message)?, unhex(&case.signature)?);
+        b.sign_mac(verifying_key, &case.id, &[&d], &hx(&vk))?;
+        let form = if case.high_s { "high-s" } else { "low-s" };
+        b.sign_mac(
+            verify,
+            &format!("go-{form}-{}", case.id),
+            &[&vk, &msg, &sig],
+            "OK",
+        )?;
+        let key = lib(sign::ecdsa_p256::SigningKey::try_from_slice(&d))?;
+        let ours = lib(sign::ecdsa_p256::sign_with_rng(&mut rng(41, n), &key, &msg))?;
+        b.sign_mac(
+            verify,
+            &format!("lib-{}", case.id),
+            &[&vk, &msg, &ours],
+            "OK",
+        )?;
+    }
+    if !file.es256.iter().any(|c| c.high_s) || !file.es256.iter().any(|c| !c.high_s) {
+        return Err("the ES256 reference does not cover both forms of s".to_string());
+    }
+
+    let (first, last) = file
+        .es256
+        .get(1)
+        .zip(file.es256.last())
+        .ok_or("too few ES256 reference cases")?;
+    let (d, vk) = (unhex(&first.signing_key)?, unhex(&first.verifying_key)?);
+    let (msg, sig) = (unhex(&first.message)?, unhex(&first.signature)?);
+
+    // Private-key import: 1 to n - 1.
+    let order = unhex(&file.order)?;
+    let mut below = order.clone();
+    if let Some(byte) = below.last_mut() {
+        *byte = byte.checked_sub(1).ok_or("the order ends in zero")?;
+    }
+    b.sign_mac(import_private, "good", &[&d], "OK")?;
+    b.sign_mac(import_private, "order-minus-1", &[&below], "OK")?;
+    b.sign_mac(import_private, "zero", &[&[0; 32]], "ERR:1")?;
+    b.sign_mac(import_private, "order", &[&order], "ERR:1")?;
+    b.sign_mac(verifying_key, "zero", &[&[0; 32]], "ERR:1")?;
+
+    // Public-key import: a point on the curve, uncompressed.
+    let x = vk.get(1..33).ok_or("a short reference public key")?;
+    let parity = if vk.last().is_some_and(|y| y & 1 == 1) {
+        3
+    } else {
+        2
+    };
+    let compressed = [&[parity][..], x].concat();
+    let mut compressed_padded = compressed.clone();
+    compressed_padded.resize(65, 0);
+    let off_curve = flip(&vk, 64);
+    let mut zero_point = vec![0; 65];
+    if let Some(byte) = zero_point.first_mut() {
+        *byte = 4;
+    }
+    b.sign_mac(import_public, "good", &[&vk], "OK")?;
+    for (id, bad) in [
+        ("compressed-33", &compressed),
+        ("compressed-padded-65", &compressed_padded),
+        ("off-curve", &off_curve),
+        ("zero-point", &zero_point),
+    ] {
+        b.sign_mac(import_public, id, &[bad], "ERR:1")?;
+    }
+
+    for (name, bad) in der_negatives(&sig)? {
+        b.sign_mac(verify, &format!("der-{name}"), &[&vk, &msg, &bad], "ERR:1")?;
+    }
+    for (name, bad) in mutations(&sig) {
+        b.sign_mac(verify, &format!("sig-{name}"), &[&vk, &msg, &bad], "ERR:1")?;
+    }
+    let other = flip(&msg, 0);
+    b.sign_mac(verify, "wrong-message", &[&vk, &other, &sig], "ERR:1")?;
+    let other = unhex(&last.verifying_key)?;
+    b.sign_mac(verify, "wrong-key", &[&other, &msg, &sig], "ERR:1")?;
+    Ok(())
+}
+
+/// The whole signature and MAC file text, produced by the library and the Go reference.
+///
+/// # Errors
+///
+/// A message if the library fails on an input it must accept, or gives an answer that is not
+/// the reference's or the expected error.
+pub fn generate_sign_mac() -> Result<String, String> {
+    let file: SignMacReference = serde_json::from_str(SIGN_MAC_REFERENCE)
+        .map_err(|e| format!("reference/sign_mac_v1.out.json: {e}"))?;
+    let mut b = Builder::default();
+    hmac_cases(&mut b, &file, "sha512")?;
+    hmac_cases(&mut b, &file, "sha1")?;
+    mldsa44_cases(&mut b, &file)?;
+    es256_cases(&mut b, &file)?;
+    b.add_rt("rt_sign_mldsa44", "empty", &[&[]]);
+    b.add_rt("rt_sign_mldsa44", "msg-1000", &[&fill(1000, 31)]);
+    b.add_rt("rt_sign_ecdsa_p256", "empty", &[&[]]);
+    b.add_rt("rt_sign_ecdsa_p256", "msg-1000", &[&fill(1000, 37)]);
+    Ok(b.text_with(SIGN_MAC_HEADER))
 }

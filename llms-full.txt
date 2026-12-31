@@ -2685,11 +2685,14 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run four vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `pairing_cross_language_v1.txt` (pairing), `session_cross_language_v1.txt` (the sessions, whose lines over replies come
-from the recorded fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
-refused key packages and messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C,
-Go and JavaScript runners each check that they ran every line of all four. `cargo xtask examples` builds and runs every task's example in all four languages.
+All three bindings run five vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
+(the primitives), `pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
+HMAC-SHA-512 and legacy HMAC-SHA-1, from the Go standard library reference and the library),
+`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded fixture, see
+[formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints, refused key packages and
+messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C, Go and
+JavaScript runners each check that they ran every line of all five. (The browser test runs the primitives, pairing and
+signature and MAC files.) `cargo xtask examples` builds and runs every task's example in all four languages.
 
 ---
 

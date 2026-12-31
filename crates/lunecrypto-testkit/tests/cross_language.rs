@@ -1960,3 +1960,319 @@ mod pairing_file {
         Ok(())
     }
 }
+
+// ---- The signature and MAC file ----------------------------------------------------------------
+
+mod sign_mac_file {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use lunecrypto::Error;
+    use lunecrypto::mac::{hmac_sha512, legacy_hmac_sha1};
+    use lunecrypto::sign::{ecdsa_p256, mldsa44};
+    use lunecrypto_testkit::cross_language;
+
+    use super::{
+        TestResult, abbreviate, bytes, check_line, expect_bytes, expect_status, non_comment_lines,
+        refused,
+    };
+
+    fn committed() -> Result<String, String> {
+        let path = cross_language::sign_mac_path();
+        std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    #[test]
+    fn the_sign_mac_file_is_what_the_library_writes() -> TestResult {
+        let text = committed()?;
+        let regenerated = cross_language::generate_sign_mac()?;
+        assert!(
+            regenerated == text,
+            "the library no longer produces the committed signature and MAC file (a format change, hard rule 9)"
+        );
+        assert!(
+            cross_language::generate_sign_mac()? == regenerated,
+            "two runs of the producer differ"
+        );
+        assert!(
+            text.len() <= 2 * 1024 * 1024,
+            "the file is {} bytes",
+            text.len()
+        );
+        assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn every_line_obeys_the_line_rule() -> TestResult {
+        let text = committed()?;
+        for (number, line) in text.lines().enumerate() {
+            check_line(line).map_err(|e| format!("line {}: {e}", number + 1))?;
+        }
+        assert!(!non_comment_lines(&text).is_empty());
+        Ok(())
+    }
+
+    /// Signs and verifies with keys from the OS generator, then the two one-bit changes.
+    fn round_trip_of(
+        sig: &[u8],
+        msg: &[u8],
+        verify: impl Fn(&[u8], &[u8]) -> Result<(), Error>,
+    ) -> TestResult {
+        verify(msg, sig).map_err(|e| format!("own signature refused: {e}"))?;
+        let mut bad = sig.to_vec();
+        if let Some(b) = bad.last_mut() {
+            *b ^= 1;
+        }
+        refused(verify(msg, &bad), "flipped signature")?;
+        let mut other = msg.to_vec();
+        other.push(0);
+        refused(verify(&other, sig), "altered message")
+    }
+
+    fn round_trip(op: &str, msg: &[u8]) -> TestResult {
+        let error = |e: Error| e.to_string();
+        if op == "rt_sign_mldsa44" {
+            let key = mldsa44::generate_key().map_err(error)?;
+            let public = mldsa44::verifying_key(&key);
+            let sig = mldsa44::sign(&key, msg).map_err(error)?;
+            round_trip_of(&sig, msg, |m, s| mldsa44::verify(&public, m, s))
+        } else {
+            let key = ecdsa_p256::generate_key().map_err(error)?;
+            let public = ecdsa_p256::verifying_key(&key).map_err(error)?;
+            let sig = ecdsa_p256::sign(&key, msg).map_err(error)?;
+            round_trip_of(&sig, msg, |m, s| ecdsa_p256::verify(&public, m, s))
+        }
+    }
+
+    /// The Rust runner's own dispatcher (the producer's is `cross_language::execute_sign_mac`).
+    fn run_line(line: &str) -> TestResult {
+        let tokens: Vec<&str> = line.split(' ').collect();
+        let [op, _id, args @ .., expect] = tokens.as_slice() else {
+            return Err("fewer than three tokens".to_string());
+        };
+        let args = args
+            .iter()
+            .map(|token| bytes(token))
+            .collect::<Result<Vec<_>, _>>()?;
+        match (*op, args.as_slice()) {
+            ("mac_hmac_sha512_compute", [key, data]) => expect_bytes(
+                expect,
+                hmac_sha512::Key::try_from_slice(key)
+                    .and_then(|k| hmac_sha512::compute(&k, data))
+                    .map(|t| t.as_bytes().to_vec()),
+            ),
+            ("mac_hmac_sha512_verify", [key, data, tag]) => expect_status(
+                expect,
+                hmac_sha512::Key::try_from_slice(key)
+                    .and_then(|k| hmac_sha512::verify(&k, data, tag)),
+            ),
+            ("mac_legacy_hmac_sha1_compute", [key, data]) => expect_bytes(
+                expect,
+                legacy_hmac_sha1::Key::try_from_slice(key)
+                    .and_then(|k| legacy_hmac_sha1::compute(&k, data))
+                    .map(|t| t.as_bytes().to_vec()),
+            ),
+            ("mac_legacy_hmac_sha1_verify", [key, data, tag]) => expect_status(
+                expect,
+                legacy_hmac_sha1::Key::try_from_slice(key)
+                    .and_then(|k| legacy_hmac_sha1::verify(&k, data, tag)),
+            ),
+            ("sign_mldsa44_verifying_key", [seed]) => expect_bytes(
+                expect,
+                mldsa44::SigningKey::try_from_slice(seed)
+                    .map(|k| mldsa44::verifying_key(&k).as_bytes().to_vec()),
+            ),
+            ("sign_mldsa44_verify", [key, msg, sig]) => expect_status(
+                expect,
+                mldsa44::VerifyingKey::try_from_slice(key)
+                    .and_then(|k| mldsa44::verify(&k, msg, sig)),
+            ),
+            ("sign_ecdsa_p256_signing_key_import", [key]) => expect_status(
+                expect,
+                ecdsa_p256::SigningKey::try_from_slice(key).map(|_| ()),
+            ),
+            ("sign_ecdsa_p256_verifying_key_import", [key]) => expect_status(
+                expect,
+                ecdsa_p256::VerifyingKey::try_from_slice(key).map(|_| ()),
+            ),
+            ("sign_ecdsa_p256_verifying_key", [key]) => expect_bytes(
+                expect,
+                ecdsa_p256::SigningKey::try_from_slice(key)
+                    .and_then(|k| ecdsa_p256::verifying_key(&k))
+                    .map(|k| k.as_bytes().to_vec()),
+            ),
+            ("sign_ecdsa_p256_verify", [key, msg, sig]) => expect_status(
+                expect,
+                ecdsa_p256::VerifyingKey::try_from_slice(key)
+                    .and_then(|k| ecdsa_p256::verify(&k, msg, sig)),
+            ),
+            (op @ ("rt_sign_mldsa44" | "rt_sign_ecdsa_p256"), [msg]) => {
+                if *expect != "OK" {
+                    return Err(format!("a round trip expects OK, not {expect}"));
+                }
+                round_trip(op, msg)
+            }
+            (op, args) => Err(format!("unknown op `{op}` with {} arguments", args.len())),
+        }
+    }
+
+    #[test]
+    fn the_rust_runner_runs_every_case() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut ran = 0usize;
+        let mut failures = Vec::new();
+        for line in &lines {
+            match run_line(line) {
+                Ok(()) => ran += 1,
+                Err(e) => {
+                    let name: Vec<&str> = line.split(' ').take(2).collect();
+                    failures.push(format!("{}: {e}", name.join(" ")));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} case(s) failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+        assert_eq!(ran, lines.len(), "ran {ran} of {} cases", lines.len());
+        println!("signature and MAC cases: {}", lines.len());
+        Ok(())
+    }
+
+    fn op_of(line: &str) -> &str {
+        line.split(' ').next().unwrap_or_default()
+    }
+
+    fn expect_of(line: &str) -> &str {
+        line.rsplit(' ').next().unwrap_or_default()
+    }
+
+    /// The instrument checks: the runner must fail on an unknown op, a wrong token count, a
+    /// wrong expectation and a wrong code.
+    #[test]
+    fn the_runner_fails_on_what_it_must() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let first_of = |ok: bool| -> Result<&str, String> {
+            lines
+                .iter()
+                .copied()
+                .find(|l| {
+                    op_of(l) == "sign_ecdsa_p256_verify" && expect_of(l).starts_with("ERR:") != ok
+                })
+                .ok_or_else(|| "no `sign_ecdsa_p256_verify` line".to_string())
+        };
+        let replaced = |line: &str, expect: &str| {
+            let mut tokens: Vec<&str> = line.split(' ').collect();
+            tokens.pop();
+            tokens.push(expect);
+            tokens.join(" ")
+        };
+        let good = first_of(true)?;
+        run_line(good)?;
+        assert!(
+            run_line(&good.replacen("sign_ecdsa_p256_verify", "sign_ecdsa_p256_verif", 1)).is_err()
+        );
+        assert!(run_line(&format!("{good} aa")).is_err());
+        assert!(run_line("sign_ecdsa_p256_verify only-two").is_err());
+        assert!(run_line(&replaced(good, "00")).is_err());
+        assert!(run_line(&replaced(good, "ERR:1")).is_err());
+        let failing = first_of(false)?;
+        run_line(failing)?;
+        assert!(run_line(&replaced(failing, "ERR:3")).is_err());
+        assert!(run_line(&replaced(failing, "OK")).is_err());
+        assert!(run_line("hash_sha256_digest id 00 00").is_err());
+        assert!(run_line("rt_sign_mldsa44 id - ERR:1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn every_op_appears_and_the_negatives_are_there() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let present: BTreeSet<&str> = lines.iter().map(|l| op_of(l)).collect();
+        let known: BTreeSet<&str> = cross_language::SIGN_MAC_OPS.iter().copied().collect();
+        assert_eq!(known.len(), cross_language::SIGN_MAC_OPS.len());
+        assert_eq!(present, known, "the file's ops differ from SIGN_MAC_OPS");
+        let header: String = text
+            .lines()
+            .filter(|l| l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for op in &known {
+            assert!(header.contains(op), "the header does not document `{op}`");
+        }
+
+        // The negatives the plan names, by op and case id, each expecting ERR:1.
+        let outcomes: BTreeMap<(&str, &str), &str> = lines
+            .iter()
+            .map(|l| {
+                let mut tokens = l.split(' ');
+                let op = tokens.next().unwrap_or_default();
+                let id = tokens.next().unwrap_or_default();
+                ((op, id), expect_of(l))
+            })
+            .collect();
+        let refused = [
+            ("mac_hmac_sha512_compute", "empty-key"),
+            ("mac_hmac_sha512_verify", "tag-truncate-1"),
+            ("mac_hmac_sha512_verify", "wrong-message"),
+            ("mac_hmac_sha512_verify", "wrong-key"),
+            ("mac_legacy_hmac_sha1_compute", "empty-key"),
+            ("mac_legacy_hmac_sha1_verify", "tag-truncate-1"),
+            ("mac_legacy_hmac_sha1_verify", "wrong-message"),
+            ("mac_legacy_hmac_sha1_verify", "wrong-key"),
+            ("sign_mldsa44_verify", "wrong-message"),
+            ("sign_mldsa44_verify", "wrong-key"),
+            ("sign_ecdsa_p256_signing_key_import", "zero"),
+            ("sign_ecdsa_p256_signing_key_import", "order"),
+            ("sign_ecdsa_p256_verifying_key_import", "compressed-33"),
+            (
+                "sign_ecdsa_p256_verifying_key_import",
+                "compressed-padded-65",
+            ),
+            ("sign_ecdsa_p256_verifying_key_import", "off-curve"),
+            ("sign_ecdsa_p256_verify", "der-trailing-byte"),
+            ("sign_ecdsa_p256_verify", "der-non-minimal-integer"),
+            ("sign_ecdsa_p256_verify", "der-raw-64"),
+            ("sign_ecdsa_p256_verify", "wrong-message"),
+            ("sign_ecdsa_p256_verify", "wrong-key"),
+        ];
+        for case in refused {
+            assert_eq!(outcomes.get(&case), Some(&"ERR:1"), "{case:?}");
+        }
+        let high_s = outcomes.iter().any(|((op, id), expect)| {
+            *op == "sign_ecdsa_p256_verify" && id.starts_with("go-high-s-") && *expect == "OK"
+        });
+        assert!(high_s, "no accepted high-s signature");
+        for line in &lines {
+            let expect = expect_of(line);
+            assert!(
+                !expect.starts_with("ERR:") || expect == "ERR:1",
+                "{}",
+                abbreviate(line)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ids_are_unique_per_op_and_the_count_matches() -> TestResult {
+        let text = committed()?;
+        let lines = non_comment_lines(&text);
+        let mut seen = BTreeSet::new();
+        for line in &lines {
+            let mut tokens = line.split(' ');
+            let key = (
+                tokens.next().unwrap_or_default(),
+                tokens.next().unwrap_or_default(),
+            );
+            assert!(seen.insert(key), "{} {} appears twice", key.0, key.1);
+        }
+        assert_eq!(seen.len(), lines.len());
+        Ok(())
+    }
+}
