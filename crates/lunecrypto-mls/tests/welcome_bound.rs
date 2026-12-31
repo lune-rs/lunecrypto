@@ -1,7 +1,9 @@
-//! The bound on a Welcome's encrypted group information (D142), seen from a joiner that is
-//! handed a hostile Welcome: a ratchet tree that is almost all blank nodes (one byte each on
-//! the wire) costs a few hundred times its size in memory once it is decoded, and a joiner
-//! decodes it before it can check who sent it.
+//! The two bounds on a Welcome (D142), seen from a joiner that is handed a hostile one. A
+//! ratchet tree that is almost all blank nodes (one byte each on the wire) costs a few
+//! hundred times its size in memory once it is decoded, and a joiner decodes it before it
+//! can check who sent it: the group information is bounded. A list of new members with empty
+//! entries costs about 25 times its size, and is decoded before anything else: the whole
+//! Welcome is bounded.
 //!
 //! The Welcome is built here by hand from lunecrypto's own primitives. The primitives the
 //! client runs on record the two calls that matter: the HPKE open that yields the joiner
@@ -226,9 +228,31 @@ fn open_up(message: &[u8]) -> Result<([u8; 32], X25519PublicKey, Vec<u8>), Strin
     Ok((Sha256::digest(&input), init, leaf))
 }
 
+/// `group_info` encrypted as a Welcome carries it, under keys from `joiner_secret` (RFC 9420
+/// §12.4.3.1, no PSK).
+fn encrypt_group_info(joiner_secret: &[u8; 32], group_info: &[u8]) -> Result<Vec<u8>, String> {
+    let intermediate = HkdfSha256::extract(joiner_secret, &[0u8; 32]);
+    let welcome_secret = expand(intermediate.expose_secret(), "welcome", 32)?;
+    let key = ChaCha20Poly1305Key::try_from_slice(&expand(&welcome_secret, "key", 32)?)
+        .map_err(e("key"))?;
+    let nonce = expand(&welcome_secret, "nonce", 12)?;
+    ChaCha20Poly1305::encrypt(&key, &nonce, b"", group_info).map_err(e("encrypt"))
+}
+
+/// Entries for a Welcome's list of new members, `len` bytes in all, that name nobody: three
+/// empty byte strings each (3 bytes on the wire, 72 in memory), and as many bytes more in
+/// the first one as `len` needs.
+fn empty_entries(len: usize) -> Result<Vec<u8>, String> {
+    let extra = u8::try_from(len % 3).map_err(e("extra"))?;
+    let mut out = vec![0; len];
+    *out.get_mut(2).ok_or("too short a padding")? = extra;
+    Ok(out)
+}
+
 /// A Welcome addressed to the key package `reference` whose group secrets are sealed over
-/// `sealed_info_of`, carrying `encrypted_group_info`.
+/// `sealed_info_of`, carrying `encrypted_group_info`. The entries `before` come first.
 fn welcome(
+    before: &[u8],
     reference: &[u8; 32],
     init: &X25519PublicKey,
     joiner_secret: &[u8; 32],
@@ -242,7 +266,7 @@ fn welcome(
     put(&mut info, b"MLS 1.0 Welcome")?;
     put(&mut info, sealed_info_of)?;
     let (enc, ct) = Inner::seal(init, &info, b"", &group_secrets, &mut OsRng).map_err(e("seal"))?;
-    let mut secrets = Vec::new();
+    let mut secrets = before.to_vec();
     put(&mut secrets, reference)?;
     put(&mut secrets, &enc)?;
     put(&mut secrets, &ct)?;
@@ -252,47 +276,109 @@ fn welcome(
     Ok(out)
 }
 
-// ---- The test ------------------------------------------------------------------------------
+// ---- The tests -----------------------------------------------------------------------------
 
-#[test]
-fn a_blank_tree_welcome_is_refused_at_the_provider_past_the_bound() -> TestResult {
-    let mut victim =
-        Client::<Recorded, XChaCha20Poly1305>::generate_with_rng(&mut OsRng, b"victim")
-            .map_err(e("victim"))?;
+type Victim = Client<Recorded, XChaCha20Poly1305>;
+
+/// A client with one key package, as `MLSMessage` bytes.
+fn victim() -> Result<(Victim, Vec<u8>), String> {
+    let mut victim = Victim::generate_with_rng(&mut OsRng, b"victim").map_err(e("victim"))?;
     let message = victim
         .key_packages_with_rng(&mut OsRng, 1)
         .map_err(e("key package"))?
         .remove(0);
+    Ok((victim, message))
+}
+
+/// Joins with `welcome`, which must be `Rejected`; returns what the primitives were asked.
+fn rejected(victim: &Victim, welcome: &[u8], what: &str) -> Result<Vec<Call>, String> {
+    taken();
+    match victim.join_with_rng(&mut OsRng, welcome).err() {
+        Some(Error::Rejected) => Ok(taken()),
+        other => Err(format!("{what}: {other:?}")),
+    }
+}
+
+/// The length cap of a Welcome (D142). The list of new members is decoded before anything in
+/// a Welcome can be checked, and padding it costs a joiner memory; only the length limits it.
+#[test]
+fn a_padded_welcome_is_read_at_the_length_cap_and_not_past_it() -> TestResult {
+    const CAP: usize = 2 << 20;
+    let (victim, message) = victim()?;
+    let (reference, init, leaf) = open_up(&message)?;
+    let joiner_secret = [7u8; 32];
+    let encrypted = encrypt_group_info(&joiner_secret, &group_info(&leaf, 100, b"grp1")?)?;
+    // The victim's own entry comes last, after the padding.
+    let of = |padding: usize| {
+        let before = empty_entries(padding)?;
+        welcome(
+            &before,
+            &reference,
+            &init,
+            &joiner_secret,
+            &encrypted,
+            &encrypted,
+        )
+    };
+    let guess = 1 << 20;
+    let at_cap = guess + CAP - of(guess)?.len();
+    let info_len = encrypted.len() + 18; // the label and the two lengths
+
+    for (len, want) in [
+        (
+            CAP,
+            vec![
+                Call::HpkeOpen(info_len, None),
+                Call::AeadOpen(encrypted.len(), true),
+            ],
+        ),
+        (CAP + 1, vec![]),
+    ] {
+        let padded = of(at_cap + len - CAP)?;
+        if padded.len() != len {
+            return Err(format!("a Welcome of {} bytes, not {len}", padded.len()));
+        }
+        let calls = rejected(&victim, &padded, "a padded welcome")?;
+        if calls != want {
+            return Err(format!("{len} bytes: {calls:?}"));
+        }
+    }
+    if victim.key_package_count() != 1 {
+        return Err("a refused welcome used up the key package".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_blank_tree_welcome_is_refused_at_the_provider_past_the_bound() -> TestResult {
+    let (victim, message) = victim()?;
     let (reference, init, leaf) = open_up(&message)?;
 
     // The HPKE info is the label "MLS 1.0 Welcome" and the encrypted group information, 20
     // bytes more than the latter; the AEAD adds 16 bytes to the group information.
     let joiner_secret = [7u8; 32];
     let group_info = group_info_of(&leaf, MAX_MLS_INFO_LEN - 36)?;
-    let intermediate = HkdfSha256::extract(&joiner_secret, &[0u8; 32]);
-    let welcome_secret = expand(intermediate.expose_secret(), "welcome", 32)?;
-    let key = ChaCha20Poly1305Key::try_from_slice(&expand(&welcome_secret, "key", 32)?)
-        .map_err(e("key"))?;
-    let nonce = expand(&welcome_secret, "nonce", 12)?;
-    let encrypted =
-        ChaCha20Poly1305::encrypt(&key, &nonce, b"", &group_info).map_err(e("encrypt"))?;
-    let at_bound = welcome(&reference, &init, &joiner_secret, &encrypted, &encrypted)?;
+    let encrypted = encrypt_group_info(&joiner_secret, &group_info)?;
+    let at_bound = welcome(
+        b"",
+        &reference,
+        &init,
+        &joiner_secret,
+        &encrypted,
+        &encrypted,
+    )?;
     let mut longer = encrypted.clone();
     longer.push(0);
     // The info of the longer one cannot be sealed; its length is refused before anything
     // else, so what the secrets were sealed over does not matter.
-    let past_bound = welcome(&reference, &init, &joiner_secret, &encrypted, &longer)?;
+    let past_bound = welcome(b"", &reference, &init, &joiner_secret, &encrypted, &longer)?;
 
     let export_key = XChaCha20Poly1305Key::from_bytes([0x5A; 32]);
     let before = victim.key_package_count();
-    taken();
 
     // At the bound: the joiner secret and the group information open, so openmls gets the
     // tree, builds it and rejects it.
-    if victim.join_with_rng(&mut OsRng, &at_bound).err() != Some(Error::Rejected) {
-        return Err("the welcome at the bound was not rejected".into());
-    }
-    let calls = taken();
+    let calls = rejected(&victim, &at_bound, "at the bound")?;
     let want = [
         Call::HpkeOpen(MAX_MLS_INFO_LEN, None),
         Call::AeadOpen(encrypted.len(), true),
@@ -303,10 +389,7 @@ fn a_blank_tree_welcome_is_refused_at_the_provider_past_the_bound() -> TestResul
 
     // One byte more: refused for its length at the HPKE open, so nothing is decrypted and
     // openmls never sees a tree.
-    if victim.join_with_rng(&mut OsRng, &past_bound).err() != Some(Error::Rejected) {
-        return Err("the welcome past the bound was not rejected".into());
-    }
-    let calls = taken();
+    let calls = rejected(&victim, &past_bound, "past the bound")?;
     if calls
         != [Call::HpkeOpen(
             MAX_MLS_INFO_LEN + 1,

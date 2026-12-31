@@ -63,9 +63,9 @@
 //!   so a larger group made by another implementation cannot be joined.
 //!   [`Group::process`] does not count members. The work of one `add` grows with the number
 //!   of new members times the size of the group. A peer still on lunecrypto 1.0.0 cannot
-//!   join once the group
-//!   information in the Welcome is over 65530 bytes (about 360 members with identities of 8
-//!   to 10 bytes); 1.0.0 members already in the group stay in it, but cannot add members.
+//!   join once the group information in the Welcome is over 65530 bytes (about 360 members
+//!   with identities of 8 to 10 bytes); 1.0.0 members already in the group stay in it, but
+//!   cannot add members.
 //! - **No external commits, external proposals or pre-shared keys.** Every commit carries its
 //!   proposals inline, handshake messages are encrypted, and credentials are Basic ones. An
 //!   incoming external commit or proposal is `Rejected`.
@@ -74,9 +74,10 @@
 //!   encrypts update-path nodes on several threads on native targets. So key packages, commits,
 //!   Welcomes, messages and exports are not reproducible under an injected [`Rng`], though every
 //!   byte of randomness is drawn from it.
-//! - **Untrusted input reaches a large parser.** Sizes are capped before parsing (key
-//!   packages 1 MiB, Welcomes and commits 16 MiB), and every failure is `Rejected` without a
-//!   reason, but the parser is openmls's.
+//! - **Untrusted input reaches a large parser.** The size (key packages 1 MiB, Welcomes 2 MiB,
+//!   commits and other group messages 16 MiB) and the message type are checked before parsing,
+//!   and every failure is `Rejected` without a reason, but the parser is openmls's.
+//!   [`Client::join`] says what a hostile Welcome costs.
 //!
 //! # State: persist before you act
 //!
@@ -576,7 +577,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// - [`Error::Rejected`] if the Welcome is over 16 MiB or its group information is over
+    /// - [`Error::Rejected`] if the Welcome is over 2 MiB or its group information is over
     ///   512 KiB, does not parse, names none of this client's key packages, does not decrypt
     ///   or verify, is in an unsupported suite, or carries a member without a Basic
     ///   credential.
@@ -585,11 +586,17 @@ impl Client {
     /// # Security
     ///
     /// Takes untrusted input. Nothing in a Welcome is trustworthy until
-    /// [`PendingJoin::accept`] has compared the inviter's fingerprint. The ratchet tree is
-    /// built before the sender can be checked, so anyone who holds one of your key packages
-    /// can make each call use memory and time: at the 512 KiB bound, about 136 MB and 46 ms
-    /// for a tree of blank nodes, or up to 165 ms with less memory for other shapes (measured
-    /// on a Mac mini, release build).
+    /// [`PendingJoin::accept`] has compared the inviter's fingerprint. Two parts are decoded
+    /// before the sender can be checked, so a hostile Welcome costs memory and time:
+    ///
+    /// - The list of new members, from anyone: a 2 MiB Welcome of empty entries costs about
+    ///   57 MB and 35 ms.
+    /// - The ratchet tree, from anyone who holds one of your key packages: with both parts at
+    ///   their limits a call costs about 176 MB and 0.1 s, and other tree shapes take about
+    ///   0.24 s with less memory.
+    ///
+    /// These were measured on a Mac mini (release build, whole process). A longer Welcome and
+    /// any other type of message are refused before they are decoded.
     ///
     /// # Examples
     ///

@@ -643,6 +643,11 @@ pub unsafe extern "C" fn lc_mls_client_forget_key_packages_before(
 /// (`lc_mls_pending_join_inviter`, `lc_mls_pending_join_member`), then
 /// `lc_mls_pending_join_accept` with the inviter's fingerprint learned out of band.
 ///
+/// A hostile Welcome costs memory and time before it is refused: about 57 MB and 35 ms from
+/// anyone, about 176 MB and 0.1 to 0.24 s from someone who holds one of this client's key
+/// packages (measured on a Mac mini; `docs/guide/security.md`, "Groups hold up to 1000
+/// members").
+///
 /// # Safety
 ///
 /// - `client` must be a live client handle, not used by another thread during the call.
@@ -652,7 +657,7 @@ pub unsafe extern "C" fn lc_mls_client_forget_key_packages_before(
 ///
 /// # Errors
 ///
-/// - `LC_ERROR_REJECTED`: the Welcome is over 16 MiB or its group information is over
+/// - `LC_ERROR_REJECTED`: the Welcome is over 2 MiB or its group information is over
 ///   512 KiB, does not parse, names none of this client's key packages, does not decrypt or
 ///   verify, is in an unsupported suite, or carries a member without a Basic credential.
 ///   One opaque error. A larger group made by another implementation cannot be joined.

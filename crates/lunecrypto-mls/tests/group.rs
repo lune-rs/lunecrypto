@@ -911,6 +911,16 @@ fn exported(group: &G, members: usize, what: &str) -> Result<G, String> {
     Ok(back)
 }
 
+/// The bytes a Welcome for `new` members spends on each of them. They all take the same.
+fn entry_len(welcome: &[u8], new: usize) -> Result<usize, String> {
+    // version ‖ wire_format ‖ cipher_suite ‖ secrets<V> ‖ encrypted_group_info<V>
+    let (secrets, _) = varint(welcome.get(6..).ok_or("short")?)?;
+    if secrets % new != 0 {
+        return Err(format!("{secrets} bytes for {new} members"));
+    }
+    Ok(secrets / new)
+}
+
 /// Alice adds `LARGEST - 1` members in one commit. The group exports and imports with the
 /// commit pending, after it, and on the joiner's side; one more member is refused and the
 /// group carries on. `add` counts members, so this covers the receiver's state too.
@@ -940,7 +950,20 @@ fn the_largest_group(identity_len: usize) -> TestResult {
     a.confirm_commit().map_err(e("confirm"))?;
     let mut a = exported(&a, LARGEST, "confirmed")?;
     let mut joiner = joiner.ok_or("no joiner")?;
-    let from_welcome = join(&mut joiner, welcome(&out)?, &alice)?;
+    let invitation = welcome(&out)?;
+    let entry = entry_len(invitation, LARGEST - 1)?;
+    println!(
+        "a Welcome for {} members with identities of {identity_len} bytes: {} bytes, {entry} \
+         for each",
+        LARGEST - 1,
+        invitation.len()
+    );
+    // `join` reads a Welcome of up to 2 MiB; `src/openmls/group.rs` counts 256 bytes for
+    // each new member when it proves at compile time that `add` cannot make a longer one.
+    if invitation.len() > (2 << 20) / 2 || entry > 256 {
+        return Err("the largest Welcome is not far below the length cap".into());
+    }
+    let from_welcome = join(&mut joiner, invitation, &alice)?;
     let mut b = exported(&from_welcome, LARGEST, "joined")?;
     say(&mut a, &mut [&mut b], b"from alice")?;
     say(&mut b, &mut [&mut a], b"from the joiner")?;

@@ -73,7 +73,7 @@ pub const MAX_INFO_LEN: usize = 65530;
 ///
 /// The bound is small on purpose. A joiner decodes the whole ratchet tree before it can
 /// check who sent it, and a tree made to be expensive costs a few hundred times its size
-/// in memory. Refusing the `info` comes first, so a longer one costs nothing.
+/// in memory. A longer `info` is refused before the tree is decoded.
 ///
 /// # Examples
 ///

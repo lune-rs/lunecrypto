@@ -572,10 +572,20 @@ and is not shown to cover this version or this glue. What it gives and what it d
   applies the same 512 KiB, so **a larger group made by another implementation cannot be joined**.
   Commits are not checked for the number of members (`process` does not count them), because
   refusing one member's commit would split the group; the 16 MiB parse cap of a commit stands.
-  Why the bound is this small: a joiner builds the ratchet tree before it can check who sent the
-  Welcome, so anyone who holds one of your key packages can send one that costs memory and time.
-  Measured on a Mac mini (release build) at the bound, each attempt costs about 136 MB of memory and
-  46 ms with a tree of blank nodes, and up to 165 ms with less memory with other tree shapes.
+  Why the bound is this small: a joiner decodes parts of a Welcome before it can check who sent it,
+  so a hostile Welcome costs memory and time on every attempt, although it is `Rejected`. Two bounds
+  limit that, the 512 KiB of group information and 2 MiB for the whole Welcome (one for 999 new
+  members takes 642,124 bytes at the group information bound). What it costs, measured on a Mac mini
+  (release build, memory of the whole process):
+  - **Anyone** can pad the list of new members, which is decoded first: about 57 MB and 35 ms.
+  - **Someone who holds one of your key packages** can also make you decode a ratchet tree. A tree of
+    blank nodes and a padded list, both at their bounds, cost about 176 MB and 0.1 s; other tree
+    shapes take about 0.24 s with about 78 MB.
+  - A longer Welcome, or a message of another type given to `join`, is refused before it is decoded.
+    So is every message given to `process` that is not a `PrivateMessage`. A `PrivateMessage` of
+    16 MiB from outside the group costs about 39 MB, itself included, and 2 ms. What a member of the
+    group encrypts is decoded in full, up to that 16 MiB cap, before its signature is checked.
+
   A future post-quantum suite needs a bound of its own, because its tree is several times larger.
   Technically, the group information goes into the HPKE `info` input of the Welcome's encryption,
   so the DHKEM suites MLS uses accept an `info` of up to 512 KiB; the sealed box, `kex` and pairing
@@ -583,9 +593,9 @@ and is not shown to cover this version or this glue. What it gives and what it d
   applies only to its SHAKE key derivation, which lunecrypto does not use. The work of one add grows
   with the number of new members times the size of the group: adding 999 members at once hashes
   about 180 MB with identities of 10 bytes and about 520 MB with identities of 356 bytes.
-  **A peer still on lunecrypto 1.0.0** cannot join once the group information in the Welcome is over 65530 bytes (about 360 members
-  with identities of 8 to 10 bytes); 1.0.0 members already in the group stay in it and can send,
-  receive and commit updates, but cannot add members.
+  **A peer still on lunecrypto 1.0.0** cannot join once the group information in the Welcome is over
+  65530 bytes (about 360 members with identities of 8 to 10 bytes); 1.0.0 members already in the
+  group stay in it and can send, receive and commit updates, but cannot add members.
 - **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the
   gate and needs the network. It clones openmls at tag `openmls-v0.10.0`, proves the clone's `openmls/src`,
   `traits/src` and `openmls_test/src` equal the crates.io packages, builds a shim named
@@ -619,12 +629,12 @@ and is not shown to cover this version or this glue. What it gives and what it d
   the URL, commit and sha256 of both files. The other 18 KAT files need openmls internals and run
   only in the harness, from the clone.
 - **openmls can panic on bad input, and lunecrypto does not hide it (decision D98).** The rules
-  against `unwrap` and `panic!` bind lunecrypto's code, not openmls's. lunecrypto caps every input
-  before parsing (1 MiB for a key package, 16 MiB for a Welcome or a commit, the plaintext plus
-  1 MiB for a message), refuses an oversize one as `Rejected`, and runs a deterministic mutation
-  test (at least 10,000 single-byte and truncation mutations per input kind) that must end in `Ok`
-  or `Err`. A panic found is reported upstream and to the user; it is never wrapped in
-  `catch_unwind`. In WebAssembly a panic is an opaque trap that ends the module.
+  against `unwrap` and `panic!` bind lunecrypto's code, not openmls's. lunecrypto checks the length
+  of every input (at most 1 MiB for a key package, 2 MiB for a Welcome, 16 MiB for a commit or
+  another group message) and its message type before parsing, refuses any other as `Rejected`, and
+  runs a deterministic mutation test (at least 10,000 single-byte and truncation mutations per input
+  kind) that must end in `Ok` or `Err`. A panic found is reported upstream and to the user; it is
+  never wrapped in `catch_unwind`. In WebAssembly a panic is an opaque trap that ends the module.
 - **What the bindings copy.** The JavaScript binding copies every byte input into a zeroizing
   buffer in wasm memory. The C and Go bindings read the caller's buffer in place (the caller owns
   and wipes it). Bytes the library produces and that are secret (a decrypted plaintext) are copies

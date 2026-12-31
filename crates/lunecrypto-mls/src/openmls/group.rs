@@ -17,6 +17,7 @@ use core::marker::PhantomData;
 use std::collections::BTreeSet;
 
 use lunecrypto_core::hash::Hash;
+use lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN;
 use lunecrypto_core::sign::{Ed25519SigningKey, SignatureScheme as _};
 use lunecrypto_core::{Error, MlsPrimitives, Rng, SecretVec};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
@@ -25,7 +26,7 @@ use openmls::prelude::{
     GroupId, Initial, KeyPackage, KeyPackageBundle, KeyPackageRef, LeafNode, LeafNodeIndex,
     MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
     MlsMessageOut, PURE_CIPHERTEXT_WIRE_FORMAT_POLICY, ProcessedMessageContent, ProtocolVersion,
-    Sender, StagedCommit, StagedWelcome,
+    Sender, StagedCommit, StagedWelcome, WireFormat,
 };
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::signatures::{Signer, SignerError};
@@ -46,8 +47,17 @@ use crate::trust::{Member, Suite};
 const MAX_GROUP_MEMBERS: usize = 1000;
 /// The largest key package `parse_key_package` reads (D89), checked before parsing.
 pub(crate) const MAX_KEY_PACKAGE_LEN: usize = 1 << 20;
-/// The largest Welcome `join` reads (D89), checked before parsing.
-pub(crate) const MAX_WELCOME_LEN: usize = 16 << 20;
+/// The largest Welcome `join` reads (D142), checked before parsing. A Welcome is its group
+/// information (at most `MAX_MLS_INFO_LEN`) and one entry per new member, so none that can
+/// be joined comes near this; a longer one is padding, and padding costs a joiner about 25
+/// times its length in memory.
+pub(crate) const MAX_WELCOME_LEN: usize = 2 << 20;
+/// More than one new member adds to a Welcome: 118 bytes, or 152 with a path secret.
+const MAX_WELCOME_ENTRY_LEN: usize = 256;
+// `add` never makes a Welcome that `join` refuses for its length. The group information
+// bound includes the framing around it; the 64 bytes are for the header and the two lengths.
+const _: () =
+    assert!(MAX_MLS_INFO_LEN + MAX_GROUP_MEMBERS * MAX_WELCOME_ENTRY_LEN + 64 <= MAX_WELCOME_LEN);
 /// The largest message `process` reads (D89): commits and application messages, checked
 /// before parsing.
 pub(crate) const MAX_MESSAGE_LEN: usize = 16 << 20;
@@ -329,11 +339,27 @@ fn serialize(message: &MlsMessageOut) -> Result<Vec<u8>, Error> {
         .map_err(|_| Error::InvalidParameter)
 }
 
-/// Parses an `MLSMessage` of at most `max` bytes, nothing after it.
-fn parse_message(bytes: &[u8], max: usize) -> Result<MlsMessageBodyIn, Error> {
-    if bytes.len() > max {
+/// Parses an `MLSMessage` of at most `max` bytes, nothing after it, whose body is an
+/// `expected`.
+///
+/// The length and the 4-byte header (`version ‖ wire_format`, RFC 9420 §6) are checked
+/// before anything is decoded. openmls decodes a list element by element with no limit on
+/// their number, and an element of 3 bytes can take 72 in memory, so a type the caller would
+/// refuse afterwards must not be decoded at all (D142).
+fn parse_message(
+    bytes: &[u8],
+    max: usize,
+    expected: WireFormat,
+) -> Result<MlsMessageBodyIn, Error> {
+    let [v0, v1, w0, w1] = *bytes.first_chunk::<4>().ok_or(Error::Rejected)?;
+    if bytes.len() > max
+        || ProtocolVersion::from(u16::from_be_bytes([v0, v1])) != ProtocolVersion::Mls10
+        || u16::from_be_bytes([w0, w1]) != expected as u16
+    {
         return Err(Error::Rejected);
     }
+    #[cfg(test)]
+    tests::count_decode();
     MlsMessageIn::tls_deserialize_exact(bytes)
         .map(MlsMessageIn::extract)
         .map_err(|_| Error::Rejected)
@@ -356,7 +382,8 @@ pub(crate) struct ParsedKeyPackage {
 /// leaf-node signature, lifetime against the clock, protocol version, suite. Every failure is
 /// [`Error::Rejected`].
 pub(crate) fn parse_key_package<P: MlsPrimitives>(bytes: &[u8]) -> Result<ParsedKeyPackage, Error> {
-    let MlsMessageBodyIn::KeyPackage(key_package) = parse_message(bytes, MAX_KEY_PACKAGE_LEN)?
+    let MlsMessageBodyIn::KeyPackage(key_package) =
+        parse_message(bytes, MAX_KEY_PACKAGE_LEN, WireFormat::KeyPackage)?
     else {
         return Err(Error::Rejected);
     };
@@ -496,7 +523,9 @@ impl ClientCore {
         rng: &mut (dyn Rng + Send),
         welcome: &[u8],
     ) -> Result<JoinCore, Error> {
-        let MlsMessageBodyIn::Welcome(welcome) = parse_message(welcome, MAX_WELCOME_LEN)? else {
+        let MlsMessageBodyIn::Welcome(welcome) =
+            parse_message(welcome, MAX_WELCOME_LEN, WireFormat::Welcome)?
+        else {
             return Err(Error::Rejected);
         };
         // Read-only lookup in the client's store: the first secret addressed to one of ours.
@@ -911,7 +940,8 @@ impl GroupCore {
         }
         // Members send only PrivateMessages (D90); a PublicMessage is an external commit or
         // proposal, or a member ignoring the policy.
-        let MlsMessageBodyIn::PrivateMessage(message) = parse_message(message, MAX_MESSAGE_LEN)?
+        let MlsMessageBodyIn::PrivateMessage(message) =
+            parse_message(message, MAX_MESSAGE_LEN, WireFormat::PrivateMessage)?
         else {
             return Err(Error::Rejected);
         };
@@ -1030,12 +1060,15 @@ mod tests {
     //! Gates that need an input only openmls can forge (another implementation's commit
     //! that changes a signature key or a credential, a PublicMessage commit, an external
     //! commit, a member proposal, a key package with a large extension), the signer's known
-    //! answers, the D89 cap order and the Welcome `info` bound at the provider seam.
+    //! answers, the length and type checks that come before openmls's parser (D89, D142) and
+    //! the Welcome `info` bound at the provider seam.
+
+    use std::sync::{Mutex, PoisonError};
+    use std::thread::{self, ThreadId};
 
     use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls as P, XChaCha20Poly1305};
     use lunecrypto_core::Secret;
     use lunecrypto_core::aead::XChaCha20Poly1305Key;
-    use lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN;
     use openmls::prelude::{
         ApplicationIdExtension, Extension, Extensions, LeafNodeParameters, NewSignerBundle,
         PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
@@ -1048,6 +1081,31 @@ mod tests {
     use crate::envelope::{self, Fields, Kind};
 
     type TestResult = Result<(), String>;
+
+    /// The thread of every call that reached openmls's parser. Tests run on threads of their
+    /// own, so each one counts its own.
+    static DECODES: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
+
+    /// The decodes of this thread since the last call, and none left.
+    fn take_decodes() -> usize {
+        let mut all = DECODES.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = all.len();
+        all.retain(|id| *id != thread::current().id());
+        before - all.len()
+    }
+
+    /// `parse_message` calls this when it hands input to openmls's parser.
+    pub(super) fn count_decode() {
+        let mut all = DECODES.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(thread::current().id());
+    }
+
+    /// Runs `f` and returns its error and how often it reached openmls's parser.
+    fn decodes<T>(f: impl FnOnce() -> Result<T, Error>) -> (Option<Error>, usize) {
+        take_decodes();
+        let error = f().err();
+        (error, take_decodes())
+    }
 
     fn e<T: core::fmt::Debug>(what: &'static str) -> impl FnOnce(T) -> String {
         move |x| format!("{what}: {x:?}")
@@ -1279,21 +1337,27 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn an_external_commit_is_rejected() -> TestResult {
-        let Pair { alice, mut a, .. } = pair()?;
-        let carol = ClientCore::generate::<P>(&mut OsRng, b"carol").map_err(e("carol"))?;
-        let signer = KeySigner::<P>::new(alice.credentials.key());
-        let group_info = run::<P, _>(Some(&mut OsRng), &a.store, |provider| {
-            let info = a
+    /// `group`'s signed `GroupInfo` as an `MLSMessage`, which lunecrypto itself never sends.
+    fn group_info(member: &ClientCore, group: &GroupCore) -> Result<Vec<u8>, String> {
+        let signer = KeySigner::<P>::new(member.credentials.key());
+        run::<P, _>(Some(&mut OsRng), &group.store, |provider| {
+            let info = group
                 .mls
                 .export_group_info(provider.crypto(), &signer, true)
                 .map_err(|_| Error::InvalidParameter)?;
             serialize(&info)
         })
-        .map_err(e("group info"))?;
+        .map_err(e("group info"))
+    }
+
+    #[test]
+    fn an_external_commit_is_rejected() -> TestResult {
+        let Pair { alice, mut a, .. } = pair()?;
+        let carol = ClientCore::generate::<P>(&mut OsRng, b"carol").map_err(e("carol"))?;
+        let group_info = group_info(&alice, &a)?;
         let MlsMessageBodyIn::GroupInfo(info) =
-            parse_message(&group_info, MAX_MESSAGE_LEN).map_err(e("parse"))?
+            parse_message(&group_info, MAX_MESSAGE_LEN, WireFormat::GroupInfo)
+                .map_err(e("parse"))?
         else {
             return Err("not a group info".into());
         };
@@ -1354,17 +1418,162 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn the_size_caps_come_before_parsing() -> TestResult {
-        let mut bob = ClientCore::generate::<P>(&mut OsRng, b"bob").map_err(e("bob"))?;
-        let bytes = bob
+    // ---- What is checked before openmls's parser runs (D89, D142) --------------------------
+
+    const REFUSED_UNREAD: (Option<Error>, usize) = (Some(Error::Rejected), 0);
+    const REJECTED_BY_THE_PARSER: (Option<Error>, usize) = (Some(Error::Rejected), 1);
+
+    /// A group of Alice and Bob, and one valid message of every type a stranger can send.
+    struct Messages {
+        pair: Pair,
+        key_package: Vec<u8>,
+        welcome: Vec<u8>,
+        private: Vec<u8>,
+        group_info: Vec<u8>,
+    }
+
+    fn messages() -> Result<Messages, String> {
+        let mut pair = pair()?;
+        let mut carol = ClientCore::generate::<P>(&mut OsRng, b"carol").map_err(e("carol"))?;
+        let key_package = carol
             .key_packages::<P>(&mut OsRng, Suite::default(), 1)
             .map_err(e("kp"))?
             .remove(0);
-        // The same valid bytes parse under a cap of their length and not under one less.
-        parse_message(&bytes, bytes.len()).map_err(e("at the cap"))?;
-        if parse_message(&bytes, bytes.len() - 1).err() != Some(Error::Rejected) {
-            return Err("one byte over the cap was parsed".into());
+        let parsed = parse_key_package::<P>(&key_package).map_err(e("parse"))?;
+        let private = pair
+            .b
+            .encrypt::<P>(&mut OsRng, b"from bob")
+            .map_err(e("encrypt"))?;
+        let group_info = group_info(&pair.alice, &pair.a)?;
+        let out = pair
+            .a
+            .add::<P>(&mut OsRng, &[&parsed.key_package])
+            .map_err(e("add"))?;
+        pair.a.discard_commit::<P>().map_err(e("discard"))?;
+        Ok(Messages {
+            pair,
+            key_package,
+            welcome: out.welcome.ok_or("no welcome")?,
+            private,
+            group_info,
+        })
+    }
+
+    /// The header of an `MLSMessage` of type `wire_format` and zeros, `len` bytes in all.
+    fn header_and_zeros(wire_format: WireFormat, len: usize) -> Vec<u8> {
+        let mut out = vec![0, 1];
+        out.extend_from_slice(&(wire_format as u16).to_be_bytes());
+        out.resize(len, 0);
+        out
+    }
+
+    #[test]
+    fn only_the_expected_type_within_its_cap_reaches_the_parser() -> TestResult {
+        let m = messages()?;
+        let valid = [
+            (WireFormat::KeyPackage, &m.key_package),
+            (WireFormat::Welcome, &m.welcome),
+            (WireFormat::PrivateMessage, &m.private),
+            (WireFormat::GroupInfo, &m.group_info),
+        ];
+        for (wire_format, bytes) in valid {
+            // A valid body under another type's header check is not decoded; under its own it
+            // is, up to a cap of exactly its length.
+            for (expected, _) in valid {
+                let got = decodes(|| parse_message(bytes, bytes.len(), expected));
+                let want = if expected == wire_format {
+                    (None, 1)
+                } else {
+                    REFUSED_UNREAD
+                };
+                if got != want {
+                    return Err(format!("{wire_format:?} as {expected:?}: {got:?}"));
+                }
+            }
+            if decodes(|| parse_message(bytes, bytes.len() - 1, wire_format)) != REFUSED_UNREAD {
+                return Err(format!("{wire_format:?} one byte over the cap was read"));
+            }
+            // The right header with a broken body does reach the parser.
+            let broken = bytes.get(..bytes.len() - 1).ok_or("empty")?;
+            if decodes(|| parse_message(broken, bytes.len(), wire_format)) != REJECTED_BY_THE_PARSER
+            {
+                return Err(format!("{wire_format:?} broken: not the parser's answer"));
+            }
+            // Too short for a header, and another protocol version.
+            for n in 0..4 {
+                let short = bytes.get(..n).ok_or("empty")?;
+                if decodes(|| parse_message(short, bytes.len(), wire_format)) != REFUSED_UNREAD {
+                    return Err(format!("{wire_format:?}: {n} bytes were read"));
+                }
+            }
+            for version in [[0, 0], [0, 2], [1, 1]] {
+                let mut other = bytes.clone();
+                other.splice(..2, version);
+                if decodes(|| parse_message(&other, bytes.len(), wire_format)) != REFUSED_UNREAD {
+                    return Err(format!("{wire_format:?} of version {version:?} was read"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_entry_point_refuses_another_type_and_an_oversize_input_unread() -> TestResult {
+        let Messages {
+            pair: Pair { mut a, bob, .. },
+            key_package,
+            welcome,
+            private,
+            group_info,
+        } = messages()?;
+
+        for (what, bytes) in [
+            ("a Welcome", &welcome),
+            ("a GroupInfo", &group_info),
+            ("a KeyPackage", &key_package),
+        ] {
+            if decodes(|| a.process::<P>(bytes)) != REFUSED_UNREAD {
+                return Err(format!("process read {what}"));
+            }
+        }
+        for (what, bytes) in [
+            ("a KeyPackage", &key_package),
+            ("a GroupInfo", &group_info),
+            ("a PrivateMessage", &private),
+        ] {
+            if decodes(|| bob.join::<P>(&mut OsRng, bytes)) != REFUSED_UNREAD {
+                return Err(format!("join read {what}"));
+            }
+        }
+        for (what, bytes) in [
+            ("a Welcome", &welcome),
+            ("a GroupInfo", &group_info),
+            ("a PrivateMessage", &private),
+        ] {
+            if decodes(|| parse_key_package::<P>(bytes)) != REFUSED_UNREAD {
+                return Err(format!("parse_key_package read {what}"));
+            }
+        }
+
+        // Each entry point reads its own type up to its cap and not one byte more.
+        for (cap, want) in [(0, REJECTED_BY_THE_PARSER), (1, REFUSED_UNREAD)] {
+            let bytes = header_and_zeros(WireFormat::PrivateMessage, MAX_MESSAGE_LEN + cap);
+            if decodes(|| a.process::<P>(&bytes)) != want {
+                return Err(format!("process at its cap and {cap}"));
+            }
+            let bytes = header_and_zeros(WireFormat::Welcome, MAX_WELCOME_LEN + cap);
+            if decodes(|| bob.join::<P>(&mut OsRng, &bytes)) != want {
+                return Err(format!("join at its cap and {cap}"));
+            }
+            let bytes = header_and_zeros(WireFormat::KeyPackage, MAX_KEY_PACKAGE_LEN + cap);
+            if decodes(|| parse_key_package::<P>(&bytes)) != want {
+                return Err(format!("parse_key_package at its cap and {cap}"));
+            }
+        }
+
+        // The group still reads its own type.
+        if decodes(|| a.process::<P>(&private)) != (None, 1) {
+            return Err("bob's message was not read".into());
         }
         Ok(())
     }
