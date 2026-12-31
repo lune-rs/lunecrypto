@@ -215,6 +215,46 @@ public_impls!(lc_mac_hmac_sha256_tag_t);
 /// The default MAC's tag, written by `lc_mac_compute`: HMAC-SHA-256.
 pub type lc_mac_tag_t = lc_mac_hmac_sha256_tag_t;
 
+/// Length in bytes of an HMAC-SHA-512 key made by `lc_mac_hmac_sha512_generate_key`.
+/// Keys you bring may have any length of at least one byte.
+pub const LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN: usize = 64;
+
+/// Length in bytes of an HMAC-SHA-512 tag.
+pub const LC_MAC_HMAC_SHA512_TAG_LEN: usize = 64;
+
+/// An HMAC-SHA-512 tag (64 bytes). Compare tags only with `lc_mac_hmac_sha512_verify`,
+/// never with `memcmp`. Public.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct lc_mac_hmac_sha512_tag_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_MAC_HMAC_SHA512_TAG_LEN],
+}
+public_impls!(lc_mac_hmac_sha512_tag_t);
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// Length in bytes of an HMAC-SHA-1 key made by `lc_mac_legacy_hmac_sha1_generate_key`.
+/// Keys you bring may have any length of at least one byte.
+pub const LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN: usize = 20;
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// Length in bytes of an HMAC-SHA-1 tag.
+pub const LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN: usize = 20;
+
+/// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+///
+/// An HMAC-SHA-1 tag (20 bytes). Compare tags only with `lc_mac_legacy_hmac_sha1_verify`,
+/// never with `memcmp`. Public.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct lc_mac_legacy_hmac_sha1_tag_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN],
+}
+public_impls!(lc_mac_legacy_hmac_sha1_tag_t);
+
 // ---- kdf ----
 
 /// Length in bytes of an HKDF-SHA-256 pseudorandom key.

@@ -2,8 +2,9 @@
 
 use lunecrypto_backend_rustcrypto::{
     Aes128Gcm, Aes256Gcm, Argon2id, Blake3, ChaCha20Poly1305, Ed25519, HkdfSha256, HmacSha256,
-    MlDsa44, MlDsa65, MlDsa87, MlKem768, MlKem1024, MlKem1024HkdfSha384Aes256GcmPsk, Sha3_256,
-    Sha256, Sha512, X25519, XChaCha20Poly1305, XWing, XWingHkdfSha256ChaCha20Poly1305,
+    HmacSha512, LegacyHmacSha1, MlDsa44, MlDsa65, MlDsa87, MlKem768, MlKem1024,
+    MlKem1024HkdfSha384Aes256GcmPsk, Sha3_256, Sha256, Sha512, X25519, XChaCha20Poly1305, XWing,
+    XWingHkdfSha256ChaCha20Poly1305,
 };
 use lunecrypto_core::Error;
 use lunecrypto_core::aead::{
@@ -13,7 +14,7 @@ use lunecrypto_core::kem::{
     MlKem768DecapsulationKey, MlKem1024DecapsulationKey, XWingDecapsulationKey,
 };
 use lunecrypto_core::kex::X25519SecretKey;
-use lunecrypto_core::mac::HmacSha256Key;
+use lunecrypto_core::mac::{HmacSha256Key, HmacSha512Key, LegacyHmacSha1Key};
 use lunecrypto_core::sign::{
     Ed25519SigningKey, MlDsa44SigningKey, MlDsa65SigningKey, MlDsa87SigningKey,
     SignatureScheme as _,
@@ -64,6 +65,16 @@ fn blake3() -> Result<(), String> {
 #[test]
 fn hmac_sha256() -> Result<(), String> {
     contract::mac::<HmacSha256>(|b| HmacSha256Key::from_bytes([b; 32]))
+}
+
+#[test]
+fn hmac_sha512() -> Result<(), String> {
+    contract::mac::<HmacSha512>(|b| HmacSha512Key::from_bytes([b; 64]))
+}
+
+#[test]
+fn legacy_hmac_sha1() -> Result<(), String> {
+    contract::mac::<LegacyHmacSha1>(|b| LegacyHmacSha1Key::from_bytes([b; 20]))
 }
 
 #[test]

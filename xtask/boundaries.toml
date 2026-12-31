@@ -124,9 +124,14 @@ owner = "lunecrypto-backend-rustcrypto"
 module = "hash::sha2_family"
 
 [[vendor]]
+crate = "sha1"
+owner = "lunecrypto-backend-rustcrypto"
+module = "hash::sha1_legacy"
+
+[[vendor]]
 crate = "hmac"
 owner = "lunecrypto-backend-rustcrypto"
-module = "mac::hmac_sha256"
+module = "mac::hmac_family"
 
 [[vendor]]
 crate = "hkdf"

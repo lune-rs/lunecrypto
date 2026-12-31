@@ -27,6 +27,8 @@ license = "MIT OR Apache-2.0"
 chacha20poly1305 = { version = "=0.11.0", default-features = false }
 aes-gcm = { version = "=0.11.1", default-features = false }
 sha2 = { version = "=0.11.1", default-features = false }
+# Legacy HMAC-SHA-1 only (one-time codes, RFC 4226 and RFC 6238): there is no SHA-1 hash API.
+sha1 = { version = "=0.11.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 hkdf = { version = "=0.13.0", default-features = false }
 chacha20 = { version = "=0.10.2", default-features = false }

@@ -9,7 +9,8 @@ use super::{ensure, ensure_eq, flipped, pattern};
 /// different bytes must give different keys.
 ///
 /// Covers: compute then verify for data of length 0..=64 (empty included); determinism;
-/// every byte of the tag flipped is `Rejected`; a tag of every length 0..=64 but `TAG_LEN`
+/// every byte of the tag flipped is `Rejected`; a tag of every length up to one past the
+/// longer of 64 and `TAG_LEN`, `TAG_LEN` itself excepted,
 /// is `Rejected` (a truncated tag is refused, never compared as a prefix); a wrong key or
 /// other data is `Rejected`.
 ///
@@ -63,7 +64,7 @@ pub fn mac<M: Mac>(make_key: fn(u8) -> M::Key) -> Result<(), String> {
             );
         }
     }
-    for len in (0..=64usize).filter(|len| *len != tag_len) {
+    for len in (0..=tag_len.max(64) + 1).filter(|len| *len != tag_len) {
         // A prefix of the right tag (truncated or, past the tag, padded with zeros).
         let mut candidate = tag.clone();
         candidate.resize(len, 0);

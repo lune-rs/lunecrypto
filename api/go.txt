@@ -159,6 +159,30 @@ lunecrypto/go/mac/hmacsha256 method (Key) GoString() string // gitleaks:allow (a
 lunecrypto/go/mac/hmacsha256 method (Key) String() string // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto/go/mac/hmacsha256 type Key struct // gitleaks:allow (an API name or signature, not a secret)
 lunecrypto/go/mac/hmacsha256 type Tag struct
+lunecrypto/go/mac/hmacsha512 func Compute(key *Key, data []byte) (*Tag, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 func TagFromBytes(b []byte) (*Tag, error)
+lunecrypto/go/mac/hmacsha512 func Verify(key *Key, data, tag []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 method (*Key) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 method (*Key) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 method (*Tag) Bytes() []byte
+lunecrypto/go/mac/hmacsha512 method (Key) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 method (Key) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 type Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/hmacsha512 type Tag struct
+lunecrypto/go/mac/legacyhmacsha1 func Compute(key *Key, data []byte) (*Tag, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 func GenerateKey() (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 func KeyFromBytes(b []byte) (*Key, error) // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 func TagFromBytes(b []byte) (*Tag, error)
+lunecrypto/go/mac/legacyhmacsha1 func Verify(key *Key, data, tag []byte) error // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 method (*Key) Bytes() []byte // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 method (*Key) Wipe() // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 method (*Tag) Bytes() []byte
+lunecrypto/go/mac/legacyhmacsha1 method (Key) GoString() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 method (Key) String() string // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 type Key struct // gitleaks:allow (an API name or signature, not a secret)
+lunecrypto/go/mac/legacyhmacsha1 type Tag struct
 lunecrypto/go/mls const FingerprintLen = ffi.MlsFingerprintLen
 lunecrypto/go/mls const ProcessedApplication ProcessedKind = 1
 lunecrypto/go/mls const ProcessedCommit ProcessedKind = 3

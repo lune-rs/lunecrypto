@@ -18,6 +18,10 @@ const (
 	HashBLAKE3DigestLen             = C.LC_HASH_BLAKE3_DIGEST_LEN
 	MacKeyLen                       = C.LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN
 	MacTagLen                       = C.LC_MAC_HMAC_SHA256_TAG_LEN
+	HmacSha512KeyLen                = C.LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN
+	HmacSha512TagLen                = C.LC_MAC_HMAC_SHA512_TAG_LEN
+	LegacyHmacSha1KeyLen            = C.LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN
+	LegacyHmacSha1TagLen            = C.LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN
 	KdfPrkLen                       = C.LC_KDF_HKDF_SHA256_PRK_LEN
 	KdfMaxOutputLen                 = C.LC_KDF_MAX_OUTPUT_LEN
 	PasswordHashLen                 = C.LC_PASSWORD_HASH_LEN

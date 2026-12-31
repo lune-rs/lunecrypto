@@ -200,7 +200,7 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 | constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
-and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and
 `kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519}`,
 `kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below

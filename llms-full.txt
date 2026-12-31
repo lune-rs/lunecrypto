@@ -355,7 +355,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Authenticate a message with a shared key
 
 - **Use when:** Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
-- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify.
+- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify. A protocol that names HMAC-SHA-512: task authenticate-hmac-sha512. One-time codes: task legacy-hmac-sha1.
 - **Items:**
   - `lunecrypto::mac::Key`
   - `lunecrypto::mac::Tag`
@@ -374,6 +374,46 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/authenticate-message/c/main.c`](../../examples/authenticate-message/c/main.c)
 - **Example (Go):** [`examples/authenticate-message/go/main.go`](../../examples/authenticate-message/go/main.go)
 - **Example (TypeScript):** [`examples/authenticate-message/ts/main.ts`](../../examples/authenticate-message/ts/main.ts)
+
+<a id="authenticate-hmac-sha512"></a>
+
+## Authenticate a message with HMAC-SHA-512
+
+- **Use when:** A protocol or format names HMAC-SHA-512: a 64-byte tag under a shared key of any length of at least one byte (generated keys are 64 bytes). Same flow as task authenticate-message.
+- **Do not use when:** You have a free choice (task authenticate-message), a third party must be able to verify (task sign), or the data must be hidden (task encrypt).
+- **Items:**
+  - `lunecrypto::mac::hmac_sha512::Key`
+  - `lunecrypto::mac::hmac_sha512::Tag`
+  - `lunecrypto::mac::hmac_sha512::generate_key`
+  - `lunecrypto::mac::hmac_sha512::compute`
+  - `lunecrypto::mac::hmac_sha512::verify`
+- **C:** `LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN`, `LC_MAC_HMAC_SHA512_TAG_LEN`, `lc_mac_hmac_sha512_compute`, `lc_mac_hmac_sha512_generate_key`, `lc_mac_hmac_sha512_tag_t`, `lc_mac_hmac_sha512_verify`
+- **Go:** `mac/hmacsha512.Compute`, `mac/hmacsha512.GenerateKey`, `mac/hmacsha512.Key`, `mac/hmacsha512.KeyFromBytes`, `mac/hmacsha512.Tag`, `mac/hmacsha512.TagFromBytes`, `mac/hmacsha512.Verify`
+- **TypeScript:** `HmacSha512Key`, `macHmacSha512Compute`, `macHmacSha512GenerateKey`, `macHmacSha512Verify`
+- **Example:** [`examples/authenticate-hmac-sha512/rust/main.rs`](../../examples/authenticate-hmac-sha512/rust/main.rs)
+- **Example (C):** [`examples/authenticate-hmac-sha512/c/main.c`](../../examples/authenticate-hmac-sha512/c/main.c)
+- **Example (Go):** [`examples/authenticate-hmac-sha512/go/main.go`](../../examples/authenticate-hmac-sha512/go/main.go)
+- **Example (TypeScript):** [`examples/authenticate-hmac-sha512/ts/main.ts`](../../examples/authenticate-hmac-sha512/ts/main.ts)
+
+<a id="legacy-hmac-sha1"></a>
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it
+
+- **Use when:** Only for one-time codes (RFC 4226 HOTP, RFC 6238 TOTP) and existing protocols that require HMAC-SHA-1. lunecrypto computes the HMAC only: the application truncates it to a code, compares codes in constant time, limits attempts and refuses a code that was already used.
+- **Do not use when:** Any new design (task authenticate-message), or you want a SHA-1 hash (lunecrypto has none).
+- **Items:**
+  - `lunecrypto::mac::legacy_hmac_sha1::Key`
+  - `lunecrypto::mac::legacy_hmac_sha1::Tag`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key`
+  - `lunecrypto::mac::legacy_hmac_sha1::compute`
+  - `lunecrypto::mac::legacy_hmac_sha1::verify`
+- **C:** `LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN`, `LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN`, `lc_mac_legacy_hmac_sha1_compute`, `lc_mac_legacy_hmac_sha1_generate_key`, `lc_mac_legacy_hmac_sha1_tag_t`, `lc_mac_legacy_hmac_sha1_verify`
+- **Go:** `mac/legacyhmacsha1.Compute`, `mac/legacyhmacsha1.GenerateKey`, `mac/legacyhmacsha1.Key`, `mac/legacyhmacsha1.KeyFromBytes`, `mac/legacyhmacsha1.Tag`, `mac/legacyhmacsha1.TagFromBytes`, `mac/legacyhmacsha1.Verify`
+- **TypeScript:** `LegacyHmacSha1Key`, `macLegacyHmacSha1Compute`, `macLegacyHmacSha1GenerateKey`, `macLegacyHmacSha1Verify`
+- **Example:** [`examples/legacy-hmac-sha1/rust/main.rs`](../../examples/legacy-hmac-sha1/rust/main.rs)
+- **Example (C):** [`examples/legacy-hmac-sha1/c/main.c`](../../examples/legacy-hmac-sha1/c/main.c)
+- **Example (Go):** [`examples/legacy-hmac-sha1/go/main.go`](../../examples/legacy-hmac-sha1/go/main.go)
+- **Example (TypeScript):** [`examples/legacy-hmac-sha1/ts/main.ts`](../../examples/legacy-hmac-sha1/ts/main.ts)
 
 <a id="derive-keys"></a>
 
@@ -766,6 +806,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::mac::hmac_sha512::generate_key_with_rng`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key_with_rng`
   - `lunecrypto::sign::generate_key_with_rng`
   - `lunecrypto::sign::sign_with_rng`
   - `lunecrypto::sign::mldsa65::generate_key_with_rng`
@@ -1668,7 +1710,8 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | `aes-gcm` | 0.11.1 | Apache-2.0 OR MIT | AES-256-GCM AEAD (explicit); AES-128-GCM for the MLS provider's suite `0x0001`, not offered by `aead`; named inside `hpke` as the AEAD of `pairing`'s suite (export only, nothing is sealed) | README states one security audit by NCC Group with no significant findings (https://raw.githubusercontent.com/RustCrypto/AEADs/master/aes-gcm/README.md, read 2026-11-25). The report was read (https://web.archive.org/web/20240108154854/https://research.nccgroup.com/wp-content/uploads/2020/02/NCC_Group_MobileCoin_RustCrypto_AESGCM_ChaCha20Poly1305_Implementation_Review_2020-02-12_v1.0.pdf, read 2026-11-25): version 1.0 of 13 February 2020, five person-days in December 2019 on RustCrypto/AEADs at git commit a15698f, no vulnerability found; it predates the crate version in use, so this version is not shown to be covered. | in use |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | SHA-256 and SHA-512; SHA-384 inside `hpke`'s HKDF-SHA384 for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 | SHA-3 / SHAKE | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha3/README.md, read 2026-11-25). Not verified elsewhere. | in use |
-| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256 | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
+| `sha1` | 0.11.0 | MIT OR Apache-2.0 | SHA-1, only inside legacy HMAC-SHA-1 (`mac::legacy_hmac_sha1`, for one-time codes); there is no SHA-1 hash API | The README warns that SHA-1 is cryptographically broken and that the crate is provided for legacy interoperability only; no audit stated (https://raw.githubusercontent.com/RustCrypto/hashes/master/sha1/README.md, read 2026-12-31). Not verified elsewhere. | in use |
+| `hmac` | 0.13.0 | MIT OR Apache-2.0 | HMAC-SHA-256, HMAC-SHA-512 and legacy HMAC-SHA-1 (one-time codes) | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `hkdf` | 0.13.0 | MIT OR Apache-2.0 | HKDF-SHA-256; HKDF-SHA384 inside `hpke` for `pairing` | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/KDFs/master/hkdf/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `argon2` | 0.6.0 | MIT OR Apache-2.0 | Argon2 password hashing | No audit stated in the README (https://raw.githubusercontent.com/RustCrypto/password-hashes/master/argon2/README.md, read 2026-11-25). Not verified elsewhere. | in use |
 | `blake3` | 1.8.7 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | BLAKE3 hash (`pure` feature, no C code) | No audit stated in the README (https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/README.md, read 2026-11-25). Not verified elsewhere. | in use |
@@ -2340,7 +2383,7 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 | constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
-and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/hmacsha256`, `kdf` and
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and
 `kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519}`,
 `kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
@@ -3887,6 +3930,520 @@ try {
     'a truncated tag must be Rejected',
   );
   console.log('authenticate-message: ok');
+} finally {
+  key.free();
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`)
+
+Source: `examples/authenticate-hmac-sha512/rust/main.rs`
+
+```rust
+//! Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512.
+
+use lunecrypto::{Error, mac::hmac_sha512};
+
+fn main() -> Result<(), Error> {
+    let key = hmac_sha512::generate_key()?;
+    let tag = hmac_sha512::compute(&key, b"message")?;
+
+    // Check a received tag with `verify`: constant time, and a truncated tag is refused.
+    hmac_sha512::verify(&key, b"message", tag.as_bytes())?;
+    assert_eq!(
+        hmac_sha512::verify(&key, b"other", tag.as_bytes()),
+        Err(Error::Rejected)
+    );
+    assert_eq!(
+        hmac_sha512::verify(
+            &key,
+            b"message",
+            tag.as_bytes().get(..16).unwrap_or_default()
+        ),
+        Err(Error::Rejected)
+    );
+
+    // `Tag` equality is constant time as well.
+    assert_eq!(tag, hmac_sha512::compute(&key, b"message")?);
+    println!("authenticate-hmac-sha512: ok");
+    Ok(())
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`), C
+
+Source: `examples/authenticate-hmac-sha512/c/main.c`
+
+```c
+/* Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512 (C).
+ *
+ * The same scenario as examples/authenticate-hmac-sha512/rust/main.rs. A MAC key is a byte buffer
+ * with a length (keys you bring may have any length of at least one byte).
+ *
+ * Secrets: the key is wiped with `lc_wipe` before exit and nothing secret is printed. A tag is
+ * never compared with `memcmp` (not constant time): a received tag is checked with
+ * `lc_mac_hmac_sha512_verify`, which is.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "authenticate-hmac-sha512"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    uint8_t key[LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN];
+    size_t key_len = sizeof key; /* in: capacity; out: bytes written */
+    lc_mac_hmac_sha512_tag_t tag;
+    int32_t status;
+    int result = 0;
+
+    memset(key, 0, sizeof key);
+    memset(&tag, 0, sizeof tag);
+
+    TRY(lc_mac_hmac_sha512_generate_key(key, &key_len));
+    TRY(lc_mac_hmac_sha512_compute(key, key_len, BYTES("message"), &tag));
+
+    /* Check a received tag with `lc_mac_hmac_sha512_verify`: constant time, and a truncated tag is refused. */
+    TRY(lc_mac_hmac_sha512_verify(key, key_len, BYTES("message"), tag.bytes, sizeof tag.bytes));
+    EXPECT(lc_mac_hmac_sha512_verify(key, key_len, BYTES("other"), tag.bytes, sizeof tag.bytes),
+           LC_ERROR_REJECTED);
+    EXPECT(lc_mac_hmac_sha512_verify(key, key_len, BYTES("message"), tag.bytes, 16), LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(key, sizeof key);
+    lc_wipe(&tag, sizeof tag);
+    return result;
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`), Go
+
+Source: `examples/authenticate-hmac-sha512/go/main.go`
+
+```go
+// Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512 (Go).
+//
+// The same scenario as examples/authenticate-hmac-sha512/rust/main.rs.
+//
+// Secrets: the key is wiped before the program ends and nothing secret is printed. A tag is
+// never compared with == or bytes.Equal (not constant time): a received tag is checked with
+// hmacsha512.Verify, which is.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mac/hmacsha512"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "authenticate-hmac-sha512:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := hmacsha512.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	tag, err := hmacsha512.Compute(key, []byte("message"))
+	if err != nil {
+		return fmt.Errorf("Compute: %w", err)
+	}
+	received := tag.Bytes() // a tag travels as bytes next to the message
+
+	// Check a received tag with Verify: constant time, and a truncated tag is refused.
+	if err := hmacsha512.Verify(key, []byte("message"), received); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+	if err := hmacsha512.Verify(key, []byte("other"), received); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("another message gave %v, expected ErrRejected", err)
+	}
+	if err := hmacsha512.Verify(key, []byte("message"), received[:16]); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a truncated tag gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("authenticate-hmac-sha512: ok")
+	return nil
+}
+```
+
+## Authenticate a message with HMAC-SHA-512 (`authenticate-hmac-sha512`), TypeScript
+
+Source: `examples/authenticate-hmac-sha512/ts/main.ts`
+
+```ts
+// Task `authenticate-hmac-sha512`: authenticate a message with HMAC-SHA-512 (TypeScript).
+//
+// The same scenario as examples/authenticate-hmac-sha512/rust/main.rs.
+//
+// Secrets: the wasm key object is freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. A tag is never compared byte by byte (not constant time): a
+// received tag is checked with macHmacSha512Verify, which is, and which throws when the tag is wrong.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`authenticate-hmac-sha512: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('authenticate-hmac-sha512: expected a LunecryptoError, but the call succeeded');
+}
+
+const key = lc.macHmacSha512GenerateKey(); // lives in wasm memory; free() zeroizes it
+try {
+  const data = encoder.encode('message');
+  const tag = lc.macHmacSha512Compute(key, data); // a tag travels as bytes next to the message
+
+  // Check a received tag with macHmacSha512Verify: constant time, and a truncated tag is refused.
+  lc.macHmacSha512Verify(key, data, tag);
+  check(
+    codeOf(() => lc.macHmacSha512Verify(key, encoder.encode('other'), tag)) === lc.ErrorCode.Rejected,
+    'another message must be Rejected',
+  );
+  check(
+    codeOf(() => lc.macHmacSha512Verify(key, data, tag.subarray(0, 16))) === lc.ErrorCode.Rejected,
+    'a truncated tag must be Rejected',
+  );
+  console.log('authenticate-hmac-sha512: ok');
+} finally {
+  key.free();
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`)
+
+Source: `examples/legacy-hmac-sha1/rust/main.rs`
+
+```rust
+//! Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code (RFC 4226).
+//!
+//! Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new
+//! designs. lunecrypto computes the HMAC only. The application truncates the tag to a code,
+//! compares codes in constant time, limits the attempts and refuses a used code.
+
+use lunecrypto::{Error, mac::legacy_hmac_sha1};
+
+fn main() -> Result<(), Error> {
+    // The secret of RFC 4226 appendix D, so that the result can be checked. A real secret
+    // comes from `legacy_hmac_sha1::generate_key` or from the enrolment data.
+    let key = legacy_hmac_sha1::Key::try_from_slice(b"12345678901234567890")?;
+
+    // The message is the counter, 8 bytes, big-endian (for TOTP: the time step).
+    let counter = 0u64.to_be_bytes();
+    let tag = legacy_hmac_sha1::compute(&key, &counter)?;
+
+    // The appendix's HMAC-SHA-1 value for counter 0, checked in constant time.
+    let expected = [
+        0xcc, 0x93, 0xcf, 0x18, 0x50, 0x8d, 0x94, 0x93, 0x4c, 0x64, 0xb6, 0x5d, 0x8b, 0xa7, 0x66,
+        0x7f, 0xb7, 0xcd, 0xe4, 0xb0,
+    ];
+    legacy_hmac_sha1::verify(&key, &counter, &expected)?;
+    assert_eq!(tag.as_bytes(), &expected);
+
+    // A truncated tag is refused: `verify` never checks a code.
+    assert_eq!(
+        legacy_hmac_sha1::verify(&key, &counter, expected.get(..16).unwrap_or_default()),
+        Err(Error::Rejected)
+    );
+    println!("legacy-hmac-sha1: ok");
+    Ok(())
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`), C
+
+Source: `examples/legacy-hmac-sha1/c/main.c`
+
+```c
+/* Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code, RFC 4226 (C).
+ *
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * The same scenario as examples/legacy-hmac-sha1/rust/main.rs. lunecrypto computes the HMAC only:
+ * the application truncates the tag to a code, compares codes in constant time, limits the
+ * attempts and refuses a used code.
+ *
+ * Secrets: the key and the tag are wiped with `lc_wipe` before exit and nothing secret is printed.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "legacy-hmac-sha1"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    /* The secret of RFC 4226 appendix D, so that the result can be checked. A real secret comes
+     * from `lc_mac_legacy_hmac_sha1_generate_key` or from the enrolment data. */
+    uint8_t key[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
+                     '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'};
+    /* The message is the counter, 8 bytes, big-endian (for TOTP: the time step). */
+    const uint8_t counter[8] = {0};
+    /* The appendix's HMAC-SHA-1 value for counter 0. */
+    static const uint8_t expected[LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN] = {
+        0xcc, 0x93, 0xcf, 0x18, 0x50, 0x8d, 0x94, 0x93, 0x4c, 0x64,
+        0xb6, 0x5d, 0x8b, 0xa7, 0x66, 0x7f, 0xb7, 0xcd, 0xe4, 0xb0};
+    lc_mac_legacy_hmac_sha1_tag_t tag;
+    int32_t status;
+    int result = 0;
+
+    memset(&tag, 0, sizeof tag);
+
+    TRY(lc_mac_legacy_hmac_sha1_compute(key, sizeof key, counter, sizeof counter, &tag));
+
+    /* Checked in constant time, never with `memcmp`. */
+    TRY(lc_mac_legacy_hmac_sha1_verify(key, sizeof key, counter, sizeof counter, expected,
+                                       sizeof expected));
+    TRY(lc_mac_legacy_hmac_sha1_verify(key, sizeof key, counter, sizeof counter, tag.bytes,
+                                       sizeof tag.bytes));
+
+    /* A truncated tag is refused: `verify` never checks a code. */
+    EXPECT(lc_mac_legacy_hmac_sha1_verify(key, sizeof key, counter, sizeof counter, expected, 16),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(key, sizeof key);
+    lc_wipe(&tag, sizeof tag);
+    return result;
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`), Go
+
+Source: `examples/legacy-hmac-sha1/go/main.go`
+
+```go
+// Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code, RFC 4226 (Go).
+//
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// The same scenario as examples/legacy-hmac-sha1/rust/main.rs. lunecrypto computes the HMAC only:
+// the application truncates the tag to a code, compares codes in constant time, limits the
+// attempts and refuses a used code.
+//
+// Secrets: the key is wiped before the program ends and nothing secret is printed.
+package main
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/mac/legacyhmacsha1"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "legacy-hmac-sha1:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// The secret of RFC 4226 appendix D, so that the result can be checked. A real secret comes
+	// from legacyhmacsha1.GenerateKey or from the enrolment data.
+	key, err := legacyhmacsha1.KeyFromBytes([]byte("12345678901234567890"))
+	if err != nil {
+		return fmt.Errorf("KeyFromBytes: %w", err)
+	}
+	defer key.Wipe()
+
+	// The message is the counter, 8 bytes, big-endian (for TOTP: the time step).
+	counter := binary.BigEndian.AppendUint64(nil, 0)
+	tag, err := legacyhmacsha1.Compute(key, counter)
+	if err != nil {
+		return fmt.Errorf("Compute: %w", err)
+	}
+
+	// The appendix's HMAC-SHA-1 value for counter 0, checked in constant time.
+	expected, err := hex.DecodeString("cc93cf18508d94934c64b65d8ba7667fb7cde4b0")
+	if err != nil {
+		return fmt.Errorf("DecodeString: %w", err)
+	}
+	if err := legacyhmacsha1.Verify(key, counter, expected); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+	if err := legacyhmacsha1.Verify(key, counter, tag.Bytes()); err != nil {
+		return fmt.Errorf("Verify the computed tag: %w", err)
+	}
+
+	// A truncated tag is refused: Verify never checks a code.
+	if err := legacyhmacsha1.Verify(key, counter, expected[:16]); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a truncated tag gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("legacy-hmac-sha1: ok")
+	return nil
+}
+```
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it (`legacy-hmac-sha1`), TypeScript
+
+Source: `examples/legacy-hmac-sha1/ts/main.ts`
+
+```ts
+// Task `legacy-hmac-sha1`: the HMAC-SHA-1 of a one-time code, RFC 4226 (TypeScript).
+//
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// The same scenario as examples/legacy-hmac-sha1/rust/main.rs. lunecrypto computes the HMAC only:
+// the application truncates the tag to a code, compares codes in constant time, limits the
+// attempts and refuses a used code.
+//
+// Secrets: the wasm key object is freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`legacy-hmac-sha1: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('legacy-hmac-sha1: expected a LunecryptoError, but the call succeeded');
+}
+
+// The secret of RFC 4226 appendix D, so that the result can be checked. A real secret comes from
+// macLegacyHmacSha1GenerateKey or from the enrolment data.
+const secret = encoder.encode('12345678901234567890');
+const key = lc.LegacyHmacSha1Key.fromBytes(secret); // lives in wasm memory; free() zeroizes it
+secret.fill(0);
+try {
+  // The message is the counter, 8 bytes, big-endian (for TOTP: the time step).
+  const counter = new Uint8Array(8);
+  const tag = lc.macLegacyHmacSha1Compute(key, counter);
+
+  // The appendix's HMAC-SHA-1 value for counter 0, checked in constant time.
+  const expected = new Uint8Array([
+    0xcc, 0x93, 0xcf, 0x18, 0x50, 0x8d, 0x94, 0x93, 0x4c, 0x64,
+    0xb6, 0x5d, 0x8b, 0xa7, 0x66, 0x7f, 0xb7, 0xcd, 0xe4, 0xb0,
+  ]);
+  lc.macLegacyHmacSha1Verify(key, counter, expected);
+  lc.macLegacyHmacSha1Verify(key, counter, tag);
+
+  // A truncated tag is refused: verify never checks a code.
+  check(
+    codeOf(() => lc.macLegacyHmacSha1Verify(key, counter, expected.subarray(0, 16))) ===
+      lc.ErrorCode.Rejected,
+    'a truncated tag must be Rejected',
+  );
+  console.log('legacy-hmac-sha1: ok');
 } finally {
   key.free();
 }

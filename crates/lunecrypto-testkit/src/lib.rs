@@ -8,6 +8,7 @@
 //!   instantiates each suite for its own types.
 //! - [`wycheproof`], [`acvp`], [`blake3_vectors`], [`xwing`] and [`argon2_kat`]: runners that consume every case of a
 //!   vendored vector file and end by checking their totals against the file.
+//! - [`hmac_rfc`]: the published HMAC-SHA-1 and HMAC-SHA-512 cases of RFC 2202 and RFC 4231.
 //! - [`hpke_vectors`]: the parser of the two HPKE vector files; its runners are in the
 //!   backend adapter's tests, which call the adapter's inner functions (D55).
 //! - [`vectors`]: where the vendored files live.
@@ -24,6 +25,7 @@ pub mod blake3_vectors;
 pub mod contract;
 pub mod cross_language;
 pub mod goldens;
+pub mod hmac_rfc;
 pub mod hpke_vectors;
 pub mod rng;
 pub mod vectors;

@@ -21,6 +21,8 @@ import (
 	"lunecrypto/go/kex/x25519"
 	"lunecrypto/go/mac"
 	"lunecrypto/go/mac/hmacsha256"
+	"lunecrypto/go/mac/hmacsha512"
+	"lunecrypto/go/mac/legacyhmacsha1"
 	"lunecrypto/go/mls"
 	"lunecrypto/go/pairing"
 	"lunecrypto/go/password"
@@ -70,6 +72,16 @@ var surface = map[string]any{
 	"mac::hmac_sha256::generate_key":        hmacsha256.GenerateKey,
 	"mac::hmac_sha256::compute":             hmacsha256.Compute,
 	"mac::hmac_sha256::verify":              hmacsha256.Verify,
+	"mac::hmac_sha512::Key":                 (*hmacsha512.Key)(nil),
+	"mac::hmac_sha512::Tag":                 (*hmacsha512.Tag)(nil),
+	"mac::hmac_sha512::generate_key":        hmacsha512.GenerateKey,
+	"mac::hmac_sha512::compute":             hmacsha512.Compute,
+	"mac::hmac_sha512::verify":              hmacsha512.Verify,
+	"mac::legacy_hmac_sha1::Key":            (*legacyhmacsha1.Key)(nil),
+	"mac::legacy_hmac_sha1::Tag":            (*legacyhmacsha1.Tag)(nil),
+	"mac::legacy_hmac_sha1::generate_key":   legacyhmacsha1.GenerateKey,
+	"mac::legacy_hmac_sha1::compute":        legacyhmacsha1.Compute,
+	"mac::legacy_hmac_sha1::verify":         legacyhmacsha1.Verify,
 	"kdf::derive":                           kdf.Derive,
 	"sealed::SecretKey":                     (*sealed.SecretKey)(nil),
 	"sealed::PublicKey":                     (*sealed.PublicKey)(nil),

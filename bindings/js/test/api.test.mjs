@@ -209,6 +209,35 @@ test('ML-DSA-44: sizes, a round trip and a refusal', () => {
   verifyingKey.free();
 });
 
+for (const [name, Class, suite, length] of [
+  ['HMAC-SHA-512', lc.HmacSha512Key, 'macHmacSha512', 64],
+  ['legacy HMAC-SHA-1', lc.LegacyHmacSha1Key, 'macLegacyHmacSha1', 20],
+]) {
+  test(`${name}: sizes, a round trip and refusals`, () => {
+    const key = lc[`${suite}GenerateKey`]();
+    assert.equal(key.exposeSecret().length, length);
+    const message = enc.encode('m');
+    const tag = lc[`${suite}Compute`](key, message);
+    assert.equal(tag.length, length);
+    lc[`${suite}Verify`](key, message, tag);
+    for (const bad of [tag.subarray(0, length - 1), empty, new Uint8Array(length)]) {
+      assert.throws(
+        () => lc[`${suite}Verify`](key, message, bad),
+        (e) => isLunecryptoError(e, 1),
+      );
+    }
+    assert.throws(
+      () => Class.fromBytes(empty),
+      (e) => isLunecryptoError(e, 1),
+    );
+    // Any length of at least one byte, one longer than the hash block included.
+    const long = Class.fromBytes(new Uint8Array(200).fill(7));
+    assert.equal(long.exposeSecret().length, 200);
+    long.free();
+    key.free();
+  });
+}
+
 test('inputs of a function are copied: mutating them after the call changes nothing', () => {
   const key = lc.aeadGenerateKey();
   const plaintext = enc.encode('attack at dawn');

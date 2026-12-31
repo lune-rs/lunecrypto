@@ -39,6 +39,22 @@ sha256 = "2d201cfa61d1bf95e6f5d07d96634b4a348b31e8eaa277ad7c8d09677b7a743f"
 license = "Apache-2.0"
 
 [[file]]
+path = "wycheproof/hmac_sha1_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/hmac_sha1_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "b521c6180a862247986392d3cb49b511fc7fe790e75bee236f84e36ca290c7c0"
+license = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/hmac_sha512_test.json"
+source = "wycheproof"
+url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/hmac_sha512_test.json"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+sha256 = "b6c90477bdb4a6fc8ee3d1f7b2c0b69a8dfffab34718abaa6cabd71cc2ba1207"
+license = "Apache-2.0"
+
+[[file]]
 path = "wycheproof/hkdf_sha256_test.json"
 source = "wycheproof"
 url = "https://raw.githubusercontent.com/C2SP/wycheproof/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1/hkdf_sha256_test.json"

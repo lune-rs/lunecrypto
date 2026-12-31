@@ -33,6 +33,8 @@ Read before you use it:
 - [Hash data](docs/guide/choose.md#hash): You need a fixed-size fingerprint of data: integrity against a digest you got over a trusted channel, content addressing.
 - [Store and check a password](docs/guide/choose.md#hash-password): You store user passwords, PINs or passphrases and check login attempts: `password::hash` returns a standard Argon2id PHC string (m = 19456 KiB, t = 2, p = 1, random 16-byte salt) to store as is; `password::verify` checks an attempt against it.
 - [Authenticate a message with a shared key](docs/guide/choose.md#authenticate-message): Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
+- [Authenticate a message with HMAC-SHA-512](docs/guide/choose.md#authenticate-hmac-sha512): A protocol or format names HMAC-SHA-512: a 64-byte tag under a shared key of any length of at least one byte (generated keys are 64 bytes).
+- [Legacy HMAC-SHA-1: one-time codes and protocols that require it](docs/guide/choose.md#legacy-hmac-sha1): Only for one-time codes (RFC 4226 HOTP, RFC 6238 TOTP) and existing protocols that require HMAC-SHA-1.
 - [Derive keys from a secret](docs/guide/choose.md#derive-keys): You hold one high-entropy secret (a key, a shared secret from a key exchange) and need one or several keys of a given length, one per purpose.
 - [Encrypt a message to someone's public key](docs/guide/choose.md#seal-to-public-key): You send one message to someone who has published a public key, and they may be offline: an encrypted note for a user, a backup readable only by a recovery key, a report encrypted to a collector.
 - [Agree a key between two parties](docs/guide/choose.md#exchange-key): An initiator holds the responder's public key and both need the same fresh 32-byte key, with one message from initiator to responder and protection against a future quantum computer: a handshake step of a protocol you design.
@@ -75,6 +77,14 @@ Read before you use it:
 - [authenticate-message (C)](examples/authenticate-message/c/main.c): runnable C example
 - [authenticate-message (Go)](examples/authenticate-message/go/main.go): runnable Go example
 - [authenticate-message (TypeScript)](examples/authenticate-message/ts/main.ts): runnable TypeScript example
+- [authenticate-hmac-sha512](examples/authenticate-hmac-sha512/rust/main.rs): runnable Rust example
+- [authenticate-hmac-sha512 (C)](examples/authenticate-hmac-sha512/c/main.c): runnable C example
+- [authenticate-hmac-sha512 (Go)](examples/authenticate-hmac-sha512/go/main.go): runnable Go example
+- [authenticate-hmac-sha512 (TypeScript)](examples/authenticate-hmac-sha512/ts/main.ts): runnable TypeScript example
+- [legacy-hmac-sha1](examples/legacy-hmac-sha1/rust/main.rs): runnable Rust example
+- [legacy-hmac-sha1 (C)](examples/legacy-hmac-sha1/c/main.c): runnable C example
+- [legacy-hmac-sha1 (Go)](examples/legacy-hmac-sha1/go/main.go): runnable Go example
+- [legacy-hmac-sha1 (TypeScript)](examples/legacy-hmac-sha1/ts/main.ts): runnable TypeScript example
 - [derive-keys](examples/derive-keys/rust/main.rs): runnable Rust example
 - [derive-keys (C)](examples/derive-keys/c/main.c): runnable C example
 - [derive-keys (Go)](examples/derive-keys/go/main.go): runnable Go example

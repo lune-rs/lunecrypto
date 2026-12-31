@@ -91,7 +91,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Authenticate a message with a shared key
 
 - **Use when:** Two parties share a key and one must prove a message came from the other and was not changed, and the message need not be secret.
-- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify.
+- **Do not use when:** The data must also be hidden (task encrypt authenticates too), or you need a signature that third parties can verify. A protocol that names HMAC-SHA-512: task authenticate-hmac-sha512. One-time codes: task legacy-hmac-sha1.
 - **Items:**
   - `lunecrypto::mac::Key`
   - `lunecrypto::mac::Tag`
@@ -110,6 +110,46 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 - **Example (C):** [`examples/authenticate-message/c/main.c`](../../examples/authenticate-message/c/main.c)
 - **Example (Go):** [`examples/authenticate-message/go/main.go`](../../examples/authenticate-message/go/main.go)
 - **Example (TypeScript):** [`examples/authenticate-message/ts/main.ts`](../../examples/authenticate-message/ts/main.ts)
+
+<a id="authenticate-hmac-sha512"></a>
+
+## Authenticate a message with HMAC-SHA-512
+
+- **Use when:** A protocol or format names HMAC-SHA-512: a 64-byte tag under a shared key of any length of at least one byte (generated keys are 64 bytes). Same flow as task authenticate-message.
+- **Do not use when:** You have a free choice (task authenticate-message), a third party must be able to verify (task sign), or the data must be hidden (task encrypt).
+- **Items:**
+  - `lunecrypto::mac::hmac_sha512::Key`
+  - `lunecrypto::mac::hmac_sha512::Tag`
+  - `lunecrypto::mac::hmac_sha512::generate_key`
+  - `lunecrypto::mac::hmac_sha512::compute`
+  - `lunecrypto::mac::hmac_sha512::verify`
+- **C:** `LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN`, `LC_MAC_HMAC_SHA512_TAG_LEN`, `lc_mac_hmac_sha512_compute`, `lc_mac_hmac_sha512_generate_key`, `lc_mac_hmac_sha512_tag_t`, `lc_mac_hmac_sha512_verify`
+- **Go:** `mac/hmacsha512.Compute`, `mac/hmacsha512.GenerateKey`, `mac/hmacsha512.Key`, `mac/hmacsha512.KeyFromBytes`, `mac/hmacsha512.Tag`, `mac/hmacsha512.TagFromBytes`, `mac/hmacsha512.Verify`
+- **TypeScript:** `HmacSha512Key`, `macHmacSha512Compute`, `macHmacSha512GenerateKey`, `macHmacSha512Verify`
+- **Example:** [`examples/authenticate-hmac-sha512/rust/main.rs`](../../examples/authenticate-hmac-sha512/rust/main.rs)
+- **Example (C):** [`examples/authenticate-hmac-sha512/c/main.c`](../../examples/authenticate-hmac-sha512/c/main.c)
+- **Example (Go):** [`examples/authenticate-hmac-sha512/go/main.go`](../../examples/authenticate-hmac-sha512/go/main.go)
+- **Example (TypeScript):** [`examples/authenticate-hmac-sha512/ts/main.ts`](../../examples/authenticate-hmac-sha512/ts/main.ts)
+
+<a id="legacy-hmac-sha1"></a>
+
+## Legacy HMAC-SHA-1: one-time codes and protocols that require it
+
+- **Use when:** Only for one-time codes (RFC 4226 HOTP, RFC 6238 TOTP) and existing protocols that require HMAC-SHA-1. lunecrypto computes the HMAC only: the application truncates it to a code, compares codes in constant time, limits attempts and refuses a code that was already used.
+- **Do not use when:** Any new design (task authenticate-message), or you want a SHA-1 hash (lunecrypto has none).
+- **Items:**
+  - `lunecrypto::mac::legacy_hmac_sha1::Key`
+  - `lunecrypto::mac::legacy_hmac_sha1::Tag`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key`
+  - `lunecrypto::mac::legacy_hmac_sha1::compute`
+  - `lunecrypto::mac::legacy_hmac_sha1::verify`
+- **C:** `LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN`, `LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN`, `lc_mac_legacy_hmac_sha1_compute`, `lc_mac_legacy_hmac_sha1_generate_key`, `lc_mac_legacy_hmac_sha1_tag_t`, `lc_mac_legacy_hmac_sha1_verify`
+- **Go:** `mac/legacyhmacsha1.Compute`, `mac/legacyhmacsha1.GenerateKey`, `mac/legacyhmacsha1.Key`, `mac/legacyhmacsha1.KeyFromBytes`, `mac/legacyhmacsha1.Tag`, `mac/legacyhmacsha1.TagFromBytes`, `mac/legacyhmacsha1.Verify`
+- **TypeScript:** `LegacyHmacSha1Key`, `macLegacyHmacSha1Compute`, `macLegacyHmacSha1GenerateKey`, `macLegacyHmacSha1Verify`
+- **Example:** [`examples/legacy-hmac-sha1/rust/main.rs`](../../examples/legacy-hmac-sha1/rust/main.rs)
+- **Example (C):** [`examples/legacy-hmac-sha1/c/main.c`](../../examples/legacy-hmac-sha1/c/main.c)
+- **Example (Go):** [`examples/legacy-hmac-sha1/go/main.go`](../../examples/legacy-hmac-sha1/go/main.go)
+- **Example (TypeScript):** [`examples/legacy-hmac-sha1/ts/main.ts`](../../examples/legacy-hmac-sha1/ts/main.ts)
 
 <a id="derive-keys"></a>
 
@@ -502,6 +542,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::aead::aes256gcm::seal_with_rng`
   - `lunecrypto::mac::generate_key_with_rng`
   - `lunecrypto::mac::hmac_sha256::generate_key_with_rng`
+  - `lunecrypto::mac::hmac_sha512::generate_key_with_rng`
+  - `lunecrypto::mac::legacy_hmac_sha1::generate_key_with_rng`
   - `lunecrypto::sign::generate_key_with_rng`
   - `lunecrypto::sign::sign_with_rng`
   - `lunecrypto::sign::mldsa65::generate_key_with_rng`

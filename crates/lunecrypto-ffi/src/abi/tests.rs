@@ -10,7 +10,7 @@ use core::ffi::CStr;
 use core::ptr::{null, null_mut};
 
 use lunecrypto::kem::{mlkem768, mlkem1024, xwing};
-use lunecrypto::mac::hmac_sha256;
+use lunecrypto::mac::{hmac_sha256, hmac_sha512, legacy_hmac_sha1};
 use lunecrypto::sign::{ed25519, mldsa44, mldsa65, mldsa87};
 use lunecrypto::{Error, aead, hash, kdf, kem, kex, mac, password, sealed, sign};
 
@@ -1385,6 +1385,27 @@ fn step_4_length_constants_match_the_facade() -> Result<(), Error> {
         hmac_sha256::generate_key()?.expose_secret().len(),
         LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN
     );
+    assert_eq!(
+        hmac_sha512::generate_key()?.expose_secret().len(),
+        LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN
+    );
+    assert_eq!(
+        hmac_sha512::compute(&hmac_sha512::Key::try_from_slice(b"k")?, b"")?
+            .as_bytes()
+            .len(),
+        LC_MAC_HMAC_SHA512_TAG_LEN
+    );
+    assert_eq!(
+        legacy_hmac_sha1::generate_key()?.expose_secret().len(),
+        LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN
+    );
+    assert_eq!(
+        legacy_hmac_sha1::compute(&legacy_hmac_sha1::Key::try_from_slice(b"k")?, b"")?
+            .as_bytes()
+            .len(),
+        LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN
+    );
+
     let key = mac::Key::try_from_slice(b"k")?;
     assert_eq!(mac::compute(&key, b"")?.as_bytes().len(), LC_MAC_TAG_LEN);
     assert_eq!(
@@ -1535,7 +1556,8 @@ fn step_4_struct_layouts_are_byte_arrays() {
     layout!(
         lc_hash_digest_t => 32, lc_hash_sha256_digest_t => 32, lc_hash_sha512_digest_t => 64,
         lc_hash_sha3_256_digest_t => 32, lc_hash_blake3_digest_t => 32,
-        lc_mac_tag_t => 32, lc_mac_hmac_sha256_tag_t => 32, lc_kdf_hkdf_sha256_prk_t => 32,
+        lc_mac_tag_t => 32, lc_mac_hmac_sha256_tag_t => 32, lc_mac_hmac_sha512_tag_t => 64,
+        lc_mac_legacy_hmac_sha1_tag_t => 20, lc_kdf_hkdf_sha256_prk_t => 32,
         lc_sign_signing_key_t => 32, lc_sign_verifying_key_t => 1952,
         lc_sign_ed25519_signing_key_t => 32, lc_sign_ed25519_verifying_key_t => 32,
         lc_sign_mldsa44_signing_key_t => 32, lc_sign_mldsa44_verifying_key_t => 1312,
@@ -1645,7 +1667,7 @@ fn hash_family() {
 // ---- mac: key as bytes, tag as a struct, status-only verify -----------------------------
 
 macro_rules! mac_family {
-    ($test:ident, $m:ident, $gen:ident, $compute:ident, $verify:ident, $tag_t:ident, $gen_len:expr) => {
+    ($test:ident, $m:ident, $gen:ident, $compute:ident, $verify:ident, $tag_t:ident, $gen_len:expr, $tag_len:literal) => {
         #[test]
         fn $test() {
             let r: usize = $gen_len;
@@ -1682,7 +1704,7 @@ macro_rules! mac_family {
             for key in [&b"k"[..], &key[..], &[9u8; 200][..]] {
                 for data in [&b""[..], b"message", &[1u8; 5000][..]] {
                     let mut tag = $tag_t {
-                        bytes: [CANARY; 32],
+                        bytes: [CANARY; $tag_len],
                     };
                     // SAFETY: valid pointers.
                     let s = unsafe {
@@ -1713,7 +1735,9 @@ macro_rules! mac_family {
                 }
             }
             // Empty message as (NULL, 0) matches the facade.
-            let mut tag = $tag_t { bytes: [0; 32] };
+            let mut tag = $tag_t {
+                bytes: [0; $tag_len],
+            };
             // SAFETY: a NULL input with length 0 is allowed.
             let s = unsafe { $compute(key.as_ptr(), key.len(), null(), 0, &raw mut tag) };
             assert_eq!(code(s), 0);
@@ -1725,7 +1749,7 @@ macro_rules! mac_family {
 
             // compute failures: empty key -> 1; NULL with a length / NULL tag / huge -> 3.
             let mut tag = $tag_t {
-                bytes: [CANARY; 32],
+                bytes: [CANARY; $tag_len],
             };
             // SAFETY: NULL pointers and oversized lengths are refused before use.
             unsafe {
@@ -1774,7 +1798,9 @@ macro_rules! mac_family {
 
             // verify: a good tag, then every way to be wrong is 1 (never 3).
             let data = b"authenticate me";
-            let mut tag = $tag_t { bytes: [0; 32] };
+            let mut tag = $tag_t {
+                bytes: [0; $tag_len],
+            };
             // SAFETY: valid pointers.
             let s = unsafe {
                 $compute(
@@ -1800,10 +1826,10 @@ macro_rules! mac_family {
                 })
             };
             assert_eq!(check(&key, data, &tag.bytes), 0);
-            assert_eq!(check(&key, data, &tag.bytes[..31]), 1);
+            assert_eq!(check(&key, data, &tag.bytes[..$tag_len - 1]), 1);
             assert_eq!(check(&key, data, &[&tag.bytes[..], &[0u8][..]].concat()), 1);
             assert_eq!(check(&key, data, &[]), 1);
-            for i in [0usize, 31] {
+            for i in [0usize, $tag_len - 1] {
                 let mut bad = tag.bytes;
                 bad[i] ^= 1;
                 assert_eq!(check(&key, data, &bad), 1);
@@ -1814,12 +1840,12 @@ macro_rules! mac_family {
             // SAFETY: NULL pointers and oversized lengths are refused before use.
             unsafe {
                 let (k, d, t) = (key.as_ptr(), data.as_ptr(), tag.bytes.as_ptr());
-                assert_eq!(code($verify(null(), 1, d, 1, t, 32)), 3);
-                assert_eq!(code($verify(k, key.len(), null(), 1, t, 32)), 3);
+                assert_eq!(code($verify(null(), 1, d, 1, t, $tag_len)), 3);
+                assert_eq!(code($verify(k, key.len(), null(), 1, t, $tag_len)), 3);
                 assert_eq!(code($verify(k, key.len(), d, 1, null(), 32)), 3);
-                assert_eq!(code($verify(k, key.len(), d, usize::MAX, t, 32)), 3);
+                assert_eq!(code($verify(k, key.len(), d, usize::MAX, t, $tag_len)), 3);
                 // (NULL, 0) data and tag are fine: they just do not match.
-                assert_eq!(code($verify(k, key.len(), null(), 0, t, 32)), 1);
+                assert_eq!(code($verify(k, key.len(), null(), 0, t, $tag_len)), 1);
                 assert_eq!(code($verify(k, key.len(), d, 1, null(), 0)), 1);
             }
         }
@@ -1833,7 +1859,8 @@ mac_family!(
     lc_mac_compute,
     lc_mac_verify,
     lc_mac_tag_t,
-    LC_MAC_GENERATED_KEY_LEN
+    LC_MAC_GENERATED_KEY_LEN,
+    32
 );
 mac_family!(
     mac_hmac_sha256_family,
@@ -1842,7 +1869,28 @@ mac_family!(
     lc_mac_hmac_sha256_compute,
     lc_mac_hmac_sha256_verify,
     lc_mac_hmac_sha256_tag_t,
-    LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN
+    LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN,
+    32
+);
+mac_family!(
+    mac_hmac_sha512_family,
+    hmac_sha512,
+    lc_mac_hmac_sha512_generate_key,
+    lc_mac_hmac_sha512_compute,
+    lc_mac_hmac_sha512_verify,
+    lc_mac_hmac_sha512_tag_t,
+    LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN,
+    64
+);
+mac_family!(
+    mac_legacy_hmac_sha1_family,
+    legacy_hmac_sha1,
+    lc_mac_legacy_hmac_sha1_generate_key,
+    lc_mac_legacy_hmac_sha1_compute,
+    lc_mac_legacy_hmac_sha1_verify,
+    lc_mac_legacy_hmac_sha1_tag_t,
+    LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN,
+    20
 );
 
 // ---- kdf: the other caller-sized and struct shapes --------------------------------------
@@ -3193,6 +3241,8 @@ fn the_header_covers_exactly_the_c4_surface() {
     let byte_string_types = [
         "mac::Key",
         "mac::hmac_sha256::Key",
+        "mac::hmac_sha512::Key",
+        "mac::legacy_hmac_sha1::Key",
         "session::Bundle",
         "session::Accepted",
         "mls::TrustedKeyPackage",

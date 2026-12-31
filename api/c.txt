@@ -36,6 +36,10 @@
 #define LC_MAC_GENERATED_KEY_LEN LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN // gitleaks:allow (an API name or signature, not a secret)
 #define LC_MAC_HMAC_SHA256_GENERATED_KEY_LEN 32 // gitleaks:allow (an API name or signature, not a secret)
 #define LC_MAC_HMAC_SHA256_TAG_LEN 32
+#define LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN 64 // gitleaks:allow (an API name or signature, not a secret)
+#define LC_MAC_HMAC_SHA512_TAG_LEN 64
+#define LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN 20 // gitleaks:allow (an API name or signature, not a secret)
+#define LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN 20
 #define LC_MAC_TAG_LEN LC_MAC_HMAC_SHA256_TAG_LEN
 #define LC_MLS_FINGERPRINT_LEN 32
 #define LC_MLS_PROCESSED_APPLICATION 1
@@ -126,6 +130,12 @@ int32_t lc_mac_generate_key(uint8_t *key, size_t *key_len) // gitleaks:allow (an
 int32_t lc_mac_hmac_sha256_compute(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, lc_mac_hmac_sha256_tag_t *tag) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_mac_hmac_sha256_generate_key(uint8_t *key, size_t *key_len) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_mac_hmac_sha256_verify(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, const uint8_t *tag, size_t tag_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_mac_hmac_sha512_compute(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, lc_mac_hmac_sha512_tag_t *tag) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_mac_hmac_sha512_generate_key(uint8_t *key, size_t *key_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_mac_hmac_sha512_verify(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, const uint8_t *tag, size_t tag_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_mac_legacy_hmac_sha1_compute(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, lc_mac_legacy_hmac_sha1_tag_t *tag) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_mac_legacy_hmac_sha1_generate_key(uint8_t *key, size_t *key_len) // gitleaks:allow (an API name or signature, not a secret)
+int32_t lc_mac_legacy_hmac_sha1_verify(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, const uint8_t *tag, size_t tag_len) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_mac_verify(const uint8_t *key, size_t key_len, const uint8_t *data, size_t data_len, const uint8_t *tag, size_t tag_len) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_mls_client_export(const lc_mls_client_t *client, const lc_aead_key_t *key, uint8_t *out, size_t *out_len) // gitleaks:allow (an API name or signature, not a secret)
 int32_t lc_mls_client_fingerprint(const lc_mls_client_t *client, uint8_t (*fingerprint)[LC_MLS_FINGERPRINT_LEN])
@@ -278,6 +288,8 @@ typedef struct lc_kex_x25519_public_key_t {uint8_t bytes[LC_KEX_X25519_PUBLIC_KE
 typedef struct lc_kex_x25519_secret_key_t {uint8_t bytes[LC_KEX_X25519_SECRET_KEY_LEN]} // gitleaks:allow (an API name or signature, not a secret)
 typedef struct lc_kex_x25519_shared_secret_t {uint8_t bytes[LC_KEX_X25519_SHARED_SECRET_LEN]}
 typedef struct lc_mac_hmac_sha256_tag_t {uint8_t bytes[LC_MAC_HMAC_SHA256_TAG_LEN]}
+typedef struct lc_mac_hmac_sha512_tag_t {uint8_t bytes[LC_MAC_HMAC_SHA512_TAG_LEN]}
+typedef struct lc_mac_legacy_hmac_sha1_tag_t {uint8_t bytes[LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN]}
 typedef struct lc_mls_client_t lc_mls_client_t
 typedef struct lc_mls_group_t lc_mls_group_t
 typedef struct lc_mls_key_package_info_t {uint8_t fingerprint[LC_MLS_FINGERPRINT_LEN]; uint8_t signature_key[LC_MLS_SIGNATURE_KEY_LEN]; lc_mls_suite_t suite} // gitleaks:allow (an API name or signature, not a secret)

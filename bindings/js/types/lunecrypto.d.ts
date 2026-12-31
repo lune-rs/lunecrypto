@@ -282,6 +282,62 @@ export class HmacSha256Key {
 }
 
 /**
+ * An HMAC-SHA-512 key: a byte string of at least one byte (`generateKey` makes 64). Zeroized in
+ * wasm memory when freed. `fromBytes` of an empty array throws code 1.
+ */
+export class HmacSha512Key {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy when it is secret). Any length
+     * of at least one byte.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for an empty array.
+     */
+    static fromBytes(bytes: Uint8Array): HmacSha512Key;
+}
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * An HMAC-SHA-1 key: a byte string of at least one byte (`generateKey` makes 20). Zeroized in
+ * wasm memory when freed. `fromBytes` of an empty array throws code 1.
+ */
+export class LegacyHmacSha1Key {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+     *
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm
+     * memory but not this copy: overwrite it (`fill(0)`) when done, and never log
+     * it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+     *
+     * The key with these bytes (copied; overwrite your copy when it is secret). Any length
+     * of at least one byte.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for an empty array.
+     */
+    static fromBytes(bytes: Uint8Array): LegacyHmacSha1Key;
+}
+
+/**
  * An ML-DSA-44 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.
  */
 export class MlDsa44SigningKey {
@@ -1929,6 +1985,70 @@ export function macHmacSha256GenerateKey(): HmacSha256Key;
 export function macHmacSha256Verify(key: HmacSha256Key, data: Uint8Array, tag: Uint8Array): void;
 
 /**
+ * The HMAC-SHA-512 tag (64 bytes) of `data` under `key`. To check a received tag use
+ * the verify function, never a byte comparison.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) if the key is empty (not reachable through `fromBytes`).
+ */
+export function macHmacSha512Compute(key: HmacSha512Key, data: Uint8Array): Uint8Array;
+
+/**
+ * Generates a fresh random 64-byte key from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function macHmacSha512GenerateKey(): HmacSha512Key;
+
+/**
+ * Checks `tag` against the tag of `data` under `key`, in constant time. A tag of any
+ * length other than 64 bytes is refused. Returns nothing on success.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) when the tag does not match, whatever the reason.
+ */
+export function macHmacSha512Verify(key: HmacSha512Key, data: Uint8Array, tag: Uint8Array): void;
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * The HMAC-SHA-1 tag (20 bytes) of `data` under `key`. To check a received tag use
+ * the verify function, never a byte comparison.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) if the key is empty (not reachable through `fromBytes`).
+ */
+export function macLegacyHmacSha1Compute(key: LegacyHmacSha1Key, data: Uint8Array): Uint8Array;
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * Generates a fresh random 20-byte key from the platform's randomness.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function macLegacyHmacSha1GenerateKey(): LegacyHmacSha1Key;
+
+/**
+ * Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+ *
+ * Checks `tag` against the tag of `data` under `key`, in constant time. A tag of any
+ * length other than 20 bytes is refused. Returns nothing on success.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) when the tag does not match, whatever the reason.
+ */
+export function macLegacyHmacSha1Verify(key: LegacyHmacSha1Key, data: Uint8Array, tag: Uint8Array): void;
+
+/**
  * Checks `tag` against the tag of `data` under `key`, in constant time. A tag of
  * any length other than 32 bytes is refused. Returns nothing on success.
  *
@@ -2268,6 +2388,8 @@ export interface InitOutput {
     readonly __wbg_ed25519verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_hkdfsha256prk_free: (a: number, b: number) => void;
     readonly __wbg_hmacsha256key_free: (a: number, b: number) => void;
+    readonly __wbg_hmacsha512key_free: (a: number, b: number) => void;
+    readonly __wbg_legacyhmacsha1key_free: (a: number, b: number) => void;
     readonly __wbg_mldsa44signingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa44verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_mldsa65signingkey_free: (a: number, b: number) => void;
@@ -2322,6 +2444,8 @@ export interface InitOutput {
     readonly hkdfsha256prk_fromBytes: (a: any) => [number, number, number];
     readonly hmacsha256key_exposeSecret: (a: number) => any;
     readonly hmacsha256key_fromBytes: (a: any) => [number, number, number];
+    readonly hmacsha512key_exposeSecret: (a: number) => any;
+    readonly hmacsha512key_fromBytes: (a: any) => [number, number, number];
     readonly kdfDerive: (a: any, b: any, c: any, d: number) => [number, number, number];
     readonly kdfHkdfSha256Derive: (a: any, b: any, c: any, d: number) => [number, number, number];
     readonly kdfHkdfSha256Expand: (a: number, b: any, c: number) => [number, number, number];
@@ -2349,11 +2473,19 @@ export interface InitOutput {
     readonly kexX25519DiffieHellman: (a: number, b: number) => [number, number, number];
     readonly kexX25519GenerateKey: () => [number, number, number];
     readonly kexX25519PublicKey: (a: number) => number;
+    readonly legacyhmacsha1key_exposeSecret: (a: number) => any;
+    readonly legacyhmacsha1key_fromBytes: (a: any) => [number, number, number];
     readonly macCompute: (a: number, b: any) => [number, number, number];
     readonly macGenerateKey: () => [number, number, number];
     readonly macHmacSha256Compute: (a: number, b: any) => [number, number, number];
     readonly macHmacSha256GenerateKey: () => [number, number, number];
     readonly macHmacSha256Verify: (a: number, b: any, c: any) => [number, number];
+    readonly macHmacSha512Compute: (a: number, b: any) => [number, number, number];
+    readonly macHmacSha512GenerateKey: () => [number, number, number];
+    readonly macHmacSha512Verify: (a: number, b: any, c: any) => [number, number];
+    readonly macLegacyHmacSha1Compute: (a: number, b: any) => [number, number, number];
+    readonly macLegacyHmacSha1GenerateKey: () => [number, number, number];
+    readonly macLegacyHmacSha1Verify: (a: number, b: any, c: any) => [number, number];
     readonly macVerify: (a: number, b: any, c: any) => [number, number];
     readonly mldsa44signingkey_exposeSecret: (a: number) => any;
     readonly mldsa44signingkey_fromBytes: (a: any) => [number, number, number];

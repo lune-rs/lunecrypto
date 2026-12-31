@@ -37,6 +37,8 @@ import (
 	"lunecrypto/go/kex/x25519"
 	"lunecrypto/go/mac"
 	"lunecrypto/go/mac/hmacsha256"
+	"lunecrypto/go/mac/hmacsha512"
+	"lunecrypto/go/mac/legacyhmacsha1"
 	"lunecrypto/go/password"
 	"lunecrypto/go/sealed"
 	"lunecrypto/go/sign"
@@ -268,6 +270,70 @@ func TestFailuresHaveTheOneErrorForm(t *testing.T) {
 	mustBeError(t, "mac empty key", err, rej)
 	_, err = hmacsha256.Compute(nil, nil)
 	mustBeError(t, "hmac nil key", err, inv)
+	{
+		k, err := hmacsha512.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag, err := hmacsha512.Compute(k, []byte("d"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hmacsha512.Verify(k, []byte("d"), tag.Bytes()); err != nil {
+			t.Errorf("hmacsha512 round trip: %v", err)
+		}
+		mustBeError(t, "hmacsha512 truncated tag", hmacsha512.Verify(k, []byte("d"), tag.Bytes()[:len(tag.Bytes())-1]), rej)
+		mustBeError(t, "hmacsha512 empty tag", hmacsha512.Verify(k, []byte("d"), nil), rej)
+		mustBeError(t, "hmacsha512 nil key", hmacsha512.Verify(nil, []byte("d"), nil), inv)
+		_, err = hmacsha512.Compute(nil, nil)
+		mustBeError(t, "hmacsha512 compute nil key", err, inv)
+		_, err = hmacsha512.KeyFromBytes(nil)
+		mustBeError(t, "hmacsha512 empty key", err, rej)
+		long, err := hmacsha512.KeyFromBytes(make([]byte, 200))
+		if err != nil || len(long.Bytes()) != 200 {
+			t.Errorf("hmacsha512 200-byte key: %v", err)
+		}
+		if s := fmt.Sprintf("%v %s %#v", long, long, long); s != "[redacted] [redacted] [redacted]" {
+			t.Errorf("hmacsha512 key printed: %s", s)
+		}
+		k.Wipe()
+		if !bytes.Equal(k.Bytes(), make([]byte, len(k.Bytes()))) {
+			t.Error("Wipe left hmacsha512 key bytes behind")
+		}
+		(*hmacsha512.Key)(nil).Wipe()
+	}
+	{
+		k, err := legacyhmacsha1.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag, err := legacyhmacsha1.Compute(k, []byte("d"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := legacyhmacsha1.Verify(k, []byte("d"), tag.Bytes()); err != nil {
+			t.Errorf("legacyhmacsha1 round trip: %v", err)
+		}
+		mustBeError(t, "legacyhmacsha1 truncated tag", legacyhmacsha1.Verify(k, []byte("d"), tag.Bytes()[:len(tag.Bytes())-1]), rej)
+		mustBeError(t, "legacyhmacsha1 empty tag", legacyhmacsha1.Verify(k, []byte("d"), nil), rej)
+		mustBeError(t, "legacyhmacsha1 nil key", legacyhmacsha1.Verify(nil, []byte("d"), nil), inv)
+		_, err = legacyhmacsha1.Compute(nil, nil)
+		mustBeError(t, "legacyhmacsha1 compute nil key", err, inv)
+		_, err = legacyhmacsha1.KeyFromBytes(nil)
+		mustBeError(t, "legacyhmacsha1 empty key", err, rej)
+		long, err := legacyhmacsha1.KeyFromBytes(make([]byte, 200))
+		if err != nil || len(long.Bytes()) != 200 {
+			t.Errorf("legacyhmacsha1 200-byte key: %v", err)
+		}
+		if s := fmt.Sprintf("%v %s %#v", long, long, long); s != "[redacted] [redacted] [redacted]" {
+			t.Errorf("legacyhmacsha1 key printed: %s", s)
+		}
+		k.Wipe()
+		if !bytes.Equal(k.Bytes(), make([]byte, len(k.Bytes()))) {
+			t.Error("Wipe left legacyhmacsha1 key bytes behind")
+		}
+		(*legacyhmacsha1.Key)(nil).Wipe()
+	}
 }
 
 func mustSealedKey(t *testing.T) *sealed.SecretKey {
@@ -295,6 +361,8 @@ func TestFromBytesLengths(t *testing.T) {
 		wrap("xchacha20poly1305.Key", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return xchacha20poly1305.KeyFromBytes(b) }),
 		wrap("aes256gcm.Key", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return aes256gcm.KeyFromBytes(b) }),
 		wrap("hmacsha256.Tag", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return hmacsha256.TagFromBytes(b) }),
+		wrap("hmacsha512.Tag", 64, func(b []byte) (interface{ Bytes() []byte }, error) { return hmacsha512.TagFromBytes(b) }),
+		wrap("legacyhmacsha1.Tag", 20, func(b []byte) (interface{ Bytes() []byte }, error) { return legacyhmacsha1.TagFromBytes(b) }),
 		wrap("hkdfsha256.Prk", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return hkdfsha256.PrkFromBytes(b) }),
 		wrap("sign.SigningKey", 32, func(b []byte) (interface{ Bytes() []byte }, error) { return sign.SigningKeyFromBytes(b) }),
 		wrap("sign.VerifyingKey", 1952, func(b []byte) (interface{ Bytes() []byte }, error) { return sign.VerifyingKeyFromBytes(b) }),

@@ -55,7 +55,7 @@ pub use kdf::hkdf_sha256::HkdfSha256;
 pub use kem::mlkem::{MlKem768, MlKem1024};
 pub use kem::xwing::XWing;
 pub use kex::x25519::X25519;
-pub use mac::hmac_sha256::HmacSha256;
+pub use mac::hmac_family::{HmacSha256, HmacSha512, LegacyHmacSha1};
 pub use password::argon2id::Argon2id;
 pub use rng::os::OsRng;
 pub use sealed::hpke_xwing::{

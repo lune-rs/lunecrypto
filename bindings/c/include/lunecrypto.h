@@ -92,6 +92,24 @@
 // Length in bytes of the default MAC's tag (HMAC-SHA-256).
 #define LC_MAC_TAG_LEN LC_MAC_HMAC_SHA256_TAG_LEN
 
+// Length in bytes of an HMAC-SHA-512 key made by `lc_mac_hmac_sha512_generate_key`.
+// Keys you bring may have any length of at least one byte.
+#define LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN 64
+
+// Length in bytes of an HMAC-SHA-512 tag.
+#define LC_MAC_HMAC_SHA512_TAG_LEN 64
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Length in bytes of an HMAC-SHA-1 key made by `lc_mac_legacy_hmac_sha1_generate_key`.
+// Keys you bring may have any length of at least one byte.
+#define LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN 20
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Length in bytes of an HMAC-SHA-1 tag.
+#define LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN 20
+
 // Length in bytes of an HKDF-SHA-256 pseudorandom key.
 #define LC_KDF_HKDF_SHA256_PRK_LEN 32
 
@@ -474,6 +492,22 @@ typedef struct {
 
 // The default MAC's tag, written by `lc_mac_compute`: HMAC-SHA-256.
 typedef lc_mac_hmac_sha256_tag_t lc_mac_tag_t;
+
+// An HMAC-SHA-512 tag (64 bytes). Compare tags only with `lc_mac_hmac_sha512_verify`,
+// never with `memcmp`. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_MAC_HMAC_SHA512_TAG_LEN];
+} lc_mac_hmac_sha512_tag_t;
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// An HMAC-SHA-1 tag (20 bytes). Compare tags only with `lc_mac_legacy_hmac_sha1_verify`,
+// never with `memcmp`. Public.
+typedef struct {
+  // The raw bytes.
+  uint8_t bytes[LC_MAC_LEGACY_HMAC_SHA1_TAG_LEN];
+} lc_mac_legacy_hmac_sha1_tag_t;
 
 // An MLS cipher suite: its RFC 9420 code point (`LC_MLS_SUITE_*`).
 typedef uint16_t lc_mls_suite_t;
@@ -1718,6 +1752,146 @@ int32_t lc_mac_hmac_sha256_verify(const uint8_t *key,
                                   size_t data_len,
                                   const uint8_t *tag,
                                   size_t tag_len);
+
+// Generates a new random HMAC-SHA-512 key of exactly
+// `LC_MAC_HMAC_SHA512_GENERATED_KEY_LEN` bytes (R) from the operating system's randomness
+// and writes it to `key`. A key you bring yourself may be any length of at least one byte.
+//
+// Buffer protocol: on entry `*key_len` is the capacity of `key`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*key_len = R` and `key` untouched,
+// before any randomness is drawn. On success exactly R bytes are written and `*key_len =
+// R`. On any other failure `key` is untouched and `*key_len = 0`. Wipe the key with
+// `lc_wipe` when you no longer need it.
+//
+// # Safety
+//
+// - `key_len` must be valid for reads and writes of a `size_t`; `key` must be NULL or
+//   valid for writes of `*key_len` bytes.
+// - Overlap: `key_len` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `key` is untouched and `*key_len = 0`.
+// - `LC_ERROR_INVALID_PARAMETER`: `key_len` is NULL, `key` is NULL with a capacity of R or
+//   more, or a capacity below R (`*key_len = R`).
+int32_t lc_mac_hmac_sha512_generate_key(uint8_t *key, size_t *key_len);
+
+// Computes the HMAC-SHA-512 (RFC 2104) tag of `data` under `key` and writes the 64-byte
+// tag to `*tag`. The key is any byte string of at least one byte. Check a tag with
+// `lc_mac_hmac_sha512_verify`; never compare tags with `memcmp`.
+//
+// # Safety
+//
+// - `key` and `data` must each be NULL with length 0, or valid for reads of their length.
+// - `tag` must be valid for writes of `sizeof(lc_mac_hmac_sha512_tag_t)` bytes; it is
+//   written only on success.
+// - Overlap: `tag` must not overlap `key` or `data`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `key_len` is 0 (an empty key is refused).
+// - `LC_ERROR_INVALID_PARAMETER`: `tag` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`. `*tag` is untouched.
+int32_t lc_mac_hmac_sha512_compute(const uint8_t *key,
+                                   size_t key_len,
+                                   const uint8_t *data,
+                                   size_t data_len,
+                                   lc_mac_hmac_sha512_tag_t *tag);
+
+// Checks that `tag` is the HMAC-SHA-512 (RFC 2104) tag of `data` under `key`, comparing in
+// constant time. Returns `LC_OK` on a match. A tag of any length other than 64 bytes does
+// not match (it is never compared as a prefix).
+//
+// # Safety
+//
+// - `key`, `data` and `tag` must each be NULL with length 0, or valid for reads of their
+//   length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the tag does not match, `tag_len` is not 64, or `key_len` is 0.
+//   One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL input with a non-zero length, or a length above
+//   `PTRDIFF_MAX`.
+int32_t lc_mac_hmac_sha512_verify(const uint8_t *key,
+                                  size_t key_len,
+                                  const uint8_t *data,
+                                  size_t data_len,
+                                  const uint8_t *tag,
+                                  size_t tag_len);
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Generates a new random HMAC-SHA-1 key of exactly
+// `LC_MAC_LEGACY_HMAC_SHA1_GENERATED_KEY_LEN` bytes (R) from the operating system's randomness
+// and writes it to `key`. A key you bring yourself may be any length of at least one byte.
+//
+// Buffer protocol: on entry `*key_len` is the capacity of `key`. If it is below R, the
+// call returns `LC_ERROR_INVALID_PARAMETER` with `*key_len = R` and `key` untouched,
+// before any randomness is drawn. On success exactly R bytes are written and `*key_len =
+// R`. On any other failure `key` is untouched and `*key_len = 0`. Wipe the key with
+// `lc_wipe` when you no longer need it.
+//
+// # Safety
+//
+// - `key_len` must be valid for reads and writes of a `size_t`; `key` must be NULL or
+//   valid for writes of `*key_len` bytes.
+// - Overlap: `key_len` must not overlap `key`.
+//
+// # Errors
+//
+// - `LC_ERROR_RNG`: the randomness source failed; `key` is untouched and `*key_len = 0`.
+// - `LC_ERROR_INVALID_PARAMETER`: `key_len` is NULL, `key` is NULL with a capacity of R or
+//   more, or a capacity below R (`*key_len = R`).
+int32_t lc_mac_legacy_hmac_sha1_generate_key(uint8_t *key, size_t *key_len);
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Computes the HMAC-SHA-1 (RFC 2104) tag of `data` under `key` and writes the 20-byte
+// tag to `*tag`. The key is any byte string of at least one byte. Check a tag with
+// `lc_mac_legacy_hmac_sha1_verify`; never compare tags with `memcmp`.
+//
+// # Safety
+//
+// - `key` and `data` must each be NULL with length 0, or valid for reads of their length.
+// - `tag` must be valid for writes of `sizeof(lc_mac_legacy_hmac_sha1_tag_t)` bytes; it is
+//   written only on success.
+// - Overlap: `tag` must not overlap `key` or `data`.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: `key_len` is 0 (an empty key is refused).
+// - `LC_ERROR_INVALID_PARAMETER`: `tag` is NULL, a NULL input with a non-zero length, or a
+//   length above `PTRDIFF_MAX`. `*tag` is untouched.
+int32_t lc_mac_legacy_hmac_sha1_compute(const uint8_t *key,
+                                        size_t key_len,
+                                        const uint8_t *data,
+                                        size_t data_len,
+                                        lc_mac_legacy_hmac_sha1_tag_t *tag);
+
+// Only for one-time codes (RFC 4226, RFC 6238) and protocols that require it; never new designs.
+//
+// Checks that `tag` is the HMAC-SHA-1 (RFC 2104) tag of `data` under `key`, comparing in
+// constant time. Returns `LC_OK` on a match. A tag of any length other than 20 bytes does
+// not match (it is never compared as a prefix).
+//
+// # Safety
+//
+// - `key`, `data` and `tag` must each be NULL with length 0, or valid for reads of their
+//   length.
+//
+// # Errors
+//
+// - `LC_ERROR_REJECTED`: the tag does not match, `tag_len` is not 20, or `key_len` is 0.
+//   One opaque error.
+// - `LC_ERROR_INVALID_PARAMETER`: a NULL input with a non-zero length, or a length above
+//   `PTRDIFF_MAX`.
+int32_t lc_mac_legacy_hmac_sha1_verify(const uint8_t *key,
+                                       size_t key_len,
+                                       const uint8_t *data,
+                                       size_t data_len,
+                                       const uint8_t *tag,
+                                       size_t tag_len);
 
 // Writes the number of items in the client's outbox to `*count`: after
 // `lc_mls_client_key_packages`, one per key package.
