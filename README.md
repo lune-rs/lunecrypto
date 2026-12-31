@@ -38,7 +38,8 @@ and uses it correctly.
 > Several of the wrapped crates have **no independent audit**, and the session, MLS and pairing
 > layers add unaudited glue. [The security page](docs/guide/security.md) lists every dependency
 > and its audit status, with sources. Read it before you rely on this library. NIST deprecated
-> the curves P-256 and Ed25519 on 2026-12-30: the page says what that touches.
+> the curves P-256 and Ed25519 on 2026-12-30 and disallows new signatures with them after 2027;
+> ML-DSA is the replacement. The page says what that touches.
 
 ## 📦 What's inside
 

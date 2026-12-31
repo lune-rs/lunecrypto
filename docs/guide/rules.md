@@ -65,8 +65,8 @@ cover the rest.
 - **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
   signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
   `ml-dsa` crate, has never been independently audited (see [security](security.md)). Prefer
-  ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30.
-  Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
+  ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30
+  and disallows new signatures with them after 2027; ML-DSA is the replacement. Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
   matters (tokens, QR codes, constrained links), a verifier you do not control accepts only
   Ed25519, or an audited classical implementation is required; it is not post-quantum. Use
   `sign::mldsa44` when a protocol names ML-DSA-44 and `sign::mldsa87` when a protocol names
@@ -79,8 +79,9 @@ cover the rest.
   limits attempts and refuses a code that was already used.
 - **Know what sessions and groups rest on.** Session identities are Ed25519, and MLS groups use
   X25519 and Ed25519 and have no post-quantum protection at all. NIST's deprecation of
-  2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits), and
-  neither offers an ML-DSA identity. See [security](security.md).
+  2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits) and
+  disallows new Ed25519 signatures after 2027. ML-DSA is the replacement, but neither offers an
+  ML-DSA identity. See [security](security.md).
 - **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
   nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
   (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
@@ -274,8 +275,9 @@ the application's job; [security](security.md) says why.
 - **Never compare MLS bytes, and never read an MLS message as an identifier.** Key packages,
   commits, Welcomes, messages and envelopes depend on the clock and, on native targets, on thread
   scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
-  fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30,
-  and has no post-quantum protection.
+  fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30
+  (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not
+  offer), and has no post-quantum protection.
 - **Never discard a staged commit the delivery service ordered.** A member that discards a commit
   the others merged falls out of step and can rejoin only through a new Welcome. A removed member
   keeps everything it already had: removal protects later epochs only.

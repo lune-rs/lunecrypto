@@ -303,7 +303,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with a key pair (post-quantum default)
 
 - **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
-- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519, knowing that NIST deprecated Ed25519 on 2026-12-30. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519, knowing that NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
 - **Items:**
   - `lunecrypto::sign::SigningKey`
   - `lunecrypto::sign::VerifyingKey`
@@ -330,7 +330,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with ML-DSA-44
 
 - **Use when:** A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
-- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::mldsa44::SigningKey`
   - `lunecrypto::sign::mldsa44::VerifyingKey`
@@ -351,7 +351,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with ML-DSA-87
 
 - **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
-- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::mldsa87::SigningKey`
   - `lunecrypto::sign::mldsa87::VerifyingKey`
@@ -371,7 +371,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with Ed25519
 
-- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30: ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
 - **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
 - **Items:**
   - `lunecrypto::sign::ed25519::SigningKey`
@@ -435,7 +435,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Publish prekey bundles for end-to-end sessions
 
 - **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
-- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum, and NIST deprecated Ed25519 on 2026-12-30 (ML-DSA is the replacement, which session identities do not offer); the composition is unaudited.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum, and NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (ML-DSA is the replacement, which session identities do not offer); the composition is unaudited.
 - **Items:**
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Bundle`
@@ -454,7 +454,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Start and run an end-to-end session
 
-- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30 (see docs/guide/security.md).
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30, disallowing new signatures with it after 2027; ML-DSA is the replacement, which session identities do not offer (see docs/guide/security.md).
 - **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
 - **Items:**
   - `lunecrypto::session::Session`
@@ -490,7 +490,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Create an end-to-end encrypted group and add members
 
 - **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
-- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30, with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
 - **Items:**
   - `lunecrypto::mls::Client`
   - `lunecrypto::mls::Group`
@@ -514,7 +514,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Send, receive and change an end-to-end encrypted group
 
-- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`. Groups use X25519 and Ed25519, which NIST deprecated on 2026-12-30, and have no post-quantum protection.
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`. Groups use X25519 and Ed25519, which NIST deprecated on 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), and have no post-quantum protection.
 - **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
 - **Items:**
   - `lunecrypto::mls::Group`

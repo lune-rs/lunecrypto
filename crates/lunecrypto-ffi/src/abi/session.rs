@@ -48,7 +48,9 @@ fn write_plaintext(buf: &OutBuf, bound: usize, plaintext: &SecretVec) -> Result<
 
 /// Creates an account (an Ed25519 + X25519 identity, one signed prekey and one last-resort
 /// PQ prekey) from the operating system's randomness and stores its handle in `*account`.
-/// Free it with `lc_session_account_free`.
+/// Free it with `lc_session_account_free`. NIST deprecated Ed25519 on 2026-12-30 and disallows
+/// new signatures with it after 2027; ML-DSA is the replacement, which session identities do
+/// not offer.
 ///
 /// # Safety
 ///

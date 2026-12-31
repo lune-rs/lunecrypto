@@ -36,6 +36,8 @@
 // The composition of PQXDH and the Double Ratchet here is lunecrypto's own and has not been
 // audited. Authentication is Ed25519 and X25519, not post-quantum: a quantum adversary who
 // breaks them can impersonate a party, but cannot read past conversations (docs/guide/security.md).
+// NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement, which session identities do not offer.
 // A bundle proves only who holds the key inside it: compare the fingerprint over a channel the
 // server does not control. vodozemac draws its later ratchet keys from the operating system's
 // generator itself, so a session's later messages cannot be made deterministic. Do not use

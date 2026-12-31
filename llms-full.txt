@@ -73,8 +73,8 @@ cover the rest.
 - **Choose the signature on purpose.** `sign::sign` is ML-DSA-65 (FIPS 204, post-quantum): its
   signatures are 3309 bytes and its verifying keys 1952 bytes, and its implementation, the
   `ml-dsa` crate, has never been independently audited (see [security](security.md)). Prefer
-  ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30.
-  Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
+  ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30
+  and disallows new signatures with them after 2027; ML-DSA is the replacement. Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
   matters (tokens, QR codes, constrained links), a verifier you do not control accepts only
   Ed25519, or an audited classical implementation is required; it is not post-quantum. Use
   `sign::mldsa44` when a protocol names ML-DSA-44 and `sign::mldsa87` when a protocol names
@@ -87,8 +87,9 @@ cover the rest.
   limits attempts and refuses a code that was already used.
 - **Know what sessions and groups rest on.** Session identities are Ed25519, and MLS groups use
   X25519 and Ed25519 and have no post-quantum protection at all. NIST's deprecation of
-  2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits), and
-  neither offers an ML-DSA identity. See [security](security.md).
+  2026-12-30 covers both curves (Ed25519 by name, X25519 as a curve smaller than 384 bits) and
+  disallows new Ed25519 signatures after 2027. ML-DSA is the replacement, but neither offers an
+  ML-DSA identity. See [security](security.md).
 - **Treat `kex::x25519::diffie_hellman` as one step, not as a key exchange.** It authenticates
   nobody: an attacker who swaps the public keys sits in the middle. Authenticate the public keys
   (a signature, a pinned key), then run the shared secret through `kdf::derive` before use.
@@ -282,8 +283,9 @@ the application's job; [security](security.md) says why.
 - **Never compare MLS bytes, and never read an MLS message as an identifier.** Key packages,
   commits, Welcomes, messages and envelopes depend on the clock and, on native targets, on thread
   scheduling, so two runs never produce equal bytes; test behaviour (plaintexts, epochs, member
-  fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30,
-  and has no post-quantum protection.
+  fingerprints), not bytes. MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30
+  (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not
+  offer), and has no post-quantum protection.
 - **Never discard a staged commit the delivery service ordered.** A member that discards a commit
   the others merged falls out of step and can rejoin only through a new Welcome. A removed member
   keeps everything it already had: removal protects later epochs only.
@@ -606,7 +608,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with a key pair (post-quantum default)
 
 - **Use when:** A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes. The default is ML-DSA-65 (FIPS 204), signing hedged. Know the cost: the default is post-quantum, but its implementation (the `ml-dsa` crate) has never been independently audited (see docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519: 64 and 32); there is no hybrid signature in v1.
-- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519, knowing that NIST deprecated Ed25519 on 2026-12-30. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
+- **Do not use when:** Size matters (tokens, QR codes, constrained links), a verifier you do not control accepts only Ed25519 (interop, existing protocols, classical-only verifiers), or an audited classical implementation is required: use task sign-ed25519, knowing that NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. Both sides share a key (task authenticate-message), or the data must be hidden (task encrypt). Security category 5 or a protocol that names it: task sign-mldsa87. A protocol that names ML-DSA-44: task sign-mldsa44.
 - **Items:**
   - `lunecrypto::sign::SigningKey`
   - `lunecrypto::sign::VerifyingKey`
@@ -633,7 +635,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with ML-DSA-44
 
 - **Use when:** A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures). It is the smallest and weakest of the three ML-DSA parameter sets (NIST security category 2). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
-- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Do not use when:** You have a free choice (task sign is stronger), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::mldsa44::SigningKey`
   - `lunecrypto::sign::mldsa44::VerifyingKey`
@@ -654,7 +656,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Sign data with ML-DSA-87
 
 - **Use when:** A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures). Same flow as task sign; the `ml-dsa` crate has not been independently audited.
-- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519), or both sides share a key (task authenticate-message).
+- **Do not use when:** You have a free choice (task sign has smaller keys and signatures), size matters or an audited classical implementation is required (task sign-ed25519; NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::mldsa87::SigningKey`
   - `lunecrypto::sign::mldsa87::VerifyingKey`
@@ -674,7 +676,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with Ed25519
 
-- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30: ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
+- **Use when:** A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA (task sign) is the replacement, so use it for anything new. Verification is strict.
 - **Do not use when:** The signature must resist a quantum computer (Ed25519 is not post-quantum), both sides share a key (task authenticate-message is smaller and faster), or the data must be hidden (task encrypt).
 - **Items:**
   - `lunecrypto::sign::ed25519::SigningKey`
@@ -738,7 +740,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Publish prekey bundles for end-to-end sessions
 
 - **Use when:** Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it. Feature `session`.
-- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum, and NIST deprecated Ed25519 on 2026-12-30 (ML-DSA is the replacement, which session identities do not offer); the composition is unaudited.
+- **Do not use when:** You only need to send one message to someone's public key (task seal-to-public-key), or two online parties need a shared key (task exchange-key). Never skip the out-of-band fingerprint comparison: a bundle proves only who holds the key inside it. Authentication is Ed25519 and X25519, not post-quantum, and NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (ML-DSA is the replacement, which session identities do not offer); the composition is unaudited.
 - **Items:**
   - `lunecrypto::session::Account`
   - `lunecrypto::session::Bundle`
@@ -757,7 +759,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Start and run an end-to-end session
 
-- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30 (see docs/guide/security.md).
+- **Use when:** You hold a verified bundle of a peer and want a conversation with forward secrecy that heals after a key compromise (PQXDH, then the Double Ratchet): the initiator starts it, the responder accepts the first message, then both encrypt and decrypt. Feature `session`. Session identities are Ed25519, which NIST deprecated on 2026-12-30, disallowing new signatures with it after 2027; ML-DSA is the replacement, which session identities do not offer (see docs/guide/security.md).
 - **Do not use when:** The conversation has more than two parties (a later milestone adds MLS), you cannot store state durably and atomically (a session restored from an old copy repeats keys), or you want to send one message with no reply (task seal-to-public-key). Do not use a message's bytes as an identifier: they are not canonical.
 - **Items:**
   - `lunecrypto::session::Session`
@@ -793,7 +795,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 ## Create an end-to-end encrypted group and add members
 
 - **Use when:** Three or more parties (or two with members who come and go, or one person with several devices) need one conversation with forward secrecy and healing after a key compromise (MLS, RFC 9420): one member creates the group, adds the others from their published key packages and sends them a Welcome, and each joins after checking the inviter. Every trust decision takes a fingerprint you learned out of band. Feature `mls`.
-- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30, with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
+- **Do not use when:** The conversation has two parties and must resist a quantum computer (task start-session; MLS here is X25519 and Ed25519, deprecated by NIST since 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), with no post-quantum protection at all), you cannot obtain the other members' fingerprints out of band (the trust gates cannot be skipped), or you want to send one message to a public key (task seal-to-public-key). The glue over openmls is unaudited; the commit order must come from a delivery service.
 - **Items:**
   - `lunecrypto::mls::Client`
   - `lunecrypto::mls::Group`
@@ -817,7 +819,7 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Send, receive and change an end-to-end encrypted group
 
-- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`. Groups use X25519 and Ed25519, which NIST deprecated on 2026-12-30, and have no post-quantum protection.
+- **Use when:** You are in a group and must encrypt a message to it, read what the others send, add or remove a member, refresh your keys, or merge a commit another member made. A commit that adds a member or changes a key is merged only with that member's out-of-band fingerprint. Feature `mls`. Groups use X25519 and Ed25519, which NIST deprecated on 2026-12-30 (no new Ed25519 signatures after 2027; ML-DSA is the replacement, which MLS here does not offer), and have no post-quantum protection.
 - **Do not use when:** You have not stored the group's state after the last call that changed it (an old copy repeats message keys), the delivery service does not order commits (two commits from one epoch conflict; the loser discards its own), or the members' fingerprints cannot be checked. A removed member keeps what it already had.
 - **Items:**
   - `lunecrypto::mls::Group`
@@ -1119,8 +1121,8 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 
   Signing emits a low `s` and both halves are accepted on verification. PKCS#8 and ECDH are not
   offered.
-- **Ed25519** is deprecated by NIST since 2026-12-30 (see [security](security.md)); ML-DSA is the
-  replacement. The bytes do not change.
+- **Ed25519** is deprecated by NIST since 2026-12-30, with no new signatures after 2027 (see
+  [security](security.md)); ML-DSA is the replacement. The bytes do not change.
 - **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
   per signature, so two signatures of one message differ and both verify). The pure ML-DSA
   signature is meant; HashML-DSA (a pre-hashed message) is not offered.
@@ -1182,7 +1184,8 @@ Suite `0x0004` is: PQXDH over X25519, SHA-256 and ML-KEM-1024; Ed25519 + X25519 
 XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0.11.2 with the
 8-byte-MAC configuration. The authentication is Ed25519 and X25519, so it is not post-quantum
 (PQXDH §4.8); the confidentiality of the key agreement is. NIST deprecated Ed25519, and curves
-smaller than 384 bits generally, on 2026-12-30 (see [security](security.md)).
+smaller than 384 bits generally, on 2026-12-30, and disallows new Ed25519 signatures after 2027;
+ML-DSA is the replacement, which session identities do not offer (see [security](security.md)).
 
 Notation: `‖` is concatenation. Integers are big-endian. A *key id* is a `u32`. "Strict Ed25519"
 is RFC 8032 pure Ed25519 with the empty context, verifying with the strict rules (a small-order
@@ -1502,8 +1505,9 @@ The default cipher suite of a group is MLS `0x0003`
 (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
 and interoperate. Neither is post-quantum, and NIST deprecated curves smaller than 384 bits
-(Ed25519 by name) on 2026-12-30 (see [security](security.md)). Do not confuse the MLS code point
-(a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
+(Ed25519 by name) on 2026-12-30 and disallows new Ed25519 signatures after 2027; ML-DSA is the
+replacement, which MLS here does not offer (see [security](security.md)). Do not confuse the MLS
+code point (a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
 
 Notation: `‖` is concatenation. Integers are big-endian.
 
@@ -1854,7 +1858,8 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
   ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
   default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
-  below), which NIST deprecated on 2026-12-30 (next section).
+  below), which NIST deprecated on 2026-12-30 and disallows for new signatures after 2027 (next
+  section); ML-DSA is the replacement.
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -1908,8 +1913,9 @@ that means for a user of the library:
   choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
   had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
   size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
-  NIST deprecated Ed25519 on 2026-12-30 (section above), so use it only where a protocol or a
-  constraint leaves no room for ML-DSA.
+  NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (section
+  above), so use it only where a protocol or a constraint leaves no room for ML-DSA, the
+  replacement.
 - **X-Wing's specification is an individual Internet-Draft**
   (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
   The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
@@ -2142,8 +2148,9 @@ on vodozemac for the ratchet. The byte-level definition is in [formats](formats.
   not reveal it. Identities and bundle signatures are Ed25519 and X25519: a quantum adversary who
   breaks them can impersonate a party in a new conversation, though not read past ones (PQXDH
   §4.8). The ratchet after the first message is classical (X25519, Olm). NIST deprecated Ed25519
-  on 2026-12-30 (see "NIST deprecation of P-256 and Ed25519"); ML-DSA is the replacement for
-  signatures, and session identities do not offer it.
+  on 2026-12-30 and disallows new signatures with it after 2027 (see "NIST deprecation of P-256
+  and Ed25519"); ML-DSA is the replacement for signatures, and session identities do not offer
+  it.
 - **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
   inside it. A server can substitute its own bundle unless the initiator compares the identity
   fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
@@ -2224,8 +2231,9 @@ and is not shown to cover this version or this glue. What it gives and what it d
   members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
   draft has no code points), and openmls's own post-quantum code points are not the draft's, so
   none ships. A group therefore has no post-quantum protection at all, and NIST deprecated the
-  curves of both suites' signatures and key agreement on 2026-12-30 (see "NIST deprecation of
-  P-256 and Ed25519").
+  curves of both suites' signatures and key agreement on 2026-12-30 and disallows new Ed25519
+  signatures after 2027; ML-DSA is the replacement, which MLS here does not offer (see "NIST
+  deprecation of P-256 and Ed25519").
 - **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
   it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
   out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an
@@ -2540,11 +2548,12 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 | constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
-and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
-module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
-it, as in Rust.
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and
+`mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and `kdf/hkdfsha256`, `password` and
+`password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`, `kem` and
+`kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The
+package of a module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a
+package below it, as in Rust.
 
 Typed keys are the binding's form of hard rule 7: in Go and TypeScript a 32-byte AEAD key and an
 HMAC key are different types, so one cannot be passed for the other, and in C every fixed-size
@@ -2552,7 +2561,8 @@ key, digest, tag and shared secret is its own struct type. **The one exception i
 keys**: their length is chosen by the caller (any length of at least one byte), so the
 `lc_mac_*` functions (HMAC-SHA-256, `lc_mac_hmac_sha512_*` and `lc_mac_legacy_hmac_sha1_*`
 included) take a key as a byte input `(key, key_len)` and the C compiler does not stop you from
-passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
+passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from
+every other key yourself (one buffer per purpose, named for it).
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
@@ -2810,14 +2820,16 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run five vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
+All three bindings run five vector files,
+`crates/lunecrypto-testkit/goldens/cross_language_v1.txt` (the primitives),
+`pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
 HMAC-SHA-512 and legacy HMAC-SHA-1, from the Go standard library reference and the library),
-`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded fixture, see
-[formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints, refused key packages and
-messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C, Go and
-JavaScript runners each check that they ran every line of all five. (The browser test runs the primitives, pairing and
-signature and MAC files.) `cargo xtask examples` builds and runs every task's example in all four languages.
+`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded
+fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
+refused key packages and messages, and a three-member round trip that asserts behaviour), produced
+by the library itself: the Rust, C, Go and JavaScript runners each check that they ran every line
+of all five. (The browser test runs the primitives, pairing and signature and MAC files.)
+`cargo xtask examples` builds and runs every task's example in all four languages.
 
 ---
 
@@ -7588,7 +7600,8 @@ fn main() -> Result<(), Error> {
     let message = b"release v1.2.3";
     let signature = sign::sign(&key, message)?;
     // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-    // Ed25519 (task sign-ed25519).
+    // Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+    // signatures with it after 2027; ML-DSA is the replacement.
     assert_eq!(signature.len(), 3309);
     assert_eq!(verifying_key.as_bytes().len(), 1952);
     sign::verify(&verifying_key, message, &signature)?;
@@ -7705,7 +7718,8 @@ int main(void) {
 
     TRY(lc_sign_sign(&key, BYTES(MESSAGE), signature, &signature_len));
     /* An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-     * Ed25519 (task sign-ed25519). */
+     * Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+     * signatures with it after 2027; ML-DSA is the replacement. */
     if (signature_len != 3309 || sizeof verifying_key.bytes != 1952) {
         fprintf(stderr, TASK ": unexpected sizes (%zu-byte signature)\n", signature_len);
         result = 1;
@@ -7792,7 +7806,8 @@ func run() error {
 		return fmt.Errorf("Sign: %w", err)
 	}
 	// An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-	// Ed25519 (task sign-ed25519).
+	// Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+	// signatures with it after 2027; ML-DSA is the replacement.
 	if len(signature) != 3309 || len(verifyingKey.Bytes()) != 1952 {
 		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
 	}
@@ -7904,7 +7919,8 @@ try {
   const message = encoder.encode('release v1.2.3');
   const signature = lc.signSign(key, message);
   // An ML-DSA-65 signature is 3309 bytes and a verifying key 1952, against 64 and 32 for
-  // Ed25519 (task sign-ed25519).
+  // Ed25519 (task sign-ed25519). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+  // signatures with it after 2027; ML-DSA is the replacement.
   check(signature.length === 3309, `the signature is ${signature.length} bytes`);
   check(verifyingKey.toBytes().length === 1952, 'the verifying key must be 1952 bytes');
   lc.signVerify(verifyingKey, message, signature);
@@ -8537,7 +8553,8 @@ try {
 Source: `examples/sign-ed25519/rust/main.rs`
 
 ```rust
-//! Task `sign-ed25519`: sign a message with Ed25519 and verify it.
+//! Task `sign-ed25519`: sign a message with Ed25519 and verify it. NIST deprecated Ed25519 on
+//! 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
 
 use lunecrypto::Error;
 use lunecrypto::sign::ed25519;
@@ -8582,7 +8599,9 @@ Source: `examples/sign-ed25519/c/main.c`
 /* Task `sign-ed25519`: sign a message with Ed25519 and verify it (C).
  *
  * The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
- * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+ * `lc_sign_*` (ML-DSA-65) unless size or a verifier you do not control says otherwise. NIST
+ * deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+ * the replacement.
  *
  * Secrets: the signing keys are wiped with `lc_wipe` before exit and nothing secret is printed.
  * Signatures and verifying keys are public and never compared.
@@ -8690,7 +8709,9 @@ Source: `examples/sign-ed25519/go/main.go`
 // Task `sign-ed25519`: sign a message with Ed25519 and verify it (Go).
 //
 // The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
-// package sign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
+// package sign (ML-DSA-65) unless size or a verifier you do not control says otherwise. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement.
 //
 // Secrets: the signing keys are wiped before the program ends and nothing secret is printed.
 // Signatures and verifying keys are public and never compared.
@@ -8769,7 +8790,8 @@ Source: `examples/sign-ed25519/ts/main.ts`
 //
 // The same scenario as examples/sign-ed25519/rust/main.rs. Ed25519 is not post-quantum: use
 // signSign (ML-DSA-65) unless size or a verifier you do not control says otherwise.
-// signEd25519Verify returns nothing and throws on a bad signature.
+// NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA
+// is the replacement. signEd25519Verify returns nothing and throws on a bad signature.
 //
 // Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
 // nothing secret is printed. Signatures and verifying keys are public and never compared.
@@ -8845,7 +8867,8 @@ Source: `examples/sign-ecdsa-p256/rust/main.rs`
 
 ```rust
 //! Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
-//! that requires it, such as a passkey (COSE algorithm -7). Do not choose it for a new design.
+//! that requires it, such as a passkey (COSE algorithm -7). NIST deprecated P-256 on 2026-12-30
+//! and disallows new signatures with it after 2027: for anything new use ML-DSA (task `sign`).
 
 use lunecrypto::Error;
 use lunecrypto::sign::ecdsa_p256;

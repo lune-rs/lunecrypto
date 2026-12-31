@@ -200,11 +200,12 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 | constants | `LC_*` (`LC_AEAD_OVERHEAD`, `LC_OK`) | none; use `len` | none |
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
-and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`,
-`kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
-module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
-it, as in Rust.
+and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and
+`mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and `kdf/hkdfsha256`, `password` and
+`password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`, `kem` and
+`kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The
+package of a module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a
+package below it, as in Rust.
 
 Typed keys are the binding's form of hard rule 7: in Go and TypeScript a 32-byte AEAD key and an
 HMAC key are different types, so one cannot be passed for the other, and in C every fixed-size
@@ -212,7 +213,8 @@ key, digest, tag and shared secret is its own struct type. **The one exception i
 keys**: their length is chosen by the caller (any length of at least one byte), so the
 `lc_mac_*` functions (HMAC-SHA-256, `lc_mac_hmac_sha512_*` and `lc_mac_legacy_hmac_sha1_*`
 included) take a key as a byte input `(key, key_len)` and the C compiler does not stop you from
-passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from every other key yourself (one buffer per purpose, named for it).
+passing an AEAD key's `bytes`, or a key of another HMAC, as a MAC key. Keep a MAC key apart from
+every other key yourself (one buffer per purpose, named for it).
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
@@ -470,11 +472,13 @@ fine.
 
 ## Determinism and tests
 
-All three bindings run five vector files, `crates/lunecrypto-testkit/goldens/cross_language_v1.txt`
-(the primitives), `pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
+All three bindings run five vector files,
+`crates/lunecrypto-testkit/goldens/cross_language_v1.txt` (the primitives),
+`pairing_cross_language_v1.txt` (pairing), `sign_mac_cross_language_v1.txt` (ML-DSA-44, ES256,
 HMAC-SHA-512 and legacy HMAC-SHA-1, from the Go standard library reference and the library),
-`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded fixture, see
-[formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints, refused key packages and
-messages, and a three-member round trip that asserts behaviour), produced by the library itself: the Rust, C, Go and
-JavaScript runners each check that they ran every line of all five. (The browser test runs the primitives, pairing and
-signature and MAC files.) `cargo xtask examples` builds and runs every task's example in all four languages.
+`session_cross_language_v1.txt` (the sessions, whose lines over replies come from the recorded
+fixture, see [formats](formats.md)) and `mls_cross_language_v1.txt` (the groups: fingerprints,
+refused key packages and messages, and a three-member round trip that asserts behaviour), produced
+by the library itself: the Rust, C, Go and JavaScript runners each check that they ran every line
+of all five. (The browser test runs the primitives, pairing and signature and MAC files.)
+`cargo xtask examples` builds and runs every task's example in all four languages.

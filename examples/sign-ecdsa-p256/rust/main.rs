@@ -1,5 +1,6 @@
 //! Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
-//! that requires it, such as a passkey (COSE algorithm -7). Do not choose it for a new design.
+//! that requires it, such as a passkey (COSE algorithm -7). NIST deprecated P-256 on 2026-12-30
+//! and disallows new signatures with it after 2027: for anything new use ML-DSA (task `sign`).
 
 use lunecrypto::Error;
 use lunecrypto::sign::ecdsa_p256;

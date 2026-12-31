@@ -18,8 +18,10 @@
 //!
 //! Pick [`ed25519`](crate::sign::ed25519) instead when size matters (tokens, QR codes,
 //! constrained links), when a verifier you do not control accepts only Ed25519, or when an
-//! audited classical implementation is required. Pick [`mldsa87`](crate::sign::mldsa87) when a
-//! policy demands security category 5. There is no hybrid signature in this version.
+//! audited classical implementation is required. NIST deprecated Ed25519 on 2026-12-30 and
+//! disallows new signatures with it after 2027; ML-DSA is the replacement. Pick
+//! [`mldsa87`](crate::sign::mldsa87) when a policy demands security category 5. There is no
+//! hybrid signature in this version.
 //!
 //! # Examples
 //!

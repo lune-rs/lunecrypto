@@ -240,7 +240,7 @@ export class EcdsaP256VerifyingKey {
 }
 
 /**
- * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.
+ * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  */
 export class Ed25519SigningKey {
     private constructor();
@@ -264,7 +264,7 @@ export class Ed25519SigningKey {
 }
 
 /**
- * An Ed25519 verifying key (32 bytes). Public data.
+ * An Ed25519 verifying key (32 bytes). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  */
 export class Ed25519VerifyingKey {
     private constructor();
@@ -687,7 +687,9 @@ export class MlsClient {
     forgetKeyPackagesBefore(before: bigint): number;
     /**
      * Creates a client for an application identity (1 to 1024 bytes) with a fresh Ed25519
-     * signing key from the platform's randomness.
+     * signing key from the platform's randomness. NIST deprecated Ed25519 on 2026-12-30 and
+     * disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here
+     * does not offer.
      *
      * # Errors
      *
@@ -1394,7 +1396,9 @@ export class SessionAccount {
     forgetPreviousSignedPrekeys(): void;
     /**
      * Creates an account (an Ed25519 + X25519 identity, one signed prekey and one
-     * last-resort PQ prekey) from the platform's randomness.
+     * last-resort PQ prekey) from the platform's randomness. NIST deprecated Ed25519 on
+     * 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement,
+     * which session identities do not offer.
      *
      * # Errors
      *
@@ -1467,7 +1471,9 @@ export class SessionBundle {
 
 /**
  * A party's public identity: an Ed25519 signing key and an X25519 key (65 bytes, the first
- * one `0x03`). Public data.
+ * one `0x03`). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+ * signatures with it after 2027; ML-DSA is the replacement, which session identities do not
+ * offer.
  */
 export class SessionIdentityKey {
     private constructor();
@@ -2332,6 +2338,8 @@ export function signEcdsaP256VerifyingKey(key: EcdsaP256SigningKey): EcdsaP256Ve
 /**
  * Generates a fresh signing key from the platform's randomness.
  *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
+ *
  * # Errors
  *
  * `Rng` (code 2) if the randomness source failed.
@@ -2340,6 +2348,8 @@ export function signEd25519GenerateKey(): Ed25519SigningKey;
 
 /**
  * Signs `msg` and returns the signature. The message may be empty.
+ *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  *
  * # Errors
  *
@@ -2350,6 +2360,8 @@ export function signEd25519Sign(key: Ed25519SigningKey, msg: Uint8Array): Uint8A
 /**
  * Checks `sig` as a signature of `msg` under `key`. Returns nothing on success.
  *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
+ *
  * # Errors
  *
  * `Rejected` (code 1) for any signature that does not match (wrong key, wrong
@@ -2359,6 +2371,8 @@ export function signEd25519Verify(key: Ed25519VerifyingKey, msg: Uint8Array, sig
 
 /**
  * The verifying key that matches a signing key; it cannot fail.
+ *
+ * NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
  */
 export function signEd25519VerifyingKey(key: Ed25519SigningKey): Ed25519VerifyingKey;
 

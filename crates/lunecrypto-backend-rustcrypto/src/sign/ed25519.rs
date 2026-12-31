@@ -18,6 +18,9 @@ use lunecrypto_core::{Error, Rng};
 /// from the `Rng`; a non-empty context is [`Error::InvalidParameter`] when signing
 /// (Ed25519ctx is a different algorithm) and never verifies. Verification is strict (D47).
 ///
+/// NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027;
+/// ML-DSA is the replacement.
+///
 /// # Security
 ///
 /// Takes key material. Vendor errors are mapped to core errors without detail.

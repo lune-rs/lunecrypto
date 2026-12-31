@@ -160,8 +160,8 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 
   Signing emits a low `s` and both halves are accepted on verification. PKCS#8 and ECDH are not
   offered.
-- **Ed25519** is deprecated by NIST since 2026-12-30 (see [security](security.md)); ML-DSA is the
-  replacement. The bytes do not change.
+- **Ed25519** is deprecated by NIST since 2026-12-30, with no new signatures after 2027 (see
+  [security](security.md)); ML-DSA is the replacement. The bytes do not change.
 - **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
   per signature, so two signatures of one message differ and both verify). The pure ML-DSA
   signature is meant; HashML-DSA (a pre-hashed message) is not offered.
@@ -223,7 +223,8 @@ Suite `0x0004` is: PQXDH over X25519, SHA-256 and ML-KEM-1024; Ed25519 + X25519 
 XChaCha20-Poly1305 for the initial box; the Olm v1 Double Ratchet of vodozemac 0.11.2 with the
 8-byte-MAC configuration. The authentication is Ed25519 and X25519, so it is not post-quantum
 (PQXDH §4.8); the confidentiality of the key agreement is. NIST deprecated Ed25519, and curves
-smaller than 384 bits generally, on 2026-12-30 (see [security](security.md)).
+smaller than 384 bits generally, on 2026-12-30, and disallows new Ed25519 signatures after 2027;
+ML-DSA is the replacement, which session identities do not offer (see [security](security.md)).
 
 Notation: `‖` is concatenation. Integers are big-endian. A *key id* is a `u32`. "Strict Ed25519"
 is RFC 8032 pure Ed25519 with the empty context, verifying with the strict rules (a small-order
@@ -543,8 +544,9 @@ The default cipher suite of a group is MLS `0x0003`
 (`MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519`); `0x0001`
 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, RFC 9420's mandatory suite) is accepted to join
 and interoperate. Neither is post-quantum, and NIST deprecated curves smaller than 384 bits
-(Ed25519 by name) on 2026-12-30 (see [security](security.md)). Do not confuse the MLS code point
-(a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
+(Ed25519 by name) on 2026-12-30 and disallows new Ed25519 signatures after 2027; ML-DSA is the
+replacement, which MLS here does not offer (see [security](security.md)). Do not confuse the MLS
+code point (a protocol value) with lunecrypto's suite id `0x0005` (the envelope format below).
 
 Notation: `‖` is concatenation. Integers are big-endian.
 

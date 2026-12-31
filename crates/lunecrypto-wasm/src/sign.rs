@@ -34,19 +34,25 @@ public_key! {
     MlDsa87VerifyingKey, mldsa87::VerifyingKey
 }
 secret_key! {
-    "An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.",
+    "An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.",
     Ed25519SigningKey, ed25519::SigningKey
 }
 public_key! {
-    "An Ed25519 verifying key (32 bytes). Public data.",
+    "An Ed25519 verifying key (32 bytes). Public data. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.",
     Ed25519VerifyingKey, ed25519::VerifyingKey
 }
 
+// `note` is an extra paragraph for the documentation of every function of one suite.
 macro_rules! sign_suite {
-    ($module:ident, $sk:ident, $vk:ident,
+    ($([note: $note:literal])?
+     $module:ident, $sk:ident, $vk:ident,
      $generate_js:literal, $generate:ident, $verifying_js:literal, $verifying:ident,
      $sign_js:literal, $sign:ident, $verify_js:literal, $verify:ident) => {
         /// Generates a fresh signing key from the platform's randomness.
+        $(
+            ///
+            #[doc = $note]
+        )?
         ///
         /// # Errors
         ///
@@ -59,6 +65,10 @@ macro_rules! sign_suite {
         }
 
         /// The verifying key that matches a signing key; it cannot fail.
+        $(
+            ///
+            #[doc = $note]
+        )?
         #[wasm_bindgen(js_name = $verifying_js)]
         #[must_use]
         pub fn $verifying(key: &$sk) -> $vk {
@@ -68,6 +78,10 @@ macro_rules! sign_suite {
         }
 
         /// Signs `msg` and returns the signature. The message may be empty.
+        $(
+            ///
+            #[doc = $note]
+        )?
         ///
         /// # Errors
         ///
@@ -81,6 +95,10 @@ macro_rules! sign_suite {
         }
 
         /// Checks `sig` as a signature of `msg` under `key`. Returns nothing on success.
+        $(
+            ///
+            #[doc = $note]
+        )?
         ///
         /// # Errors
         ///
@@ -148,6 +166,7 @@ sign_suite!(
     sign_mldsa87_verify
 );
 sign_suite!(
+    [note: "NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement."]
     ed25519,
     Ed25519SigningKey,
     Ed25519VerifyingKey,

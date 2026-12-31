@@ -1,4 +1,5 @@
-//! Task `sign-ed25519`: sign a message with Ed25519 and verify it.
+//! Task `sign-ed25519`: sign a message with Ed25519 and verify it. NIST deprecated Ed25519 on
+//! 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement.
 
 use lunecrypto::Error;
 use lunecrypto::sign::ed25519;

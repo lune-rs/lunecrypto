@@ -211,7 +211,8 @@ pub unsafe extern "C" fn lc_sign_verify(
 
 /// Generates a new random Ed25519 signing key from the operating system's randomness and
 /// writes it to `*key`. Publish `lc_sign_ed25519_verifying_key` of it, never the signing
-/// key.
+/// key. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after
+/// 2027; ML-DSA is the replacement.
 ///
 /// # Safety
 ///
@@ -235,7 +236,9 @@ pub unsafe extern "C" fn lc_sign_ed25519_generate_key(
     })())
 }
 
-/// Writes the verifying (public) key of the signing key `key` to `*verifying_key`.
+/// Writes the verifying (public) key of the signing key `key` to `*verifying_key`. NIST
+/// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+/// the replacement.
 ///
 /// # Safety
 ///
@@ -267,7 +270,8 @@ pub unsafe extern "C" fn lc_sign_ed25519_verifying_key(
 /// Signs `msg` with the signing key `key` using Ed25519 (RFC 8032) and writes the
 /// signature, exactly `LC_SIGN_ED25519_SIGNATURE_LEN` bytes (R), to `sig`. Signing is
 /// deterministic: the same key and message give the same signature. It draws no randomness.
-/// Check it with `lc_sign_ed25519_verify`.
+/// Check it with `lc_sign_ed25519_verify`. NIST deprecated Ed25519 on 2026-12-30 and disallows
+/// new signatures with it after 2027; ML-DSA is the replacement.
 ///
 /// Buffer protocol: on entry `*sig_len` is the capacity of `sig`. If it is below R, the
 /// call returns `LC_ERROR_INVALID_PARAMETER` with `*sig_len = R` and `sig` untouched (pass
@@ -313,7 +317,8 @@ pub unsafe extern "C" fn lc_sign_ed25519_sign(
 
 /// Checks that `sig` is a valid Ed25519 signature of `msg` under the verifying key `key`.
 /// Returns `LC_OK` on a valid signature. A signature proves who signed only if `key` is
-/// known to belong to the signer.
+/// known to belong to the signer. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+/// signatures with it after 2027; ML-DSA is the replacement.
 ///
 /// # Safety
 ///

@@ -321,7 +321,9 @@ pub const LC_SIGN_VERIFYING_KEY_LEN: usize = LC_SIGN_MLDSA65_VERIFYING_KEY_LEN;
 /// Length in bytes of a default (ML-DSA-65) signature.
 pub const LC_SIGN_SIGNATURE_LEN: usize = LC_SIGN_MLDSA65_SIGNATURE_LEN;
 
-/// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+/// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`. NIST
+/// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+/// the replacement.
 #[repr(C)]
 pub struct lc_sign_ed25519_signing_key_t {
     /// The raw bytes.
@@ -329,7 +331,8 @@ pub struct lc_sign_ed25519_signing_key_t {
 }
 secret_impls!(lc_sign_ed25519_signing_key_t);
 
-/// An Ed25519 verifying key. Public.
+/// An Ed25519 verifying key. Public. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+/// signatures with it after 2027; ML-DSA is the replacement.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct lc_sign_ed25519_verifying_key_t {
@@ -612,7 +615,9 @@ pub const LC_SESSION_MAX_BUNDLES: usize = 100;
 /// reports the length it wrote.
 pub const LC_SESSION_MESSAGE_MAX_OVERHEAD: usize = 1871;
 
-/// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public.
+/// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public. NIST
+/// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+/// the replacement, which session identities do not offer.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct lc_session_identity_key_t {

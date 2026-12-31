@@ -92,7 +92,8 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
 - **Hybrid key encapsulation by default.** `kem::encapsulate` is X-Wing (X25519 with
   ML-KEM-768), so both must break. Signatures are not hybrid in this release (decision D21): the
   default `sign::sign` is ML-DSA-65 alone, and `sign::ed25519` is the classical alternative (see
-  below), which NIST deprecated on 2026-12-30 (next section).
+  below), which NIST deprecated on 2026-12-30 and disallows for new signatures after 2027 (next
+  section); ML-DSA is the replacement.
 - **Upstream vectors.** Known answers come from Wycheproof and NIST ACVP files vendored
   byte-for-byte with a pinned commit and hash (`crates/lunecrypto-testkit/vectors/manifest.toml`,
   checked by `cargo xtask vectors verify`). Our own goldens are checked against an independent
@@ -146,8 +147,9 @@ that means for a user of the library:
   choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
   had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
   size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
-  NIST deprecated Ed25519 on 2026-12-30 (section above), so use it only where a protocol or a
-  constraint leaves no room for ML-DSA.
+  NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (section
+  above), so use it only where a protocol or a constraint leaves no room for ML-DSA, the
+  replacement.
 - **X-Wing's specification is an individual Internet-Draft**
   (draft-connolly-cfrg-xwing-kem, latest version -11 when this page was written), not an RFC.
   The bytes lunecrypto writes match the draft's published test vectors. If a later draft changes
@@ -380,8 +382,9 @@ on vodozemac for the ratchet. The byte-level definition is in [formats](formats.
   not reveal it. Identities and bundle signatures are Ed25519 and X25519: a quantum adversary who
   breaks them can impersonate a party in a new conversation, though not read past ones (PQXDH
   §4.8). The ratchet after the first message is classical (X25519, Olm). NIST deprecated Ed25519
-  on 2026-12-30 (see "NIST deprecation of P-256 and Ed25519"); ML-DSA is the replacement for
-  signatures, and session identities do not offer it.
+  on 2026-12-30 and disallows new signatures with it after 2027 (see "NIST deprecation of P-256
+  and Ed25519"); ML-DSA is the replacement for signatures, and session identities do not offer
+  it.
 - **A bundle proves nothing about whose it is.** Its signatures are made by the identity key
   inside it. A server can substitute its own bundle unless the initiator compares the identity
   fingerprint over a channel the server does not control (PQXDH §4.1); the API makes you build a
@@ -462,8 +465,9 @@ and is not shown to cover this version or this glue. What it gives and what it d
   members. No post-quantum MLS suite is registered yet (the IANA registry has none, and the IETF
   draft has no code points), and openmls's own post-quantum code points are not the draft's, so
   none ships. A group therefore has no post-quantum protection at all, and NIST deprecated the
-  curves of both suites' signatures and key agreement on 2026-12-30 (see "NIST deprecation of
-  P-256 and Ed25519").
+  curves of both suites' signatures and key agreement on 2026-12-30 and disallows new Ed25519
+  signatures after 2027; ML-DSA is the replacement, which MLS here does not offer (see "NIST
+  deprecation of P-256 and Ed25519").
 - **MLS authenticates keys, not people.** A key package, a Welcome or a commit proves only that
   it is signed by the key inside it. Every trust decision therefore takes a fingerprint you learned
   out of band, and the library compares it in constant time: `TrustedKeyPackage::verify` before an

@@ -13,6 +13,8 @@
 //! 4. Pick [`ed25519`] instead when size matters (tokens, QR codes, constrained links),
 //!    when a verifier you do not control accepts only Ed25519 (interop, existing protocols,
 //!    classical-only verifiers), or when an audited classical implementation is required.
+//!    NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027;
+//!    ML-DSA is the replacement.
 //! 5. There is no hybrid signature in this version.
 //!
 //! [`mldsa65`] is the explicit form of the default, [`mldsa87`] the security category 5

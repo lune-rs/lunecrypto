@@ -6,6 +6,9 @@
 //! signature lengths) are associated consts of the signing key type, behind the sealed
 //! [`SignatureKey`] trait (D30). Backends implement [`SignatureScheme`] on a unit struct.
 //!
+//! NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027;
+//! ML-DSA is the replacement.
+//!
 //! # When to use
 //!
 //! To read the facts of a signature key type ([`SignatureKey`]), or to write a backend

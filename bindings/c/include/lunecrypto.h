@@ -607,7 +607,9 @@ typedef lc_kem_xwing_decapsulation_key_t lc_sealed_secret_key_t;
 // The public key of a sealed box, used by `lc_sealed_*`: an X-Wing encapsulation key.
 typedef lc_kem_xwing_encapsulation_key_t lc_sealed_public_key_t;
 
-// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public.
+// A session identity key (65 bytes): an Ed25519 signing key and an X25519 key. Public. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement, which session identities do not offer.
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SESSION_IDENTITY_KEY_LEN];
@@ -649,13 +651,16 @@ typedef struct {
 // The default verifying key, used by `lc_sign_*`: an ML-DSA-65 key.
 typedef lc_sign_mldsa65_verifying_key_t lc_sign_verifying_key_t;
 
-// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`.
+// An Ed25519 signing key, the 32-byte seed. Secret: wipe C copies with `lc_wipe`. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement.
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_SIGNING_KEY_LEN];
 } lc_sign_ed25519_signing_key_t;
 
-// An Ed25519 verifying key. Public.
+// An Ed25519 verifying key. Public. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+// signatures with it after 2027; ML-DSA is the replacement.
 typedef struct {
   // The raw bytes.
   uint8_t bytes[LC_SIGN_ED25519_VERIFYING_KEY_LEN];
@@ -2081,7 +2086,9 @@ int32_t lc_mls_key_package_identity(const uint8_t *key_package,
 
 // Creates a client for the application identity `identity` (1 to 1024 bytes) with a fresh
 // Ed25519 signing key from the operating system's randomness, and stores its handle in
-// `*client`. Free it with `lc_mls_client_free`.
+// `*client`. Free it with `lc_mls_client_free`. NIST deprecated Ed25519 on 2026-12-30 and
+// disallows new signatures with it after 2027; ML-DSA is the replacement, which MLS here does
+// not offer.
 //
 // # Safety
 //
@@ -3555,7 +3562,9 @@ int32_t lc_sealed_open(const lc_sealed_secret_key_t *key,
 
 // Creates an account (an Ed25519 + X25519 identity, one signed prekey and one last-resort
 // PQ prekey) from the operating system's randomness and stores its handle in `*account`.
-// Free it with `lc_session_account_free`.
+// Free it with `lc_session_account_free`. NIST deprecated Ed25519 on 2026-12-30 and disallows
+// new signatures with it after 2027; ML-DSA is the replacement, which session identities do
+// not offer.
 //
 // # Safety
 //
@@ -4131,7 +4140,8 @@ int32_t lc_sign_verify(const lc_sign_verifying_key_t *key,
 
 // Generates a new random Ed25519 signing key from the operating system's randomness and
 // writes it to `*key`. Publish `lc_sign_ed25519_verifying_key` of it, never the signing
-// key.
+// key. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after
+// 2027; ML-DSA is the replacement.
 //
 // # Safety
 //
@@ -4144,7 +4154,9 @@ int32_t lc_sign_verify(const lc_sign_verifying_key_t *key,
 // - `LC_ERROR_INVALID_PARAMETER`: `key` is NULL.
 int32_t lc_sign_ed25519_generate_key(lc_sign_ed25519_signing_key_t *key);
 
-// Writes the verifying (public) key of the signing key `key` to `*verifying_key`.
+// Writes the verifying (public) key of the signing key `key` to `*verifying_key`. NIST
+// deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is
+// the replacement.
 //
 // # Safety
 //
@@ -4162,7 +4174,8 @@ int32_t lc_sign_ed25519_verifying_key(const lc_sign_ed25519_signing_key_t *key,
 // Signs `msg` with the signing key `key` using Ed25519 (RFC 8032) and writes the
 // signature, exactly `LC_SIGN_ED25519_SIGNATURE_LEN` bytes (R), to `sig`. Signing is
 // deterministic: the same key and message give the same signature. It draws no randomness.
-// Check it with `lc_sign_ed25519_verify`.
+// Check it with `lc_sign_ed25519_verify`. NIST deprecated Ed25519 on 2026-12-30 and disallows
+// new signatures with it after 2027; ML-DSA is the replacement.
 //
 // Buffer protocol: on entry `*sig_len` is the capacity of `sig`. If it is below R, the
 // call returns `LC_ERROR_INVALID_PARAMETER` with `*sig_len = R` and `sig` untouched (pass
@@ -4192,7 +4205,8 @@ int32_t lc_sign_ed25519_sign(const lc_sign_ed25519_signing_key_t *key,
 
 // Checks that `sig` is a valid Ed25519 signature of `msg` under the verifying key `key`.
 // Returns `LC_OK` on a valid signature. A signature proves who signed only if `key` is
-// known to belong to the signer.
+// known to belong to the signer. NIST deprecated Ed25519 on 2026-12-30 and disallows new
+// signatures with it after 2027; ML-DSA is the replacement.
 //
 // # Safety
 //

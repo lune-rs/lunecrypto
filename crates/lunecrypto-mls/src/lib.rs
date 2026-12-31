@@ -10,6 +10,9 @@
 //! trust decision takes a member fingerprint learned out of band (D91). The facade exposes
 //! them as `lunecrypto::mls` (feature `mls`) with the backend fixed.
 //!
+//! Both cipher suites sign with Ed25519. NIST deprecated Ed25519 on 2026-12-30 and disallows
+//! new signatures with it after 2027; ML-DSA is the replacement, which MLS here does not offer.
+//!
 //! # When to use
 //!
 //! Applications never name this crate: they import `lunecrypto`. A crate that composes
