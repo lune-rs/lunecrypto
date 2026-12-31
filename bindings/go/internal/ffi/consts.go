@@ -38,6 +38,11 @@ const (
 	SignEd25519SigningKeyLen        = C.LC_SIGN_ED25519_SIGNING_KEY_LEN   // gitleaks:allow (a type or constant name, not a key)
 	SignEd25519VerifyingKeyLen      = C.LC_SIGN_ED25519_VERIFYING_KEY_LEN // gitleaks:allow (a type or constant name, not a key)
 	SignEd25519SignatureLen         = C.LC_SIGN_ED25519_SIGNATURE_LEN
+	SignECDSAP256SigningKeyLen      = C.LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN   // gitleaks:allow (a type or constant name, not a key)
+	SignECDSAP256VerifyingKeyLen    = C.LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN // gitleaks:allow (a type or constant name, not a key)
+	SignECDSAP256MaxSignatureLen    = C.LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN
+	SignECDSAP256XOffset            = C.LC_SIGN_ECDSA_P256_X_OFFSET
+	SignECDSAP256YOffset            = C.LC_SIGN_ECDSA_P256_Y_OFFSET
 	KemXWingDecapsulationKeyLen     = C.LC_KEM_XWING_DECAPSULATION_KEY_LEN
 	KemXWingEncapsulationKeyLen     = C.LC_KEM_XWING_ENCAPSULATION_KEY_LEN
 	KemXWingSharedSecretLen         = C.LC_KEM_XWING_SHARED_SECRET_LEN

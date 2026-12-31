@@ -30,6 +30,7 @@ import (
 	"lunecrypto/go/sealed"
 	"lunecrypto/go/session"
 	"lunecrypto/go/sign"
+	"lunecrypto/go/sign/ecdsap256"
 	"lunecrypto/go/sign/ed25519"
 	"lunecrypto/go/sign/mldsa44"
 	"lunecrypto/go/sign/mldsa65"
@@ -159,6 +160,13 @@ var surface = map[string]any{
 	"sign::mldsa87::verifying_key":          (*mldsa87.SigningKey).VerifyingKey,
 	"sign::mldsa87::sign":                   mldsa87.Sign,
 	"sign::mldsa87::verify":                 mldsa87.Verify,
+	"sign::ecdsa_p256::SigningKey":          (*ecdsap256.SigningKey)(nil),
+	"sign::ecdsa_p256::VerifyingKey":        (*ecdsap256.VerifyingKey)(nil),
+	"sign::ecdsa_p256::MAX_SIGNATURE_LEN":   ecdsap256.MaxSignatureLen,
+	"sign::ecdsa_p256::generate_key":        ecdsap256.GenerateKey,
+	"sign::ecdsa_p256::verifying_key":       (*ecdsap256.SigningKey).VerifyingKey,
+	"sign::ecdsa_p256::sign":                ecdsap256.Sign,
+	"sign::ecdsa_p256::verify":              ecdsap256.Verify,
 	"sign::ed25519::SigningKey":             (*ed25519.SigningKey)(nil),
 	"sign::ed25519::VerifyingKey":           (*ed25519.VerifyingKey)(nil),
 	"sign::ed25519::generate_key":           ed25519.GenerateKey,

@@ -1,12 +1,14 @@
-//! ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7): a signature for compatibility
-//! with protocols that require it, such as `WebAuthn` passkeys. **Not for new designs.**
+//! ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for compatibility only. NIST
+//! deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027: use ES256
+//! only for a protocol that requires it, such as a `WebAuthn` passkey, and ML-DSA
+//! ([`sign`](crate::sign)) for anything new. **Not for new designs.**
 //!
 //! # Security
 //!
 //! Read this before you use it:
 //!
 //! 1. Use it only when the other side requires ES256. For your own protocol use
-//!    [`sign`](crate::sign) (ML-DSA-65) or [`ed25519`](crate::sign::ed25519).
+//!    [`sign`](crate::sign) (ML-DSA-65).
 //! 2. The `p256` and `ecdsa` crates underneath have never been independently audited (see
 //!    `docs/guide/security.md`).
 //! 3. It is not post-quantum.
@@ -16,6 +18,8 @@
 //! 6. A signature is not a unique identifier: the same message has many valid signatures, and
 //!    both halves of `s` are accepted. Never use a signature as a key, a nonce or a
 //!    replay marker.
+//! 7. The private key is kept in one heap block that is wiped on drop. Copies on the stack,
+//!    including the vendor's, are not wiped.
 //!
 //! The private key is 32 bytes (the scalar, big-endian), the public key 65 bytes
 //! (`04 || x || y`, with [`VerifyingKey::x`] and [`VerifyingKey::y`] for COSE), the signature

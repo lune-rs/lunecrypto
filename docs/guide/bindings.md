@@ -201,7 +201,7 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519}`,
+`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`,
 `kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
@@ -216,6 +216,10 @@ key. Keep a MAC key apart from every other key yourself (one buffer per purpose,
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
+The ES256 key types are an exception (compatibility only: NIST deprecated P-256 on 2026-12-30):
+not every byte string is a P-256 key, so Go and TypeScript check the bytes when the key is built
+and refuse with `Rejected`, and in C you check a struct you filled yourself with
+`lc_sign_ecdsa_p256_signing_key_check` or `lc_sign_ecdsa_p256_verifying_key_check`.
 
 ## C: the buffer protocol
 
@@ -447,6 +451,12 @@ A pairing state (the four `lc_pairing_*_t` handles, their Go types and `Pairing*
 its secrets on the heap, so consuming or freeing it wipes them there, also in a release build. A
 copy the compiler made on the stack while a call ran (a value passed by value, or one not yet moved
 to the heap) is not wiped.
+
+An ES256 signing key in Rust and in the JavaScript class `EcdsaP256SigningKey` is kept in one heap
+block that is wiped on drop or `free()`, also in a release build. Copies on the stack, including
+the ones the `p256` and `ecdsa` crates make while signing, are not wiped, and those crates leave
+nonce material in memory after signing (see [Security](security.md)). The C struct is yours to
+`lc_wipe` and the Go key is yours to `Wipe()`, with the limits of the table above.
 
 None of the three can wipe what a language runtime has copied. If an attacker who can read process
 memory is in your threat model, keep secrets out of the Go and JavaScript heaps as far as you can

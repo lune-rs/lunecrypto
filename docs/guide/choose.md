@@ -392,8 +392,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with ES256, for compatibility only
 
-- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
-- **Do not use when:** You have any choice of algorithm (task sign is post-quantum, task sign-ed25519 is classical and audited), or both sides share a key (task authenticate-message).
+- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design: NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027, so use ML-DSA (task sign) for anything new. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
+- **Do not use when:** You have any choice of algorithm (task sign is post-quantum), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::ecdsa_p256::SigningKey`
   - `lunecrypto::sign::ecdsa_p256::VerifyingKey`
@@ -402,7 +402,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::ecdsa_p256::verifying_key`
   - `lunecrypto::sign::ecdsa_p256::sign`
   - `lunecrypto::sign::ecdsa_p256::verify`
+- **C:** `LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN`, `LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN`, `LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN`, `LC_SIGN_ECDSA_P256_X_OFFSET`, `LC_SIGN_ECDSA_P256_Y_OFFSET`, `lc_sign_ecdsa_p256_generate_key`, `lc_sign_ecdsa_p256_sign`, `lc_sign_ecdsa_p256_signing_key_check`, `lc_sign_ecdsa_p256_signing_key_t`, `lc_sign_ecdsa_p256_verify`, `lc_sign_ecdsa_p256_verifying_key`, `lc_sign_ecdsa_p256_verifying_key_check`, `lc_sign_ecdsa_p256_verifying_key_t`
+- **Go:** `sign/ecdsap256.GenerateKey`, `sign/ecdsap256.MaxSignatureLen`, `sign/ecdsap256.Sign`, `sign/ecdsap256.SigningKey`, `sign/ecdsap256.SigningKeyFromBytes`, `sign/ecdsap256.Verify`, `sign/ecdsap256.VerifyingKey`, `sign/ecdsap256.VerifyingKeyFromBytes`, `sign/ecdsap256.VerifyingKeyFromCoordinates`
+- **TypeScript:** `EcdsaP256SigningKey`, `EcdsaP256VerifyingKey`, `signEcdsaP256GenerateKey`, `signEcdsaP256Sign`, `signEcdsaP256Verify`, `signEcdsaP256VerifyingKey`
 - **Example:** [`examples/sign-ecdsa-p256/rust/main.rs`](../../examples/sign-ecdsa-p256/rust/main.rs)
+- **Example (C):** [`examples/sign-ecdsa-p256/c/main.c`](../../examples/sign-ecdsa-p256/c/main.c)
+- **Example (Go):** [`examples/sign-ecdsa-p256/go/main.go`](../../examples/sign-ecdsa-p256/go/main.go)
+- **Example (TypeScript):** [`examples/sign-ecdsa-p256/ts/main.ts`](../../examples/sign-ecdsa-p256/ts/main.ts)
 
 <a id="agree-x25519"></a>
 

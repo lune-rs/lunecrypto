@@ -656,8 +656,8 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
 
 ## Sign data with ES256, for compatibility only
 
-- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
-- **Do not use when:** You have any choice of algorithm (task sign is post-quantum, task sign-ed25519 is classical and audited), or both sides share a key (task authenticate-message).
+- **Use when:** A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design: NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027, so use ML-DSA (task sign) for anything new. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`).
+- **Do not use when:** You have any choice of algorithm (task sign is post-quantum), or both sides share a key (task authenticate-message).
 - **Items:**
   - `lunecrypto::sign::ecdsa_p256::SigningKey`
   - `lunecrypto::sign::ecdsa_p256::VerifyingKey`
@@ -666,7 +666,13 @@ read the [rules](rules.md) before writing code, and the [errors](errors.md) for 
   - `lunecrypto::sign::ecdsa_p256::verifying_key`
   - `lunecrypto::sign::ecdsa_p256::sign`
   - `lunecrypto::sign::ecdsa_p256::verify`
+- **C:** `LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN`, `LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN`, `LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN`, `LC_SIGN_ECDSA_P256_X_OFFSET`, `LC_SIGN_ECDSA_P256_Y_OFFSET`, `lc_sign_ecdsa_p256_generate_key`, `lc_sign_ecdsa_p256_sign`, `lc_sign_ecdsa_p256_signing_key_check`, `lc_sign_ecdsa_p256_signing_key_t`, `lc_sign_ecdsa_p256_verify`, `lc_sign_ecdsa_p256_verifying_key`, `lc_sign_ecdsa_p256_verifying_key_check`, `lc_sign_ecdsa_p256_verifying_key_t`
+- **Go:** `sign/ecdsap256.GenerateKey`, `sign/ecdsap256.MaxSignatureLen`, `sign/ecdsap256.Sign`, `sign/ecdsap256.SigningKey`, `sign/ecdsap256.SigningKeyFromBytes`, `sign/ecdsap256.Verify`, `sign/ecdsap256.VerifyingKey`, `sign/ecdsap256.VerifyingKeyFromBytes`, `sign/ecdsap256.VerifyingKeyFromCoordinates`
+- **TypeScript:** `EcdsaP256SigningKey`, `EcdsaP256VerifyingKey`, `signEcdsaP256GenerateKey`, `signEcdsaP256Sign`, `signEcdsaP256Verify`, `signEcdsaP256VerifyingKey`
 - **Example:** [`examples/sign-ecdsa-p256/rust/main.rs`](../../examples/sign-ecdsa-p256/rust/main.rs)
+- **Example (C):** [`examples/sign-ecdsa-p256/c/main.c`](../../examples/sign-ecdsa-p256/c/main.c)
+- **Example (Go):** [`examples/sign-ecdsa-p256/go/main.go`](../../examples/sign-ecdsa-p256/go/main.go)
+- **Example (TypeScript):** [`examples/sign-ecdsa-p256/ts/main.ts`](../../examples/sign-ecdsa-p256/ts/main.ts)
 
 <a id="agree-x25519"></a>
 
@@ -1047,6 +1053,7 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 | `sign::mldsa44` | 32-byte seed `ξ` | 1312 bytes | 2420 bytes | FIPS 204, ML-DSA-44 |
 | `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
 | `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
+| `sign::ecdsa_p256` (compatibility only) | 32-byte scalar, big-endian | 65 bytes, `04 ‖ x ‖ y` | strict DER, at most 72 bytes | FIPS 186-5 and SEC 1, ES256 |
 | `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
 | `kem::mlkem1024` | 64-byte seed `d ‖ z` | 1568 bytes | 1568 bytes | FIPS 203, ML-KEM-1024 |
 | `kem::xwing` (default `kem`) | 32-byte seed | 1216 bytes | 1120 bytes | draft-connolly-cfrg-xwing-kem-11 |
@@ -1060,7 +1067,11 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 - **Public keys, signatures and ciphertexts are the standard byte strings**, with no length
   prefix or header added. Building a key type checks only the length; the full check runs when
   the key is used (`verify`, `encapsulate`, `diffie_hellman`) and fails with `Rejected`: the
-  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding.
+  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding. The ES256
+  key types are the exception: they exist only after the bytes have been checked to be a key.
+- **ES256** (`sign::ecdsa_p256`) is for protocols that require it: NIST deprecated P-256 on
+  2026-12-30 and disallows new signatures with it after 2027; use ML-DSA for anything new.
+  Signing emits a low `s` and both halves are accepted on verification.
 - **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
   per signature, so two signatures of one message differ and both verify). The pure ML-DSA
   signature is meant; HashML-DSA (a pre-hashed message) is not offered.
@@ -2405,7 +2416,7 @@ for a browser with its own `.d.ts`; `--target nodejs` makes the CommonJS build f
 
 Go packages: `lunecrypto/go` (the error type and `Wipe`), `aead` and `aead/aes256gcm`, `hash`
 and `hash/{sha256,sha512,sha3256,blake3}`, `mac` and `mac/{hmacsha256,hmacsha512,legacyhmacsha1}`, `kdf` and
-`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519}`,
+`kdf/hkdfsha256`, `password` and `password/argon2id`, `sign` and `sign/{mldsa44,mldsa65,mldsa87,ed25519,ecdsap256}`,
 `kem` and `kem/{xwing,mlkem768,mlkem1024}`, `kex` and `kex/x25519`, `sealed`, `pairing`, `session`. The package of a
 module is its default algorithm (`aead`, `sign`, `kem`); the explicit algorithm is a package below
 it, as in Rust.
@@ -2420,6 +2431,10 @@ key. Keep a MAC key apart from every other key yourself (one buffer per purpose,
 Every other key type is built from bytes (`<Type>FromBytes` in Go, `static fromBytes` in
 TypeScript, a `memcpy` into the struct in C), and that only checks the length: the real check
 happens in `verify`, `encapsulate`, `diffie_hellman` and the like, which fail with `Rejected`.
+The ES256 key types are an exception (compatibility only: NIST deprecated P-256 on 2026-12-30):
+not every byte string is a P-256 key, so Go and TypeScript check the bytes when the key is built
+and refuse with `Rejected`, and in C you check a struct you filled yourself with
+`lc_sign_ecdsa_p256_signing_key_check` or `lc_sign_ecdsa_p256_verifying_key_check`.
 
 ## C: the buffer protocol
 
@@ -2651,6 +2666,12 @@ A pairing state (the four `lc_pairing_*_t` handles, their Go types and `Pairing*
 its secrets on the heap, so consuming or freeing it wipes them there, also in a release build. A
 copy the compiler made on the stack while a call ran (a value passed by value, or one not yet moved
 to the heap) is not wiped.
+
+An ES256 signing key in Rust and in the JavaScript class `EcdsaP256SigningKey` is kept in one heap
+block that is wiped on drop or `free()`, also in a release build. Copies on the stack, including
+the ones the `p256` and `ecdsa` crates make while signing, are not wiped, and those crates leave
+nonce material in memory after signing (see [Security](security.md)). The C struct is yours to
+`lc_wipe` and the Go key is yours to `Wipe()`, with the limits of the table above.
 
 None of the three can wipe what a language runtime has copied. If an attacker who can read process
 memory is in your threat model, keep secrets out of the Go and JavaScript heaps as far as you can
@@ -8729,6 +8750,292 @@ fn main() -> Result<(), Error> {
     );
     println!("sign-ecdsa-p256: ok");
     Ok(())
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`), C
+
+Source: `examples/sign-ecdsa-p256/c/main.c`
+
+```c
+/* Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol that
+ * requires it, such as a passkey (COSE algorithm -7) (C). NIST deprecated P-256 on 2026-12-30 and
+ * disallows new signatures with it after 2027: for anything new use ML-DSA (task `sign`).
+ *
+ * The same scenario as examples/sign-ecdsa-p256/rust/main.rs.
+ *
+ * Secrets: the signing key is wiped with `lc_wipe` before exit and nothing secret is printed.
+ * Signatures and verifying keys are public; the `memcmp`s below compare only public values.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lunecrypto.h"
+
+#define TASK "sign-ecdsa-p256"
+#define MESSAGE "authenticator data and client data hash"
+
+/* Prints the failing call, its status and the library's message; returns 1 (for `main`). */
+static int fail(const char *call, int32_t status) {
+    const char *message = lc_error_message(status);
+    fprintf(stderr, TASK ": %s failed: code %d (%s)\n", call, (int)status,
+            message != NULL ? message : "unknown");
+    return 1;
+}
+
+/* Prints a call that returned another status than the one the example expects; returns 1. */
+static int unexpected(const char *call, int32_t status, int32_t expected) {
+    fprintf(stderr, TASK ": %s gave code %d, expected %d\n", call, (int)status, (int)expected);
+    return 1;
+}
+
+/* Runs a call that must succeed; on failure reports it and leaves through `cleanup`. */
+#define TRY(call)                          \
+    do {                                   \
+        status = (call);                   \
+        if (status != LC_OK) {             \
+            result = fail(#call, status);  \
+            goto cleanup;                  \
+        }                                  \
+    } while (0)
+
+/* Runs a call that must give exactly `expected` (a refusal is `LC_ERROR_REJECTED`). */
+#define EXPECT(call, expected)                              \
+    do {                                                    \
+        status = (call);                                    \
+        if (status != (expected)) {                         \
+            result = unexpected(#call, status, (expected)); \
+            goto cleanup;                                   \
+        }                                                   \
+    } while (0)
+
+/* A string literal as the (pointer, length) pair of a byte input. */
+#define BYTES(literal) (const uint8_t *)(literal), sizeof(literal) - 1
+
+int main(void) {
+    lc_sign_ecdsa_p256_signing_key_t key;
+    lc_sign_ecdsa_p256_verifying_key_t verifying_key;
+    lc_sign_ecdsa_p256_verifying_key_t rebuilt;
+    /* The capacity is always the maximum, 72; a signature may be shorter. */
+    uint8_t signature[LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN];
+    size_t signature_len = sizeof signature; /* in: capacity; out: bytes written */
+    uint8_t second[LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN];
+    size_t second_len = sizeof second;
+    int32_t status;
+    int result = 0;
+
+    memset(&key, 0, sizeof key);
+
+    TRY(lc_sign_ecdsa_p256_generate_key(&key));
+    TRY(lc_sign_ecdsa_p256_verifying_key(&key, &verifying_key));
+
+    TRY(lc_sign_ecdsa_p256_sign(&key, BYTES(MESSAGE), signature, &signature_len));
+    TRY(lc_sign_ecdsa_p256_verify(&verifying_key, BYTES(MESSAGE), signature, signature_len));
+
+    /* A COSE EC2 key holds x and y; build the public key back from them and check it. */
+    rebuilt.bytes[0] = 0x04;
+    memcpy(rebuilt.bytes + LC_SIGN_ECDSA_P256_X_OFFSET,
+           verifying_key.bytes + LC_SIGN_ECDSA_P256_X_OFFSET, 32);
+    memcpy(rebuilt.bytes + LC_SIGN_ECDSA_P256_Y_OFFSET,
+           verifying_key.bytes + LC_SIGN_ECDSA_P256_Y_OFFSET, 32);
+    TRY(lc_sign_ecdsa_p256_verifying_key_check(&rebuilt));
+    if (memcmp(rebuilt.bytes, verifying_key.bytes, sizeof rebuilt.bytes) != 0) {
+        fprintf(stderr, TASK ": the key rebuilt from x and y differs\n");
+        result = 1;
+        goto cleanup;
+    }
+
+    /* Signing is hedged: a second signature differs, and verifies too. */
+    TRY(lc_sign_ecdsa_p256_sign(&key, BYTES(MESSAGE), second, &second_len));
+    if (second_len == signature_len && memcmp(signature, second, signature_len) == 0) {
+        fprintf(stderr, TASK ": two signatures of one message are equal\n");
+        result = 1;
+        goto cleanup;
+    }
+    TRY(lc_sign_ecdsa_p256_verify(&verifying_key, BYTES(MESSAGE), second, second_len));
+
+    /* A changed message is refused, with no detail. */
+    EXPECT(lc_sign_ecdsa_p256_verify(&verifying_key, BYTES("another message"), signature,
+                                     signature_len),
+           LC_ERROR_REJECTED);
+    printf(TASK ": ok\n");
+
+cleanup:
+    lc_wipe(&key, sizeof key);
+    return result;
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`), Go
+
+Source: `examples/sign-ecdsa-p256/go/main.go`
+
+```go
+// Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
+// that requires it, such as a passkey (COSE algorithm -7) (Go). NIST deprecated P-256 on
+// 2026-12-30 and disallows new signatures with it after 2027: for anything new use ML-DSA (task
+// `sign`).
+//
+// The same scenario as examples/sign-ecdsa-p256/rust/main.rs.
+//
+// Secrets: the signing key is wiped before the program ends and nothing secret is printed.
+// Signatures and verifying keys are public; the comparisons below (bytes.Equal) are of public
+// values.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	lunecrypto "lunecrypto/go"
+	"lunecrypto/go/sign/ecdsap256"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sign-ecdsa-p256:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	key, err := ecdsap256.GenerateKey()
+	if err != nil {
+		return fmt.Errorf("GenerateKey: %w", err)
+	}
+	defer key.Wipe()
+	verifyingKey, err := key.VerifyingKey()
+	if err != nil {
+		return fmt.Errorf("VerifyingKey: %w", err)
+	}
+
+	message := []byte("authenticator data and client data hash")
+	signature, err := ecdsap256.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign: %w", err)
+	}
+	// A DER signature of at most 72 bytes; a public key is the point 04 || x || y.
+	if len(signature) > ecdsap256.MaxSignatureLen || len(verifyingKey.Bytes()) != 65 {
+		return fmt.Errorf("unexpected sizes (%d-byte signature)", len(signature))
+	}
+	if err := ecdsap256.Verify(verifyingKey, message, signature); err != nil {
+		return fmt.Errorf("Verify: %w", err)
+	}
+
+	// A COSE EC2 key holds x and y; build the public key back from them.
+	rebuilt, err := ecdsap256.VerifyingKeyFromCoordinates(verifyingKey.X(), verifyingKey.Y())
+	if err != nil {
+		return fmt.Errorf("VerifyingKeyFromCoordinates: %w", err)
+	}
+	if !bytes.Equal(rebuilt.Bytes(), verifyingKey.Bytes()) {
+		return fmt.Errorf("the key rebuilt from x and y differs")
+	}
+
+	// Signing is hedged: a second signature differs, and verifies too.
+	second, err := ecdsap256.Sign(key, message)
+	if err != nil {
+		return fmt.Errorf("Sign (second): %w", err)
+	}
+	if bytes.Equal(signature, second) {
+		return fmt.Errorf("two signatures of one message are equal")
+	}
+	if err := ecdsap256.Verify(verifyingKey, message, second); err != nil {
+		return fmt.Errorf("Verify (second): %w", err)
+	}
+
+	// A changed message is refused, with no detail.
+	if err := ecdsap256.Verify(verifyingKey, []byte("another message"), signature); !errors.Is(err, lunecrypto.ErrRejected) {
+		return fmt.Errorf("a changed message gave %v, expected ErrRejected", err)
+	}
+	fmt.Println("sign-ecdsa-p256: ok")
+	return nil
+}
+```
+
+## Sign data with ES256, for compatibility only (`sign-ecdsa-p256`), TypeScript
+
+Source: `examples/sign-ecdsa-p256/ts/main.ts`
+
+```ts
+// Task `sign-ecdsa-p256`: sign with ES256 (ECDSA over P-256 with SHA-256), only for a protocol
+// that requires it, such as a passkey (COSE algorithm -7) (TypeScript). NIST deprecated P-256 on
+// 2026-12-30 and disallows new signatures with it after 2027: for anything new use ML-DSA (task
+// `sign`).
+//
+// The same scenario as examples/sign-ecdsa-p256/rust/main.rs. signEcdsaP256Verify returns
+// nothing and throws on a bad signature.
+//
+// Secrets: the wasm key objects are freed (zeroized in wasm memory) before the program ends and
+// nothing secret is printed. Signatures and verifying keys are public; the comparisons below are
+// of public values.
+import init, * as lc from 'lunecrypto';
+
+await init();
+
+const encoder = new TextEncoder();
+
+function check(condition: boolean, what: string): void {
+  if (!condition) {
+    throw new Error(`sign-ecdsa-p256: ${what}`);
+  }
+}
+
+/** Runs `f` and returns the code of the LunecryptoError it throws; fails if it does not throw. */
+function codeOf(f: () => unknown): number {
+  try {
+    f();
+  } catch (error) {
+    const { name, code } = error as { name: string; code: number };
+    check(name === 'LunecryptoError', `the error is named ${name}, expected LunecryptoError`);
+    return code;
+  }
+  throw new Error('sign-ecdsa-p256: expected a LunecryptoError, but the call succeeded');
+}
+
+/** True when two public byte strings are equal. */
+function samePublic(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+const objects: { free(): void }[] = []; // wasm objects, freed at the end
+try {
+  const key = lc.signEcdsaP256GenerateKey();
+  objects.push(key);
+  const verifyingKey = lc.signEcdsaP256VerifyingKey(key);
+  objects.push(verifyingKey);
+
+  const message = encoder.encode('authenticator data and client data hash');
+  const signature = lc.signEcdsaP256Sign(key, message);
+  // A DER signature of at most 72 bytes; a public key is the point 04 || x || y.
+  check(signature.length <= 72, `the signature is ${signature.length} bytes`);
+  check(verifyingKey.toBytes().length === 65, 'the verifying key must be 65 bytes');
+  lc.signEcdsaP256Verify(verifyingKey, message, signature);
+
+  // A COSE EC2 key holds x and y; build the public key back from them.
+  const rebuilt = lc.EcdsaP256VerifyingKey.fromCoordinates(verifyingKey.x(), verifyingKey.y());
+  objects.push(rebuilt);
+  check(samePublic(rebuilt.toBytes(), verifyingKey.toBytes()), 'the rebuilt key differs');
+
+  // Signing is hedged: a second signature differs, and verifies too.
+  const second = lc.signEcdsaP256Sign(key, message);
+  check(!samePublic(signature, second), 'two signatures of one message are equal');
+  lc.signEcdsaP256Verify(verifyingKey, message, second);
+
+  // A changed message is refused, with no detail.
+  check(
+    codeOf(() => lc.signEcdsaP256Verify(verifyingKey, encoder.encode('another message'), signature)) ===
+      lc.ErrorCode.Rejected,
+    'a changed message must be Rejected',
+  );
+  console.log('sign-ecdsa-p256: ok');
+} finally {
+  for (const object of objects) {
+    object.free();
+  }
 }
 ```
 

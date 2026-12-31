@@ -133,6 +133,7 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 | `sign::mldsa44` | 32-byte seed `ξ` | 1312 bytes | 2420 bytes | FIPS 204, ML-DSA-44 |
 | `sign::mldsa65` (default `sign`) | 32-byte seed `ξ` | 1952 bytes | 3309 bytes | FIPS 204, ML-DSA-65 |
 | `sign::mldsa87` | 32-byte seed `ξ` | 2592 bytes | 4627 bytes | FIPS 204, ML-DSA-87 |
+| `sign::ecdsa_p256` (compatibility only) | 32-byte scalar, big-endian | 65 bytes, `04 ‖ x ‖ y` | strict DER, at most 72 bytes | FIPS 186-5 and SEC 1, ES256 |
 | `kem::mlkem768` | 64-byte seed `d ‖ z` | 1184 bytes | 1088 bytes | FIPS 203, ML-KEM-768 |
 | `kem::mlkem1024` | 64-byte seed `d ‖ z` | 1568 bytes | 1568 bytes | FIPS 203, ML-KEM-1024 |
 | `kem::xwing` (default `kem`) | 32-byte seed | 1216 bytes | 1120 bytes | draft-connolly-cfrg-xwing-kem-11 |
@@ -146,7 +147,11 @@ box v1 and kex v1 above, have their own version byte or label and suite id.)
 - **Public keys, signatures and ciphertexts are the standard byte strings**, with no length
   prefix or header added. Building a key type checks only the length; the full check runs when
   the key is used (`verify`, `encapsulate`, `diffie_hellman`) and fails with `Rejected`: the
-  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding.
+  ML-KEM modulus check, the Ed25519 point decompression, ML-DSA signature decoding. The ES256
+  key types are the exception: they exist only after the bytes have been checked to be a key.
+- **ES256** (`sign::ecdsa_p256`) is for protocols that require it: NIST deprecated P-256 on
+  2026-12-30 and disallows new signatures with it after 2027; use ML-DSA for anything new.
+  Signing emits a low `s` and both halves are accepted on verification.
 - **ML-DSA** signs with the empty context and the hedged variant of FIPS 204 (fresh randomness
   per signature, so two signatures of one message differ and both verify). The pure ML-DSA
   signature is meant; HashML-DSA (a pre-hashed message) is not offered.

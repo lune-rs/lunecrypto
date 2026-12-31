@@ -114,7 +114,7 @@ section_ffi() {
     cbindgen --config crates/lunecrypto-ffi/cbindgen.toml --crate lunecrypto-ffi --output "$header" --verify
     echo "== ffi: cargo test -p lunecrypto-ffi"
     cargo test -p lunecrypto-ffi
-    echo "== ffi: consumed pairing handles keep no secret (release: a debug build does not show it)"
+    echo "== ffi: consumed pairing handles and a dropped ES256 key keep no secret (release: a debug build does not show it)"
     local wipe
     if ! wipe="$(cargo test -p lunecrypto-ffi --release --lib pairing_wipe)"; then
         printf '%s\n' "$wipe" >&2
@@ -122,7 +122,7 @@ section_ffi() {
     fi
     printf '%s\n' "$wipe"
     # A filter that matches no test exits 0, so the count is checked too.
-    grep -q '^test result: ok\. 1 passed;' <<<"$wipe" || die "the pairing_wipe filter did not run exactly one test"
+    grep -q '^test result: ok\. 2 passed;' <<<"$wipe" || die "the pairing_wipe filter did not run exactly two tests"
     echo "== ffi: C and C++ suites"
     local lib libs tmp
     lib="$(target_dir)/release/liblunecrypto_ffi.a"

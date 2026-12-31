@@ -6,7 +6,8 @@
 // audited (docs/guide/security.md); signatures are 3309 bytes and verifying keys 1952 bytes (Ed25519:
 // 64 and 32). There is no hybrid signature in v1. Use package sign/ed25519 when size matters or a
 // verifier accepts only Ed25519, sign/mldsa87 for security category 5 and sign/mldsa44 for a protocol
-// that names ML-DSA-44.
+// that names ML-DSA-44. Package sign/ecdsap256 (ES256) is only for a protocol that requires it: NIST
+// deprecated its curve, P-256, on 2026-12-30.
 //
 // Do not use a signature where both sides share a key (package mac) or where the data must be hidden
 // (package aead).

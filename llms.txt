@@ -127,6 +127,9 @@ Read before you use it:
 - [sign-ed25519 (Go)](examples/sign-ed25519/go/main.go): runnable Go example
 - [sign-ed25519 (TypeScript)](examples/sign-ed25519/ts/main.ts): runnable TypeScript example
 - [sign-ecdsa-p256](examples/sign-ecdsa-p256/rust/main.rs): runnable Rust example
+- [sign-ecdsa-p256 (C)](examples/sign-ecdsa-p256/c/main.c): runnable C example
+- [sign-ecdsa-p256 (Go)](examples/sign-ecdsa-p256/go/main.go): runnable Go example
+- [sign-ecdsa-p256 (TypeScript)](examples/sign-ecdsa-p256/ts/main.ts): runnable TypeScript example
 - [agree-x25519](examples/agree-x25519/rust/main.rs): runnable Rust example
 - [agree-x25519 (C)](examples/agree-x25519/c/main.c): runnable C example
 - [agree-x25519 (Go)](examples/agree-x25519/go/main.go): runnable Go example

@@ -42,6 +42,7 @@ import (
 	"lunecrypto/go/password"
 	"lunecrypto/go/sealed"
 	"lunecrypto/go/sign"
+	"lunecrypto/go/sign/ecdsap256"
 	"lunecrypto/go/sign/ed25519"
 	"lunecrypto/go/sign/mldsa44"
 	"lunecrypto/go/sign/mldsa65"
@@ -113,7 +114,11 @@ func TestEveryC4ItemHasAGoCounterpart(t *testing.T) {
 	for p, ref := range surface {
 		last := p[strings.LastIndex(p, ":")+1:]
 		kind := reflect.TypeOf(ref).Kind()
-		if last[0] >= 'A' && last[0] <= 'Z' {
+		if last == strings.ToUpper(last) {
+			if kind != reflect.Int {
+				t.Errorf("%s: a constant is referenced by its value, got %v", p, kind)
+			}
+		} else if last[0] >= 'A' && last[0] <= 'Z' {
 			if kind != reflect.Pointer {
 				t.Errorf("%s: a type is referenced as (*T)(nil), got %v", p, kind)
 			}
@@ -431,6 +436,91 @@ func TestFromBytesLengths(t *testing.T) {
 	if k, err := hmacsha256.KeyFromBytes(make([]byte, 100)); err != nil || len(k.Bytes()) != 100 {
 		t.Errorf("100-byte HMAC key: %v", err)
 	}
+}
+
+// ES256 keys are checked when they are built, so a pattern of the right length is not a key and
+// TestFromBytesLengths does not cover them.
+func TestECDSAP256KeysAreCheckedAtImport(t *testing.T) {
+	rej, inv := lunecrypto.ErrRejected, lunecrypto.ErrInvalidParameter
+	sk, err := ecdsap256.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vk, err := sk.VerifyingKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scalar := sk.Bytes()
+	for _, n := range []int{0, 31, 33} {
+		k, err := ecdsap256.SigningKeyFromBytes(make([]byte, n))
+		mustBeError(t, fmt.Sprintf("signing key of %d bytes", n), err, rej)
+		if k != nil {
+			t.Errorf("signing key of %d bytes: a value came back", n)
+		}
+	}
+	for _, fill := range []byte{0x00, 0xff} {
+		k, err := ecdsap256.SigningKeyFromBytes(bytes.Repeat([]byte{fill}, 32))
+		mustBeError(t, fmt.Sprintf("signing key of all %#x", fill), err, rej)
+		if k != nil {
+			t.Errorf("signing key of all %#x: a value came back", fill)
+		}
+	}
+	copied, err := ecdsap256.SigningKeyFromBytes(scalar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scalar[31] ^= 1
+	if bytes.Equal(copied.Bytes(), scalar) {
+		t.Error("SigningKeyFromBytes kept a reference to its input")
+	}
+
+	point := vk.Bytes()
+	compressed := append([]byte{0x02}, point[1:33]...)
+	offCurve := bytes.Clone(point)
+	offCurve[64] ^= 1
+	wrongTag := bytes.Clone(point)
+	wrongTag[0] = 0x05
+	for name, bad := range map[string][]byte{
+		"compressed": compressed, "off the curve": offCurve, "tag 05": wrongTag,
+		"all zero": make([]byte, 65), "64 bytes": point[:64],
+	} {
+		k, err := ecdsap256.VerifyingKeyFromBytes(bad)
+		mustBeError(t, "verifying key, "+name, err, rej)
+		if k != nil {
+			t.Errorf("verifying key, %s: a value came back", name)
+		}
+	}
+	rebuilt, err := ecdsap256.VerifyingKeyFromCoordinates(vk.X(), vk.Y())
+	if err != nil || *rebuilt != *vk {
+		t.Errorf("the key rebuilt from x and y differs: %v", err)
+	}
+	_, err = ecdsap256.VerifyingKeyFromCoordinates(vk.X()[:31], vk.Y())
+	mustBeError(t, "x of 31 bytes", err, rej)
+	_, err = ecdsap256.VerifyingKeyFromCoordinates(make([]byte, 32), make([]byte, 32))
+	mustBeError(t, "coordinates of zero", err, rej)
+
+	msg := []byte("m")
+	sig, err := ecdsap256.Sign(sk, msg)
+	if err != nil || len(sig) > ecdsap256.MaxSignatureLen || ecdsap256.MaxSignatureLen != 72 {
+		t.Fatalf("sign: %d bytes, %v", len(sig), err)
+	}
+	if err := ecdsap256.Verify(vk, msg, sig); err != nil {
+		t.Error(err)
+	}
+	mustBeError(t, "another message", ecdsap256.Verify(vk, []byte("n"), sig), rej)
+	mustBeError(t, "truncated", ecdsap256.Verify(vk, msg, sig[:len(sig)-1]), rej)
+	mustBeError(t, "nil verifying key", ecdsap256.Verify(nil, msg, sig), inv)
+	mustBeError(t, "zero verifying key", ecdsap256.Verify(&ecdsap256.VerifyingKey{}, msg, sig), rej)
+	_, err = ecdsap256.Sign(nil, msg)
+	mustBeError(t, "sign with a nil key", err, inv)
+
+	// A wiped key is not a key: it is refused, not used.
+	sk.Wipe()
+	_, err = ecdsap256.Sign(sk, msg)
+	mustBeError(t, "sign with a wiped key", err, rej)
+	_, err = sk.VerifyingKey()
+	mustBeError(t, "verifying key of a wiped key", err, rej)
 }
 
 func isNilInterface(v interface{ Bytes() []byte }) bool {

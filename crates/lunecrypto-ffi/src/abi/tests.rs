@@ -11,7 +11,7 @@ use core::ptr::{null, null_mut};
 
 use lunecrypto::kem::{mlkem768, mlkem1024, xwing};
 use lunecrypto::mac::{hmac_sha256, hmac_sha512, legacy_hmac_sha1};
-use lunecrypto::sign::{ed25519, mldsa44, mldsa65, mldsa87};
+use lunecrypto::sign::{ecdsa_p256, ed25519, mldsa44, mldsa65, mldsa87};
 use lunecrypto::{Error, aead, hash, kdf, kem, kex, mac, password, sealed, sign};
 
 use super::aead::*;
@@ -3254,10 +3254,16 @@ fn the_header_covers_exactly_the_c4_surface() {
 
     let mut want_functions = std::collections::BTreeSet::new();
     let mut want_types = std::collections::BTreeSet::new();
+    let mut want_constants = std::collections::BTreeSet::new();
     for path in paths.iter().filter(|p| !excluded(p)) {
         let last = path.rsplit("::").next().unwrap_or_default();
         let flat = path.split("::").map(snake).collect::<Vec<_>>().join("_");
-        if last.starts_with(|c: char| c.is_ascii_lowercase()) {
+        if !last.contains(|c: char| c.is_ascii_lowercase()) {
+            // An ALL_CAPS name is a constant; in C it is `LC_<PATH>`.
+            let scope = path.strip_suffix(last).unwrap_or_default();
+            let scope = scope.split("::").map(snake).collect::<Vec<_>>().join("_");
+            want_constants.insert(format!("LC_{}{last}", scope.to_ascii_uppercase()));
+        } else if last.starts_with(|c: char| c.is_ascii_lowercase()) {
             want_functions.insert(format!("lc_{flat}"));
         } else if let Some((_, c)) = renamed_types.iter().find(|(p, _)| p == path) {
             want_types.insert((*c).to_owned());
@@ -3370,6 +3376,12 @@ fn the_header_covers_exactly_the_c4_surface() {
         want_functions.insert(format!("lc_mls_group_{method}"));
     }
     want_functions.insert("lc_mls_key_package_identity".to_owned());
+    // ES256: not every byte string is a key and a C caller fills the structs itself, so each
+    // key struct has a check, which has no C4 path (the Rust types check in their
+    // constructors).
+    for key in ["signing_key", "verifying_key"] {
+        want_functions.insert(format!("lc_sign_ecdsa_p256_{key}_check"));
+    }
     // Pairing: the index lists the types and free functions; the methods of its states are
     // `lc_pairing_<state>_<method>`, and every state handle has a free.
     for function in [
@@ -3423,6 +3435,12 @@ fn the_header_covers_exactly_the_c4_surface() {
     let types = header_types(&header);
     let missing: Vec<_> = want_types.difference(&types).collect();
     assert!(missing.is_empty(), "header types missing: {missing:?}");
+    for name in &want_constants {
+        assert!(
+            header.contains(&format!("#define {name} ")),
+            "header constant missing: {name}"
+        );
+    }
 
     // Every function documents `# Safety` and `# Errors` for C callers.
     for (name, safety, errors) in &declared {
@@ -6826,5 +6844,267 @@ mod pairing_abi {
         assert_eq!(out_saved.bytes, [CANARY; 48]);
         assert_eq!(buffer, vec![CANARY; R]);
         free(r, &[c]);
+    }
+}
+
+// ---- sign: ES256, keys that are checked and signatures of a varying length ------------------
+
+type EcdsaSk = lc_sign_ecdsa_p256_signing_key_t;
+type EcdsaVk = lc_sign_ecdsa_p256_verifying_key_t;
+
+/// A key pair made through the ABI.
+fn ecdsa_keys() -> (EcdsaSk, EcdsaVk) {
+    let sk = aead_key(lc_sign_ecdsa_p256_generate_key, EcdsaSk { bytes: [0; 32] });
+    let mut vk = EcdsaVk { bytes: [0; 65] };
+    // SAFETY: valid structs.
+    let s = unsafe { lc_sign_ecdsa_p256_verifying_key(&raw const sk, &raw mut vk) };
+    assert_eq!(code(s), 0);
+    (sk, vk)
+}
+
+/// Signs into a buffer of `capacity` bytes filled with the canary: the status, `*sig_len`
+/// and the buffer.
+fn ecdsa_sign(sk: &EcdsaSk, msg: &[u8], capacity: usize) -> (i32, usize, Vec<u8>) {
+    let mut sig = vec![CANARY; capacity];
+    let mut len = capacity;
+    // SAFETY: valid pointers of the given lengths.
+    let s = unsafe {
+        lc_sign_ecdsa_p256_sign(sk, msg.as_ptr(), msg.len(), sig.as_mut_ptr(), &raw mut len)
+    };
+    (code(s), len, sig)
+}
+
+fn ecdsa_verify(vk: &EcdsaVk, msg: &[u8], sig: &[u8]) -> i32 {
+    // SAFETY: valid pointers of the given lengths.
+    code(unsafe { lc_sign_ecdsa_p256_verify(vk, msg.as_ptr(), msg.len(), sig.as_ptr(), sig.len()) })
+}
+
+#[test]
+fn ecdsa_p256_constants_and_layouts() {
+    assert_eq!(LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN, 32);
+    assert_eq!(LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN, 65);
+    assert_eq!(
+        LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN,
+        ecdsa_p256::MAX_SIGNATURE_LEN
+    );
+    assert_eq!(
+        (LC_SIGN_ECDSA_P256_X_OFFSET, LC_SIGN_ECDSA_P256_Y_OFFSET),
+        (1, 33)
+    );
+    assert_eq!((size_of::<EcdsaSk>(), align_of::<EcdsaSk>()), (32, 1));
+    assert_eq!((size_of::<EcdsaVk>(), align_of::<EcdsaVk>()), (65, 1));
+}
+
+#[test]
+fn ecdsa_p256_keys_match_the_facade() -> Result<(), Error> {
+    let (sk, vk) = ecdsa_keys();
+    let fsk = ecdsa_p256::SigningKey::try_from_slice(&sk.bytes)?;
+    let fvk = ecdsa_p256::verifying_key(&fsk)?;
+    assert_eq!(&vk.bytes, fvk.as_bytes());
+    assert_eq!(vk.bytes[0], 0x04);
+    assert_eq!(vk.bytes[LC_SIGN_ECDSA_P256_X_OFFSET..][..32], fvk.x());
+    assert_eq!(vk.bytes[LC_SIGN_ECDSA_P256_Y_OFFSET..][..32], fvk.y());
+    // SAFETY: valid structs.
+    unsafe {
+        assert_eq!(code(lc_sign_ecdsa_p256_signing_key_check(&raw const sk)), 0);
+        assert_eq!(
+            code(lc_sign_ecdsa_p256_verifying_key_check(&raw const vk)),
+            0
+        );
+    }
+
+    // NULL arguments are 3, and a refused call writes nothing.
+    let mut canary = EcdsaVk {
+        bytes: [CANARY; 65],
+    };
+    // SAFETY: NULL arguments are refused; the others are valid.
+    unsafe {
+        assert_eq!(code(lc_sign_ecdsa_p256_generate_key(null_mut())), 3);
+        assert_eq!(code(lc_sign_ecdsa_p256_signing_key_check(null())), 3);
+        assert_eq!(code(lc_sign_ecdsa_p256_verifying_key_check(null())), 3);
+        assert_eq!(
+            code(lc_sign_ecdsa_p256_verifying_key(null(), &raw mut canary)),
+            3
+        );
+        assert_eq!(
+            code(lc_sign_ecdsa_p256_verifying_key(&raw const sk, null_mut())),
+            3
+        );
+    }
+    untouched(&canary.bytes);
+    Ok(())
+}
+
+#[test]
+fn ecdsa_p256_an_invalid_struct_is_rejected_wherever_it_is_read() {
+    let (sk, vk) = ecdsa_keys();
+    let msg = b"challenge";
+    let (status, len, sig) = ecdsa_sign(&sk, msg, 72);
+    assert_eq!(status, 0);
+    let sig = &sig[..len];
+
+    // Zero and a value above the group order.
+    for bytes in [[0u8; 32], [0xFF; 32]] {
+        let bad = EcdsaSk { bytes };
+        let mut canary = EcdsaVk {
+            bytes: [CANARY; 65],
+        };
+        // SAFETY: valid structs.
+        unsafe {
+            assert_eq!(
+                code(lc_sign_ecdsa_p256_signing_key_check(&raw const bad)),
+                1
+            );
+            assert_eq!(
+                code(lc_sign_ecdsa_p256_verifying_key(
+                    &raw const bad,
+                    &raw mut canary
+                )),
+                1
+            );
+        }
+        untouched(&canary.bytes);
+        let (status, len, out) = ecdsa_sign(&bad, msg, 72);
+        assert_eq!((status, len), (1, 0));
+        untouched(&out);
+        // The capacity is checked before the key and before any randomness.
+        let (status, len, out) = ecdsa_sign(&bad, msg, 71);
+        assert_eq!((status, len), (3, 72));
+        untouched(&out);
+    }
+
+    // A wrong first byte (compressed, hybrid), a point off the curve and all zero.
+    let mut compressed = vk;
+    compressed.bytes[0] = 0x02;
+    let mut hybrid = vk;
+    hybrid.bytes[0] = 0x06;
+    let mut off_curve = vk;
+    off_curve.bytes[64] ^= 1;
+    for bad in [compressed, hybrid, off_curve, EcdsaVk { bytes: [0; 65] }] {
+        // SAFETY: a valid struct.
+        let s = unsafe { lc_sign_ecdsa_p256_verifying_key_check(&raw const bad) };
+        assert_eq!(code(s), 1);
+        assert_eq!(ecdsa_verify(&bad, msg, sig), 1);
+    }
+}
+
+#[test]
+fn ecdsa_p256_sign_and_the_buffer_rules() -> Result<(), Error> {
+    let (sk, vk) = ecdsa_keys();
+    let fsk = ecdsa_p256::SigningKey::try_from_slice(&sk.bytes)?;
+    let fvk = ecdsa_p256::verifying_key(&fsk)?;
+    let msg = b"release v1";
+
+    // (NULL, 0) asks for the capacity; anything below 72 is refused the same way.
+    let mut len = 0usize;
+    // SAFETY: NULL `sig` with capacity 0 asks for the capacity.
+    let s = unsafe {
+        lc_sign_ecdsa_p256_sign(
+            &raw const sk,
+            msg.as_ptr(),
+            msg.len(),
+            null_mut(),
+            &raw mut len,
+        )
+    };
+    assert_eq!((code(s), len), (3, 72));
+    let (status, len, out) = ecdsa_sign(&sk, msg, 71);
+    assert_eq!((status, len), (3, 72));
+    untouched(&out);
+
+    // Success sets the real length and writes no further; the length varies.
+    let mut lengths = std::collections::HashSet::new();
+    let mut previous = Vec::new();
+    for _ in 0..64 {
+        let (status, len, out) = ecdsa_sign(&sk, msg, 80);
+        assert_eq!(status, 0);
+        assert!(len <= 72);
+        assert_eq!(len, usize::from(out[1]) + 2, "the DER length");
+        untouched(&out[len..]);
+        assert_eq!(ecdsa_p256::verify(&fvk, msg, &out[..len]), Ok(()));
+        assert_eq!(ecdsa_verify(&vk, msg, &out[..len]), 0);
+        assert_ne!(previous, out[..len], "signing is hedged");
+        previous = out[..len].to_vec();
+        lengths.insert(len);
+    }
+    assert!(lengths.len() > 1, "64 signatures of one length");
+    // A facade signature verifies through the ABI.
+    assert_eq!(ecdsa_verify(&vk, msg, &ecdsa_p256::sign(&fsk, msg)?), 0);
+    // An empty message as (NULL, 0) signs.
+    let mut esig = [0u8; 72];
+    let mut len = esig.len();
+    // SAFETY: a NULL input with length 0 is allowed.
+    let s = unsafe {
+        lc_sign_ecdsa_p256_sign(&raw const sk, null(), 0, esig.as_mut_ptr(), &raw mut len)
+    };
+    assert_eq!(code(s), 0);
+    assert_eq!(ecdsa_p256::verify(&fvk, b"", &esig[..len]), Ok(()));
+
+    // Caller mistakes are 3 with `*sig_len = 0`, and nothing is written.
+    let mut buf = vec![CANARY; 72];
+    let out = buf.as_mut_ptr();
+    let (k, m, n) = (&raw const sk, msg.as_ptr(), msg.len());
+    for (case, (key, msg_ptr, msg_len, sig)) in [
+        (null(), m, n, out),
+        (k, null(), 3, out),
+        (k, m, usize::MAX, out),
+        (k, m, n, null_mut()),
+        (k, m, isize::MAX as usize + 1, out),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut len = 72usize;
+        // SAFETY: NULL pointers and oversized lengths are refused before use.
+        let s = unsafe { lc_sign_ecdsa_p256_sign(key, msg_ptr, msg_len, sig, &raw mut len) };
+        assert_eq!((code(s), len), (3, 0), "case {case}");
+    }
+    // SAFETY: a NULL `sig_len` is refused before any use.
+    let s = unsafe { lc_sign_ecdsa_p256_sign(k, m, n, out, null_mut()) };
+    assert_eq!(code(s), 3);
+    untouched(&buf);
+
+    // In-place signing: the message sits at the start of the output buffer.
+    let mut area = vec![0u8; 72];
+    area[..5].copy_from_slice(b"hello");
+    let mut len = 72usize;
+    let base = area.as_mut_ptr();
+    // SAFETY: `base` is valid for 72 bytes as both input (5) and output.
+    let s = unsafe { lc_sign_ecdsa_p256_sign(&raw const sk, base, 5, base, &raw mut len) };
+    assert_eq!(code(s), 0);
+    assert_eq!(ecdsa_p256::verify(&fvk, b"hello", &area[..len]), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn ecdsa_p256_verify_refusals() {
+    let (sk, vk) = ecdsa_keys();
+    let msg = b"release v1";
+    let (status, len, sig) = ecdsa_sign(&sk, msg, 72);
+    assert_eq!(status, 0);
+    let good = &sig[..len];
+    assert_eq!(ecdsa_verify(&vk, msg, good), 0);
+    assert_eq!(ecdsa_verify(&vk, b"release v2", good), 1);
+    assert_eq!(ecdsa_verify(&vk, msg, &good[..len - 1]), 1);
+    assert_eq!(ecdsa_verify(&vk, msg, &[good, &[0u8][..]].concat()), 1);
+    assert_eq!(ecdsa_verify(&vk, msg, &[]), 1);
+    let mut flipped = good.to_vec();
+    flipped[len - 1] ^= 1;
+    assert_eq!(ecdsa_verify(&vk, msg, &flipped), 1);
+    assert_eq!(ecdsa_verify(&ecdsa_keys().1, msg, good), 1);
+    // SAFETY: NULL pointers and oversized lengths are refused before use.
+    unsafe {
+        let (v, m, g) = (&raw const vk, msg.as_ptr(), good.as_ptr());
+        let verify = |key, msg, msg_len, sig, sig_len| {
+            code(lc_sign_ecdsa_p256_verify(key, msg, msg_len, sig, sig_len))
+        };
+        assert_eq!(verify(null(), m, msg.len(), g, len), 3);
+        assert_eq!(verify(v, null(), 1, g, len), 3);
+        assert_eq!(verify(v, m, msg.len(), null(), 1), 3);
+        assert_eq!(verify(v, m, usize::MAX, g, len), 3);
+        assert_eq!(verify(v, m, msg.len(), g, usize::MAX), 3);
+        // (NULL, 0) message and signature are fine: they just do not verify.
+        assert_eq!(verify(v, null(), 0, g, len), 1);
+        assert_eq!(verify(v, m, msg.len(), null(), 0), 1);
     }
 }

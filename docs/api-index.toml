@@ -925,8 +925,8 @@ example_ts = "examples/sign-ed25519/ts/main.ts"
 [[task]]
 id = "sign-ecdsa-p256"
 title = "Sign data with ES256, for compatibility only"
-when = "A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`)."
-not_when = "You have any choice of algorithm (task sign is post-quantum, task sign-ed25519 is classical and audited), or both sides share a key (task authenticate-message)."
+when = "A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else. Never for a new design: NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027, so use ML-DSA (task sign) for anything new. The `p256` and `ecdsa` crates underneath have never been independently audited (see docs/guide/security.md), ES256 is not post-quantum, and signatures are not unique. Signatures are DER (at most 72 bytes), public keys 65 bytes (`04 || x || y`)."
+not_when = "You have any choice of algorithm (task sign is post-quantum), or both sides share a key (task authenticate-message)."
 rust = [
   "sign::ecdsa_p256::SigningKey",
   "sign::ecdsa_p256::VerifyingKey",
@@ -936,7 +936,44 @@ rust = [
   "sign::ecdsa_p256::sign",
   "sign::ecdsa_p256::verify",
 ]
+c = [
+  "LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN",
+  "LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN",  # gitleaks:allow (an API name, not a key)
+  "LC_SIGN_ECDSA_P256_X_OFFSET",
+  "LC_SIGN_ECDSA_P256_Y_OFFSET",
+  "lc_sign_ecdsa_p256_generate_key",
+  "lc_sign_ecdsa_p256_sign",
+  "lc_sign_ecdsa_p256_signing_key_check",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ecdsa_p256_signing_key_t",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ecdsa_p256_verify",
+  "lc_sign_ecdsa_p256_verifying_key",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ecdsa_p256_verifying_key_check",  # gitleaks:allow (an API name, not a key)
+  "lc_sign_ecdsa_p256_verifying_key_t",
+]
+go = [
+  "sign/ecdsap256.GenerateKey",
+  "sign/ecdsap256.MaxSignatureLen",
+  "sign/ecdsap256.Sign",
+  "sign/ecdsap256.SigningKey",
+  "sign/ecdsap256.SigningKeyFromBytes",
+  "sign/ecdsap256.Verify",
+  "sign/ecdsap256.VerifyingKey",
+  "sign/ecdsap256.VerifyingKeyFromBytes",
+  "sign/ecdsap256.VerifyingKeyFromCoordinates",
+]
+ts = [
+  "EcdsaP256SigningKey",  # gitleaks:allow (an API name, not a key)
+  "EcdsaP256VerifyingKey",  # gitleaks:allow (an API name, not a key)
+  "signEcdsaP256GenerateKey",
+  "signEcdsaP256Sign",
+  "signEcdsaP256Verify",
+  "signEcdsaP256VerifyingKey",
+]
 example_rust = "examples/sign-ecdsa-p256/rust/main.rs"
+example_c = "examples/sign-ecdsa-p256/c/main.c"
+example_go = "examples/sign-ecdsa-p256/go/main.go"
+example_ts = "examples/sign-ecdsa-p256/ts/main.ts"
 
 [[task]]
 id = "agree-x25519"

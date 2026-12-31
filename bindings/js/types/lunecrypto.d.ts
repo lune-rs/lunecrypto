@@ -168,6 +168,78 @@ export class Aes256GcmKey {
 }
 
 /**
+ * An ES256 (ECDSA over P-256 with SHA-256) signing key, the 32-byte big-endian scalar. NIST
+ * deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027: use ES256
+ * only for a protocol that requires it (such as a `WebAuthn` passkey, COSE algorithm -7), and
+ * ML-DSA (`signSign`) for anything new. The library underneath has never been independently
+ * audited. Zeroized in wasm memory when freed; copies the compiler or that library leave on
+ * the stack are not.
+ */
+export class EcdsaP256SigningKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A copy of the key bytes in JS memory. `free()` wipes the key inside wasm memory but
+     * not this copy: overwrite it (`fill(0)`) when done, and never log it.
+     */
+    exposeSecret(): Uint8Array;
+    /**
+     * The key with these bytes (copied; overwrite your copy, it is secret). The key is
+     * checked here: throws `LunecryptoError` with code 1 when it is not exactly 32 bytes,
+     * or is zero or not below the group order.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for bytes that are not a key.
+     */
+    static fromBytes(bytes: Uint8Array): EcdsaP256SigningKey;
+}
+
+/**
+ * An ES256 verifying key, the uncompressed point `04 || x || y` (65 bytes). NIST deprecated
+ * P-256 on 2026-12-30: use ES256 only for a protocol that requires it, and ML-DSA for
+ * anything new. Public data.
+ */
+export class EcdsaP256VerifyingKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The key with these bytes (copied). The key is checked here: throws `LunecryptoError`
+     * with code 1 when it is not exactly 65 bytes starting with `0x04` (compressed and
+     * hybrid points are not accepted), or is not a point on the curve.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for bytes that are not a key.
+     */
+    static fromBytes(bytes: Uint8Array): EcdsaP256VerifyingKey;
+    /**
+     * The key with the coordinates `x` and `y`, each 32 bytes big-endian (the COSE labels -2
+     * and -3 of an EC2 key). Throws `LunecryptoError` with code 1 for another length or a
+     * point that is not on the curve.
+     *
+     * # Errors
+     *
+     * `Rejected` (code 1) for coordinates that are not a point.
+     */
+    static fromCoordinates(x: Uint8Array, y: Uint8Array): EcdsaP256VerifyingKey;
+    /**
+     * A copy of the key bytes, `04 || x || y`. Public data.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * A copy of the x coordinate, 32 bytes big-endian. Public data.
+     */
+    x(): Uint8Array;
+    /**
+     * A copy of the y coordinate, 32 bytes big-endian. Public data.
+     */
+    y(): Uint8Array;
+}
+
+/**
  * An Ed25519 signing key (32 bytes, the seed). Zeroized in wasm memory when freed.
  */
 export class Ed25519SigningKey {
@@ -2215,6 +2287,49 @@ export function sessionIdentityFingerprint(key: SessionIdentityKey): Uint8Array;
 export function sessionMessageSessionId(message: Uint8Array): Uint8Array;
 
 /**
+ * Generates a fresh ES256 signing key from the platform's randomness. NIST deprecated P-256
+ * on 2026-12-30 and disallows new signatures with it after 2027: use ES256 only for a
+ * protocol that requires it, and ML-DSA (`signGenerateKey`) for anything new.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signEcdsaP256GenerateKey(): EcdsaP256SigningKey;
+
+/**
+ * Signs `msg` with ES256 and returns the signature: DER, at most 72 bytes, with a low `s`,
+ * its length varying. The message may be empty. NIST disallows new P-256 signatures after
+ * 2027.
+ *
+ * # Errors
+ *
+ * `Rng` (code 2) if the randomness source failed.
+ */
+export function signEcdsaP256Sign(key: EcdsaP256SigningKey, msg: Uint8Array): Uint8Array;
+
+/**
+ * Checks `sig` (strict DER, a high or a low `s`) as an ES256 signature of `msg` under `key`.
+ * Returns nothing on success. A signature is not a unique identifier.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) for any signature that does not match (wrong key, wrong message,
+ * modified or truncated signature), without saying which.
+ */
+export function signEcdsaP256Verify(key: EcdsaP256VerifyingKey, msg: Uint8Array, sig: Uint8Array): void;
+
+/**
+ * The verifying key that matches a signing key.
+ *
+ * # Errors
+ *
+ * `Rejected` (code 1) is declared but cannot happen: a signing key is checked when it is
+ * built.
+ */
+export function signEcdsaP256VerifyingKey(key: EcdsaP256SigningKey): EcdsaP256VerifyingKey;
+
+/**
  * Generates a fresh signing key from the platform's randomness.
  *
  * # Errors
@@ -2384,6 +2499,8 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_aes256gcmkey_free: (a: number, b: number) => void;
+    readonly __wbg_ecdsap256signingkey_free: (a: number, b: number) => void;
+    readonly __wbg_ecdsap256verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_ed25519signingkey_free: (a: number, b: number) => void;
     readonly __wbg_ed25519verifyingkey_free: (a: number, b: number) => void;
     readonly __wbg_hkdfsha256prk_free: (a: number, b: number) => void;
@@ -2430,6 +2547,13 @@ export interface InitOutput {
     readonly aeadXchacha20poly1305Seal: (a: number, b: any, c: any) => [number, number, number];
     readonly aes256gcmkey_exposeSecret: (a: number) => any;
     readonly aes256gcmkey_fromBytes: (a: any) => [number, number, number];
+    readonly ecdsap256signingkey_exposeSecret: (a: number) => any;
+    readonly ecdsap256signingkey_fromBytes: (a: any) => [number, number, number];
+    readonly ecdsap256verifyingkey_fromBytes: (a: any) => [number, number, number];
+    readonly ecdsap256verifyingkey_fromCoordinates: (a: any, b: any) => [number, number, number];
+    readonly ecdsap256verifyingkey_toBytes: (a: number) => any;
+    readonly ecdsap256verifyingkey_x: (a: number) => any;
+    readonly ecdsap256verifyingkey_y: (a: number) => any;
     readonly ed25519signingkey_exposeSecret: (a: number) => any;
     readonly ed25519signingkey_fromBytes: (a: any) => [number, number, number];
     readonly ed25519verifyingkey_fromBytes: (a: any) => [number, number, number];
@@ -2595,6 +2719,10 @@ export interface InitOutput {
     readonly sessionbundle_parse: (a: any) => [number, number, number];
     readonly sessionidentitykey_fromBytes: (a: any) => [number, number, number];
     readonly sessionidentitykey_toBytes: (a: number) => any;
+    readonly signEcdsaP256GenerateKey: () => [number, number, number];
+    readonly signEcdsaP256Sign: (a: number, b: any) => [number, number, number];
+    readonly signEcdsaP256Verify: (a: number, b: any, c: any) => [number, number];
+    readonly signEcdsaP256VerifyingKey: (a: number) => [number, number, number];
     readonly signEd25519GenerateKey: () => [number, number, number];
     readonly signEd25519Sign: (a: number, b: any) => [number, number, number];
     readonly signEd25519Verify: (a: number, b: any, c: any) => [number, number];

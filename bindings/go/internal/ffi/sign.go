@@ -16,6 +16,9 @@ const (
 	SignMLDSA87
 	SignEd25519
 	SignMLDSA44
+	// SignECDSAP256 (ES256) signs with SignECDSAP256Sign, not SignSign: its signatures vary
+	// in length.
+	SignECDSAP256
 )
 
 // SignGenerateKey writes a fresh signing key into key.
@@ -29,6 +32,8 @@ func SignGenerateKey(alg SignAlg, key []byte) int32 {
 		return int32(C.lc_sign_ed25519_generate_key(st[C.lc_sign_ed25519_signing_key_t](key)))
 	case SignMLDSA44:
 		return int32(C.lc_sign_mldsa44_generate_key(st[C.lc_sign_mldsa44_signing_key_t](key)))
+	case SignECDSAP256:
+		return int32(C.lc_sign_ecdsa_p256_generate_key(st[C.lc_sign_ecdsa_p256_signing_key_t](key)))
 	}
 	return ErrorInvalidParameter
 }
@@ -44,6 +49,8 @@ func SignVerifyingKey(alg SignAlg, key, verifying []byte) int32 {
 		return int32(C.lc_sign_ed25519_verifying_key(st[C.lc_sign_ed25519_signing_key_t](key), st[C.lc_sign_ed25519_verifying_key_t](verifying)))
 	case SignMLDSA44:
 		return int32(C.lc_sign_mldsa44_verifying_key(st[C.lc_sign_mldsa44_signing_key_t](key), st[C.lc_sign_mldsa44_verifying_key_t](verifying)))
+	case SignECDSAP256:
+		return int32(C.lc_sign_ecdsa_p256_verifying_key(st[C.lc_sign_ecdsa_p256_signing_key_t](key), st[C.lc_sign_ecdsa_p256_verifying_key_t](verifying)))
 	}
 	return ErrorInvalidParameter
 }
@@ -82,6 +89,33 @@ func SignVerify(alg SignAlg, verifying, msg, sig []byte) int32 {
 		return int32(C.lc_sign_ed25519_verify(st[C.lc_sign_ed25519_verifying_key_t](verifying), bp(msg), sz(msg), bp(sig), sz(sig)))
 	case SignMLDSA44:
 		return int32(C.lc_sign_mldsa44_verify(st[C.lc_sign_mldsa44_verifying_key_t](verifying), bp(msg), sz(msg), bp(sig), sz(sig)))
+	case SignECDSAP256:
+		return int32(C.lc_sign_ecdsa_p256_verify(st[C.lc_sign_ecdsa_p256_verifying_key_t](verifying), bp(msg), sz(msg), bp(sig), sz(sig)))
 	}
 	return ErrorInvalidParameter
+}
+
+// SignECDSAP256Sign signs msg with ES256 into sig, which must have at least
+// SignECDSAP256MaxSignatureLen bytes, and returns the length of the signature written. The
+// length is 0 on any status but 0.
+func SignECDSAP256Sign(key, msg, sig []byte) (int, int32) {
+	n := sz(sig)
+	code := int32(C.lc_sign_ecdsa_p256_sign(st[C.lc_sign_ecdsa_p256_signing_key_t](key), bp(msg), sz(msg), bp(sig), &n))
+	if code != 0 {
+		return 0, code
+	}
+	if uint64(n) > uint64(len(sig)) {
+		return 0, ErrorInvalidParameter
+	}
+	return int(n), 0
+}
+
+// SignECDSAP256CheckSigningKey reports whether key is an ES256 signing key.
+func SignECDSAP256CheckSigningKey(key []byte) int32 {
+	return int32(C.lc_sign_ecdsa_p256_signing_key_check(st[C.lc_sign_ecdsa_p256_signing_key_t](key)))
+}
+
+// SignECDSAP256CheckVerifyingKey reports whether verifying is an ES256 verifying key.
+func SignECDSAP256CheckVerifyingKey(verifying []byte) int32 {
+	return int32(C.lc_sign_ecdsa_p256_verifying_key_check(st[C.lc_sign_ecdsa_p256_verifying_key_t](verifying)))
 }

@@ -1,4 +1,8 @@
-//! A pairing handle that was consumed or freed keeps none of its state's secrets.
+//! A pairing handle that was consumed or freed keeps none of its state's secrets, and an ES256
+//! signing key that was moved out of its slot and dropped keeps none of its scalar.
+//!
+//! The second test is here because it needs the same allocator: the ES256 key of the Rust and
+//! JavaScript APIs is this facade type, whose scalar is on the heap.
 //!
 //! The consuming calls move the state out of the handle, and a move leaves the old bytes
 //! behind, so this only holds while the states keep their secrets on the heap. An optimized
@@ -32,6 +36,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ptr::null_mut;
+
+use lunecrypto::sign::ecdsa_p256;
 
 use super::pairing::*;
 use super::types::*;
@@ -365,6 +371,56 @@ fn exchanges() -> (*mut lc_pairing_responder_t, [*mut lc_pairing_exchange_t; 2])
 fn free<T>(handle: *mut T, free: unsafe extern "C" fn(*mut T)) {
     // SAFETY: a handle of this type, freed once and not used again.
     recorded(|| unsafe { free(handle) });
+}
+
+#[test]
+fn a_taken_and_dropped_es256_key_leaves_no_scalar_behind() {
+    let scalar: [u8; 32] = pattern(5);
+
+    // Control: a scalar stored inline in such a slot stays in the emptied slot, so the
+    // search finds what a move leaves behind. Only an optimized build shows that: a debug
+    // `take` overwrites the slot.
+    let mut inline: Box<Option<[u8; 32]>> =
+        recorded(|| Box::new(Some(std::hint::black_box(scalar))));
+    let slot = &raw const *inline;
+    assert!(
+        found(&[block_of(slot)], &scalar),
+        "control: the inline slot"
+    );
+    take_freed();
+    let moved = recorded(|| inline.take().unwrap());
+    if !cfg!(debug_assertions) {
+        assert!(
+            found(&left_behind(slot), &scalar),
+            "control: an inline scalar stays in the emptied slot"
+        );
+    }
+    std::hint::black_box(&moved);
+    drop(inline);
+
+    let mut key: Box<Option<ecdsa_p256::SigningKey>> = recorded(|| {
+        Box::new(Some(
+            ecdsa_p256::SigningKey::try_from_slice(&scalar).unwrap(),
+        ))
+    });
+    let slot = &raw const *key;
+    assert!(
+        found(&state_of(slot), &scalar),
+        "control: the key holds the scalar on the heap"
+    );
+    take_freed();
+    recorded(|| {
+        let taken = key.take().unwrap();
+        let signature = ecdsa_p256::sign(&taken, b"message").unwrap();
+        std::hint::black_box(&signature);
+        drop(taken);
+    });
+    let blocks = left_behind(slot);
+    assert!(blocks.len() > 1, "control: the drop was recorded");
+    assert!(
+        !found(&blocks, &scalar),
+        "the scalar is left in the slot or in freed memory"
+    );
 }
 
 #[test]

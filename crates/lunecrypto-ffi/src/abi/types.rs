@@ -389,6 +389,51 @@ pub struct lc_sign_mldsa87_verifying_key_t {
 }
 public_impls!(lc_sign_mldsa87_verifying_key_t);
 
+// ---- sign: ES256, for compatibility only ----
+
+/// Length in bytes of an ES256 (ECDSA P-256) signing key, the big-endian scalar. ES256 is
+/// deprecated by NIST: see `lc_sign_ecdsa_p256_signing_key_t`.
+pub const LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN: usize = 32;
+
+/// Length in bytes of an ES256 verifying key, the uncompressed point `04 || x || y`.
+pub const LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN: usize = 65;
+
+/// Longest ES256 signature, a DER `Ecdsa-Sig-Value`, in bytes. A signature may be shorter.
+pub const LC_SIGN_ECDSA_P256_MAX_SIGNATURE_LEN: usize = 72;
+
+/// Offset of the 32-byte x coordinate in `lc_sign_ecdsa_p256_verifying_key_t.bytes`.
+pub const LC_SIGN_ECDSA_P256_X_OFFSET: usize = 1;
+
+/// Offset of the 32-byte y coordinate in `lc_sign_ecdsa_p256_verifying_key_t.bytes`.
+pub const LC_SIGN_ECDSA_P256_Y_OFFSET: usize = 33;
+
+/// An ES256 (ECDSA over P-256 with SHA-256) signing key, the 32-byte big-endian scalar.
+/// NIST deprecated P-256 on 2026-12-30 and disallows new signatures with it after 2027:
+/// use ES256 only for a protocol that requires it, and ML-DSA (`lc_sign_*`) for anything
+/// new. Secret: wipe C copies with `lc_wipe`. Not every 32 bytes are a key (zero and values
+/// at or above the group order are not): after filling one yourself, check it with
+/// `lc_sign_ecdsa_p256_signing_key_check`.
+#[repr(C)]
+pub struct lc_sign_ecdsa_p256_signing_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_ECDSA_P256_SIGNING_KEY_LEN],
+}
+secret_impls!(lc_sign_ecdsa_p256_signing_key_t);
+
+/// An ES256 verifying key, `04 || x || y`. NIST deprecated P-256 on 2026-12-30 and
+/// disallows new signatures with it after 2027: use ES256 only for a protocol that requires
+/// it, and ML-DSA (`lc_sign_*`) for anything new. Public. Only an uncompressed point on the
+/// curve is a key: after filling one yourself, check it with
+/// `lc_sign_ecdsa_p256_verifying_key_check`. To build one from x and y, write `0x04` to
+/// `bytes[0]` and the coordinates at `LC_SIGN_ECDSA_P256_X_OFFSET` and `_Y_OFFSET`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct lc_sign_ecdsa_p256_verifying_key_t {
+    /// The raw bytes.
+    pub bytes: [u8; LC_SIGN_ECDSA_P256_VERIFYING_KEY_LEN],
+}
+public_impls!(lc_sign_ecdsa_p256_verifying_key_t);
+
 /// The default signing key, used by `lc_sign_*`: an ML-DSA-65 key.
 pub type lc_sign_signing_key_t = lc_sign_mldsa65_signing_key_t; // gitleaks:allow (a type name, not a key)
 

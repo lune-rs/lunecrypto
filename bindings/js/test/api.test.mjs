@@ -209,6 +209,55 @@ test('ML-DSA-44: sizes, a round trip and a refusal', () => {
   verifyingKey.free();
 });
 
+// ES256 keys are checked when they are built, so a pattern of the right length is not a key and
+// the `keyClasses` test does not cover them.
+test('ES256: keys are checked at import, x and y, a round trip and refusals', () => {
+  const rejected = (e) => isLunecryptoError(e, 1);
+  const key = lc.signEcdsaP256GenerateKey();
+  const verifyingKey = lc.signEcdsaP256VerifyingKey(key);
+  const scalar = key.exposeSecret();
+  const point = verifyingKey.toBytes();
+  assert.equal(scalar.length, 32);
+  assert.equal(point.length, 65);
+
+  for (const bad of [new Uint8Array(0), new Uint8Array(31), new Uint8Array(32), new Uint8Array(32).fill(0xff), new Uint8Array(33)]) {
+    assert.throws(() => lc.EcdsaP256SigningKey.fromBytes(bad), rejected, `signing key of ${bad.length} bytes`);
+  }
+  const offCurve = Uint8Array.from(point);
+  offCurve[64] ^= 1;
+  const compressed = Uint8Array.from(point.subarray(0, 33));
+  compressed[0] = 0x02;
+  for (const bad of [new Uint8Array(65), offCurve, compressed, point.subarray(0, 64)]) {
+    assert.throws(() => lc.EcdsaP256VerifyingKey.fromBytes(bad), rejected, `verifying key of ${bad.length} bytes`);
+  }
+
+  // The inputs are copied, x and y are copies, and both ways of building the key agree.
+  const input = Uint8Array.from(scalar);
+  const copied = lc.EcdsaP256SigningKey.fromBytes(input);
+  input.fill(0);
+  assert.deepEqual(copied.exposeSecret(), scalar);
+  const x = verifyingKey.x();
+  const y = verifyingKey.y();
+  assert.deepEqual(x, point.subarray(1, 33));
+  assert.deepEqual(y, point.subarray(33));
+  const rebuilt = lc.EcdsaP256VerifyingKey.fromCoordinates(x, y);
+  assert.deepEqual(rebuilt.toBytes(), point);
+  assert.throws(() => lc.EcdsaP256VerifyingKey.fromCoordinates(x.subarray(0, 31), y), rejected);
+  assert.throws(() => lc.EcdsaP256VerifyingKey.fromCoordinates(new Uint8Array(32), new Uint8Array(32)), rejected);
+
+  const message = enc.encode('m');
+  const signature = lc.signEcdsaP256Sign(key, message);
+  assert.ok(signature.length <= 72);
+  lc.signEcdsaP256Verify(rebuilt, message, signature);
+  assert.throws(() => lc.signEcdsaP256Verify(verifyingKey, enc.encode('n'), signature), rejected);
+  assert.throws(() => lc.signEcdsaP256Verify(verifyingKey, message, signature.subarray(1)), rejected);
+  // No call consumed a key: the same objects still sign and derive.
+  lc.signEcdsaP256Verify(verifyingKey, message, lc.signEcdsaP256Sign(key, message));
+  for (const object of [key, verifyingKey, copied, rebuilt]) {
+    object.free();
+  }
+});
+
 for (const [name, Class, suite, length] of [
   ['HMAC-SHA-512', lc.HmacSha512Key, 'macHmacSha512', 64],
   ['legacy HMAC-SHA-1', lc.LegacyHmacSha1Key, 'macLegacyHmacSha1', 20],

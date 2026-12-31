@@ -1,8 +1,9 @@
-//! ECDSA over the NIST curve P-256 with SHA-256 (ES256): the SPI a backend implements and the
-//! checked key types.
+//! ECDSA over the NIST curve P-256 with SHA-256 (ES256), for compatibility only: the SPI a
+//! backend implements and the checked key types. NIST deprecated P-256 on 2026-12-30 and
+//! disallows new signatures with it after 2027.
 //!
-//! For compatibility only, with protocols that require it (for example `WebAuthn`, COSE
-//! algorithm -7). Do not choose it for a new design: it is not post-quantum. Applications use
+//! Use it only for a protocol that requires it (for example `WebAuthn`, COSE algorithm -7),
+//! and ML-DSA for anything new: it is not post-quantum. Applications use
 //! `lunecrypto::sign::ecdsa_p256`, which fills in the backend.
 //!
 //! # When to use
