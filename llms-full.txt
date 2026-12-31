@@ -2334,18 +2334,28 @@ and is not shown to cover this version or this glue. What it gives and what it d
   parser negatives made from recorded bytes); everything else is covered by a fixture recorded
   once and checked by import and process, and by round trips that assert behaviour. Stored X25519
   private keys are in the clamped form of the `hpke` crate; only public keys are exchanged.
-- **Groups hold up to 1000 members (decision D142).** An add that would take a group past 1000 is
-  `InvalidParameter` and leaves the group unchanged. Receiving is not limited: a larger group made by
-  another implementation is not refused for its member count, because refusing one member's commit
-  would split the group, but it is not tested. The number is one that is tested to export and import
-  again, with identities of 10 and of 1024 bytes. The Welcome carries the ratchet tree, which goes
-  into the HPKE `info` input of its encryption, so the DHKEM suites MLS uses accept an `info` of up
-  to 16 MiB (the largest Welcome lunecrypto parses); the sealed box, `kex` and pairing keep 65530.
-  RFC 9180 itself allows far more with HKDF, and the `hpke` crate's 65535-byte limit applies only to
-  its SHAKE key derivation, which lunecrypto does not use. The work of one add grows with the number
-  of new members times the size of the group: adding 999 members at once hashes about 180 MB with
-  identities of 10 bytes and about 1.2 GB with identities of 1024 bytes. **A peer still on lunecrypto
-  1.0.0** cannot join once the group information in the Welcome is over 65530 bytes (about 360 members
+- **Groups hold up to 1000 members, and an invitation holds at most 512 KiB of group information
+  (decision D142).** An add that would take a group past 1000 members, or make the group information
+  in its Welcome longer than 512 KiB, is `InvalidParameter` and leaves the group unchanged, with
+  nothing to send. The group information holds the whole ratchet tree, with every member's identity.
+  When one member adds everyone at once, 1000 members fit with identities of up to 356 bytes (about
+  270 once every member has committed), and with identities of 1024 bytes 439 members fit; both
+  are tested to export and import again, as are 1000 members with identities of 10 bytes. Joining
+  applies the same 512 KiB, so **a larger group made by another implementation cannot be joined**.
+  Commits are not checked for the number of members (`process` does not count them), because
+  refusing one member's commit would split the group; the 16 MiB parse cap of a commit stands.
+  Why the bound is this small: a joiner builds the ratchet tree before it can check who sent the
+  Welcome, so anyone who holds one of your key packages can send one that costs memory and time.
+  Measured on a Mac mini (release build) at the bound, each attempt costs about 136 MB of memory and
+  46 ms with a tree of blank nodes, and up to 165 ms with less memory with other tree shapes.
+  A future post-quantum suite needs a bound of its own, because its tree is several times larger.
+  Technically, the group information goes into the HPKE `info` input of the Welcome's encryption,
+  so the DHKEM suites MLS uses accept an `info` of up to 512 KiB; the sealed box, `kex` and pairing
+  keep 65530. RFC 9180 itself allows far more with HKDF, and the `hpke` crate's 65535-byte limit
+  applies only to its SHAKE key derivation, which lunecrypto does not use. The work of one add grows
+  with the number of new members times the size of the group: adding 999 members at once hashes
+  about 180 MB with identities of 10 bytes and about 520 MB with identities of 356 bytes.
+  **A peer still on lunecrypto 1.0.0** cannot join once the group information in the Welcome is over 65530 bytes (about 360 members
   with identities of 8 to 10 bytes); 1.0.0 members already in the group stay in it and can send,
   receive and commit updates, but cannot add members.
 - **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the

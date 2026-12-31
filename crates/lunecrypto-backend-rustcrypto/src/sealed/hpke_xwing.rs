@@ -135,8 +135,8 @@ fn check_info(info: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The DHKEM suites' bound on `info` (D142): HKDF-SHA256 takes any length, and MLS puts
-/// the whole encrypted group information there.
+/// The DHKEM suites' bound on `info` (D142): HKDF-SHA256 takes any length, but MLS puts
+/// the whole encrypted group information there, and a joiner decodes the tree in it.
 fn check_mls_info(info: &[u8]) -> Result<(), Error> {
     if info.len() > MAX_MLS_INFO_LEN {
         return Err(Error::InvalidParameter);

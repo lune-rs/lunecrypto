@@ -61,21 +61,29 @@ use crate::{Error, PublicKeyBytes, Rng, Secret, SecretVec};
 pub const MAX_INFO_LEN: usize = 65530;
 
 /// The longest HPKE `info` the two DHKEM(X25519) suites of the MLS provider accept, in
-/// bytes: 16 MiB, the same as the largest Welcome lunecrypto parses.
+/// bytes: 512 KiB (524288).
 ///
 /// MLS puts the whole encrypted group information, ratchet tree included, into `info`
-/// when it encrypts a Welcome (RFC 9420 §12.4.3.1), so this bound limits how large a
-/// group can be. A longer `info` is [`Error::InvalidParameter`] before any other work.
+/// (with about 20 bytes of its own framing) when it encrypts a Welcome (RFC 9420
+/// §12.4.3.1), so this bound limits how large the group information of an invitation can
+/// be, both when a member is added and when one joins. A longer `info` is
+/// [`Error::InvalidParameter`] before any other work.
+///
+/// # Security
+///
+/// The bound is small on purpose. A joiner decodes the whole ratchet tree before it can
+/// check who sent it, and a tree made to be expensive costs a few hundred times its size
+/// in memory. Refusing the `info` comes first, so a longer one costs nothing.
 ///
 /// # Examples
 ///
 /// ```
 /// use lunecrypto_core::hpke_suite::{MAX_INFO_LEN, MAX_MLS_INFO_LEN};
 ///
-/// assert_eq!(MAX_MLS_INFO_LEN, 16 * 1024 * 1024);
+/// assert_eq!(MAX_MLS_INFO_LEN, 512 * 1024);
 /// assert!(MAX_MLS_INFO_LEN > MAX_INFO_LEN);
 /// ```
-pub const MAX_MLS_INFO_LEN: usize = 16 << 20;
+pub const MAX_MLS_INFO_LEN: usize = 512 << 10;
 
 /// One RFC 9180 HPKE suite implemented by a backend (SPI): base mode, single-shot.
 /// Associated functions only: a backend holds no state.

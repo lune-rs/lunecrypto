@@ -39,8 +39,10 @@ use crate::envelope::{MAX_IDENTITY_LEN, MAX_KEY_PACKAGES};
 use crate::trust::{Member, Suite};
 
 /// The most members a group `add` makes (D142): a number that is tested to export and
-/// import again. Only `add` enforces it: refusing a larger group on the receiving side would
-/// split the group.
+/// import again. Only `add` enforces it: refusing a larger group for its member count on the
+/// receiving side would split the group. What `add` and `join` both bound is the group
+/// information of a Welcome (`MAX_MLS_INFO_LEN`), which the provider refuses to seal or
+/// open past that length.
 const MAX_GROUP_MEMBERS: usize = 1000;
 /// The largest key package `parse_key_package` reads (D89), checked before parsing.
 pub(crate) const MAX_KEY_PACKAGE_LEN: usize = 1 << 20;
@@ -1027,18 +1029,23 @@ const _: () = assert!(CURRENT_VERSION == crate::openmls::storage::STORAGE_VERSIO
 mod tests {
     //! Gates that need an input only openmls can forge (another implementation's commit
     //! that changes a signature key or a credential, a PublicMessage commit, an external
-    //! commit, a member proposal), the signer's known answers, the D89 cap order and the
-    //! Welcome `info` bound at the provider seam.
+    //! commit, a member proposal, a key package with a large extension), the signer's known
+    //! answers, the D89 cap order and the Welcome `info` bound at the provider seam.
 
-    use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls as P};
+    use lunecrypto_backend_rustcrypto::{OsRng, RustCryptoMls as P, XChaCha20Poly1305};
+    use lunecrypto_core::Secret;
+    use lunecrypto_core::aead::XChaCha20Poly1305Key;
     use lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN;
     use openmls::prelude::{
-        LeafNodeParameters, NewSignerBundle, PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
+        ApplicationIdExtension, Extension, Extensions, LeafNodeParameters, NewSignerBundle,
+        PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
     };
     use openmls_traits::crypto::OpenMlsCrypto as _;
     use openmls_traits::types::{HpkeAeadType, HpkeConfig, HpkeKdfType, HpkeKemType};
 
     use super::*;
+    use crate::Group;
+    use crate::envelope::{self, Fields, Kind};
 
     type TestResult = Result<(), String>;
 
@@ -1400,6 +1407,135 @@ mod tests {
             Ok(())
         })
         .map_err(e("provider seam"))
+    }
+
+    // ---- The group information bound of `add` (D142) ---------------------------------------
+
+    /// A valid key package, from another implementation as far as lunecrypto knows, whose
+    /// leaf carries an `application_id` extension of `len` bytes: it becomes part of the
+    /// ratchet tree, so of every later invitation's group information.
+    fn heavy_key_package(n: usize, len: usize) -> Result<ParsedKeyPackage, String> {
+        let key = Ed25519SigningKey::generate(&mut OsRng).map_err(e("key"))?;
+        let credentials =
+            Credentials::new::<P>(key, format!("peer-{n}").as_bytes()).map_err(e("credentials"))?;
+        let extensions = Extensions::single(Extension::ApplicationId(ApplicationIdExtension::new(
+            &vec![0xC8; len],
+        )))
+        .map_err(e("extensions"))?;
+        let store = MlsStore::default();
+        let signer = KeySigner::<P>::new(credentials.key());
+        let bytes = run::<P, _>(Some(&mut OsRng), &store, |provider| {
+            let bundle = KeyPackage::builder()
+                .leaf_node_extensions(extensions)
+                .build(
+                    to_ciphersuite(Suite::default()),
+                    provider,
+                    &signer,
+                    credentials.with_key(),
+                )
+                .map_err(|_| Error::InvalidParameter)?;
+            serialize(&MlsMessageOut::from(bundle.key_package().clone()))
+        })
+        .map_err(e("heavy key package"))?;
+        parse_key_package::<P>(&bytes).map_err(e("parse heavy"))
+    }
+
+    /// `group` can be exported and the export imported, with the same pending state.
+    fn exportable(group: &GroupCore, what: &str) -> TestResult {
+        let key = XChaCha20Poly1305Key::from_bytes([0x5A; 32]);
+        let credentials = group.credentials();
+        let fields = Fields {
+            signing_seed: Secret::from_bytes(*credentials.key().expose_secret()),
+            identity: credentials.identity().to_vec(),
+            group_id: Some(group.group_id().to_vec()),
+        };
+        let envelope = envelope::encode::<XChaCha20Poly1305>(
+            Kind::Group,
+            &fields,
+            group.store(),
+            &key,
+            &mut OsRng,
+        )
+        .map_err(|x| format!("{what}: export: {x:?}"))?;
+        let back = Group::<P, XChaCha20Poly1305>::import(&key, &envelope)
+            .map_err(|x| format!("{what}: import: {x:?}"))?;
+        if back.has_pending_commit() != group.has_pending_commit() || back.epoch() != group.epoch()
+        {
+            return Err(format!("{what}: the imported group differs"));
+        }
+        Ok(())
+    }
+
+    /// The refused `add` leaves no pending commit and the same epoch, and the group still
+    /// sends to Bob.
+    fn refused_and_still_usable(
+        a: &mut GroupCore,
+        b: &mut GroupCore,
+        kps: &[&ValidKeyPackage],
+    ) -> TestResult {
+        let epoch = a.epoch();
+        match a.add::<P>(&mut OsRng, kps) {
+            Err(Error::InvalidParameter) => {}
+            Err(x) => return Err(format!("add over the bound: {x:?}")),
+            Ok(_) => return Err("add over the bound was accepted".into()),
+        }
+        if a.has_pending_commit() || a.epoch() != epoch {
+            return Err("the refused add changed the group".into());
+        }
+        exportable(a, "after a refused add")?;
+        let message = a
+            .encrypt::<P>(&mut OsRng, b"still usable")
+            .map_err(e("encrypt"))?;
+        match b.process::<P>(&message).map_err(e("bob decrypts"))? {
+            ProcessedCore::Application { plaintext, .. }
+                if plaintext.expose_secret() == b"still usable" =>
+            {
+                Ok(())
+            }
+            _ => Err("bob did not read the message".into()),
+        }
+    }
+
+    #[test]
+    fn an_add_over_the_group_information_bound_is_refused_and_an_accepted_one_confirms()
+    -> TestResult {
+        let Pair { mut a, mut b, .. } = pair()?;
+
+        // One leaf larger than the bound, and several that pass it together: nothing is sent.
+        let huge = heavy_key_package(0, MAX_MLS_INFO_LEN)?;
+        refused_and_still_usable(&mut a, &mut b, &[&huge.key_package])?;
+        let many = (1..=6)
+            .map(|n| heavy_key_package(n, 100_000))
+            .collect::<Result<Vec<_>, _>>()?;
+        let all: Vec<&ValidKeyPackage> = many.iter().map(|p| &p.key_package).collect();
+        refused_and_still_usable(&mut a, &mut b, &all)?;
+
+        // One at a time, until the bound: each accepted commit confirms, the state exports
+        // while it is pending and after, and Bob follows.
+        let mut accepted = 0;
+        for heavy in &many {
+            let out = match a.add::<P>(&mut OsRng, &[&heavy.key_package]) {
+                Ok(out) => out,
+                Err(Error::InvalidParameter) => break,
+                Err(x) => return Err(format!("add {accepted}: {x:?}")),
+            };
+            exportable(&a, "pending")?;
+            a.confirm_commit::<P>().map_err(e("confirm"))?;
+            exportable(&a, "confirmed")?;
+            staged_view(&mut b, &out.commit)?;
+            b.merge_staged::<P>(&[heavy.member.fingerprint()])
+                .map_err(e("bob merges"))?;
+            exportable(&b, "bob")?;
+            accepted += 1;
+        }
+        // 100,000 bytes each under 512 KiB.
+        if accepted != 5 {
+            return Err(format!(
+                "{accepted} packages of 100,000 bytes were accepted"
+            ));
+        }
+        let last = many.last().ok_or("no packages")?;
+        refused_and_still_usable(&mut a, &mut b, &[&last.key_package])
     }
 
     #[test]

@@ -340,9 +340,10 @@ impl MlsClient {
     ///
     /// # Errors
     ///
-    /// `Rejected` (code 1) if the Welcome is over 16 MiB, does not parse, names none of this
-    /// client's key packages, does not decrypt or verify, is in an unsupported suite or carries
-    /// a member without a Basic credential; the error never says which.
+    /// `Rejected` (code 1) if the Welcome is over 16 MiB or its group information is over
+    /// 512 KiB, does not parse, names none of this client's key packages, does not decrypt or
+    /// verify, is in an unsupported suite or carries a member without a Basic credential; the
+    /// error never says which. A larger group made by another implementation cannot be joined.
     pub fn join(&self, welcome: &Uint8Array) -> Result<MlsPendingJoin, JsValue> {
         let welcome = input(welcome)?;
         self.inner
@@ -513,8 +514,10 @@ impl MlsGroup {
     /// `Rejected` (code 1) if a key package does not parse or validate or its fingerprint is
     /// not the one given; `InvalidParameter` (code 3) if the two arrays differ in length or are
     /// empty, an element is not a `Uint8Array`, a key package is in another suite, has expired
-    /// or is already a member's, a commit is pending or staged, the group is inactive, or the
-    /// group's members plus the new ones would be more than 1000; `Rng` (code 2) if the
+    /// or is already a member's, a commit is pending or staged, the group is inactive, the
+    /// group's members plus the new ones would be more than 1000, or the group information in
+    /// the Welcome would be over 512 KiB (1000 members fit with identities of up to 356 bytes
+    /// when one member adds everyone, fewer for longer identities); `Rng` (code 2) if the
     /// randomness source failed.
     #[wasm_bindgen(unchecked_return_type = "MlsOutgoing")]
     pub fn add(

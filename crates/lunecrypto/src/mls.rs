@@ -53,11 +53,17 @@
 //!   accept one commit per epoch and deliver them in order; members whose commit lost call
 //!   [`Group::discard_commit`] and process the winner. Messages of an earlier epoch cannot be
 //!   read once the group has moved on (`max_past_epochs` is 0, for forward secrecy).
-//! - **Groups hold up to 1000 members.** [`Group::add`] refuses a commit that would take the
-//!   group past 1000. Receiving is not limited, so a larger group made elsewhere is not
-//!   refused for its member count, but it is not tested. The Welcome carries the whole
-//!   ratchet tree, and the work of one `add` grows with the number of new members times the
-//!   size of the group. A peer still on lunecrypto 1.0.0 cannot join once the group
+//! - **Groups hold up to 1000 members, and an invitation holds at most 512 KiB of group
+//!   information.** [`Group::add`] refuses, with `InvalidParameter` and the group unchanged,
+//!   a commit that would take the group past 1000 members or make the group information in
+//!   the Welcome longer than 512 KiB. That information holds the whole ratchet tree, with
+//!   every member's identity: when one member adds everyone at once, 1000 members fit with
+//!   identities of up to 356 bytes (about 270 once every member has committed), and with
+//!   identities of 1024 bytes 439 members fit. [`Client::join`] applies the same 512 KiB,
+//!   so a larger group made by another implementation cannot be joined.
+//!   [`Group::process`] does not count members. The work of one `add` grows with the number
+//!   of new members times the size of the group. A peer still on lunecrypto 1.0.0 cannot
+//!   join once the group
 //!   information in the Welcome is over 65530 bytes (about 360 members with identities of 8
 //!   to 10 bytes); 1.0.0 members already in the group stay in it, but cannot add members.
 //! - **No external commits, external proposals or pre-shared keys.** Every commit carries its
@@ -570,15 +576,20 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// - [`Error::Rejected`] if the Welcome is over 16 MiB, does not parse, names none of this
-    ///   client's key packages, does not decrypt or verify, is in an unsupported suite, or
-    ///   carries a member without a Basic credential.
+    /// - [`Error::Rejected`] if the Welcome is over 16 MiB or its group information is over
+    ///   512 KiB, does not parse, names none of this client's key packages, does not decrypt
+    ///   or verify, is in an unsupported suite, or carries a member without a Basic
+    ///   credential.
     /// - [`Error::Rng`] if the operating system's randomness source failed.
     ///
     /// # Security
     ///
     /// Takes untrusted input. Nothing in a Welcome is trustworthy until
-    /// [`PendingJoin::accept`] has compared the inviter's fingerprint.
+    /// [`PendingJoin::accept`] has compared the inviter's fingerprint. The ratchet tree is
+    /// built before the sender can be checked, so anyone who holds one of your key packages
+    /// can make each call use memory and time: at the 512 KiB bound, about 136 MB and 46 ms
+    /// for a tree of blank nodes, or up to 165 ms with less memory for other shapes (measured
+    /// on a Mac mini, release build).
     ///
     /// # Examples
     ///
@@ -1055,14 +1066,15 @@ impl Group {
     /// The work grows with the number of new members times the size of the group, because
     /// the encryption for each new member hashes the group information, ratchet tree
     /// included: adding 999 members at once hashes about 180 MB with identities of 10 bytes
-    /// and about 1.2 GB with identities of 1024 bytes.
+    /// and about 520 MB with identities of 356 bytes.
     ///
     /// # Errors
     ///
     /// - [`Error::InvalidParameter`] if `key_packages` is empty, a key package is in another
     ///   suite, has expired or is already a member's, if a commit is pending or staged, if the
-    ///   group is inactive, or if the members of the group plus the new ones would be more
-    ///   than 1000 (see the [module documentation](crate::mls)).
+    ///   group is inactive, if the members of the group plus the new ones would be more than
+    ///   1000, or if the group information in the Welcome would be longer than 512 KiB (see
+    ///   the [module documentation](crate::mls)).
     /// - [`Error::Rng`] if the operating system's randomness source failed.
     ///
     /// The group is unchanged on every error.

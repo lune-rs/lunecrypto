@@ -975,9 +975,59 @@ fn a_group_of_1000_works_and_one_more_member_is_refused() -> TestResult {
     the_largest_group(10)
 }
 
+/// The longest identity with which 1000 members fit under the group information bound
+/// (`MAX_MLS_INFO_LEN`) when one member adds everyone at once; the public docs give this
+/// number.
+const LONGEST_AT_LARGEST: usize = 356;
+
 #[test]
-fn a_group_of_1000_with_the_longest_identities_exports_and_imports() -> TestResult {
-    the_largest_group(1024)
+fn a_group_of_1000_with_identities_near_the_bound_exports_and_imports() -> TestResult {
+    the_largest_group(LONGEST_AT_LARGEST)
+}
+
+/// With identities of 1024 bytes the group information, not the member count, is what
+/// limits a group: 439 members fit and 440 do not.
+#[test]
+fn with_identities_of_1024_bytes_the_group_information_limits_the_group() -> TestResult {
+    const LEN: usize = 1024;
+    const FITS: usize = 439;
+    let alice = client(&identity(0, LEN))?;
+    let mut a = G::create_with_rng(&mut OsRng, &alice).map_err(e("create"))?;
+    let mut kps = Vec::with_capacity(LARGEST);
+    let mut joiner = None;
+    for i in 1..LARGEST {
+        let mut party = client(&identity(i, LEN))?;
+        kps.push(trusted(&mut party, Suite::default())?);
+        if i == 1 {
+            joiner = Some(party);
+        }
+    }
+    // 1000 members, and one more than fits: refused, the group unchanged and usable.
+    for count in [LARGEST - 1, FITS] {
+        let extra = kps.get(..count).ok_or("too few packages")?;
+        match a.add_with_rng(&mut OsRng, extra) {
+            Err(Error::InvalidParameter) => {}
+            other => return Err(format!("{} members: {other:?}", count + 1)),
+        }
+        if a.has_pending_commit() || a.epoch() != 0 {
+            return Err("the refused add changed the group".into());
+        }
+        exported(&a, 1, "after a refused add")?;
+        a.encrypt_with_rng(&mut OsRng, b"still usable")
+            .map_err(e("encrypt"))?;
+    }
+
+    let out = a
+        .add_with_rng(&mut OsRng, kps.get(..FITS - 1).ok_or("too few packages")?)
+        .map_err(e("add the largest that fits"))?;
+    exported(&a, 1, "pending")?;
+    a.confirm_commit().map_err(e("confirm"))?;
+    let mut a = exported(&a, FITS, "confirmed")?;
+    let mut joiner = joiner.ok_or("no joiner")?;
+    let mut b = join(&mut joiner, welcome(&out)?, &alice)?;
+    exported(&b, FITS, "joined")?;
+    say(&mut a, &mut [&mut b], b"from alice")?;
+    say(&mut b, &mut [&mut a], b"from the joiner")
 }
 
 /// An MLS variable-length integer at the start of `bytes` (RFC 9420 §2.1.2): its value and
@@ -994,7 +1044,8 @@ fn varint(bytes: &[u8]) -> Result<(usize, usize), String> {
 
 /// A Welcome with a forged, long `encrypted_group_info` (over 65535 bytes, the sealed box
 /// bound) is `Rejected` (never a panic) and the client is unchanged. The `info` bound itself
-/// (16 MiB, the Welcome cap) is checked at the provider seam in `src/openmls/group.rs`.
+/// (512 KiB) is checked at the provider seam in `src/openmls/group.rs` and, from the
+/// joiner's side, in `tests/welcome_bound.rs`.
 #[test]
 fn a_welcome_with_a_forged_long_group_info_is_rejected() -> TestResult {
     let alice = client(b"alice")?;
