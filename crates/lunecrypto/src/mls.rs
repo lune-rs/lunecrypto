@@ -57,15 +57,17 @@
 //!   information.** [`Group::add`] refuses, with `InvalidParameter` and the group unchanged,
 //!   a commit that would take the group past 1000 members or make the group information in
 //!   the Welcome longer than 512 KiB. That information holds the whole ratchet tree, with
-//!   every member's identity: when one member adds everyone at once, 1000 members fit with
-//!   identities of up to 356 bytes (about 270 once every member has committed), and with
-//!   identities of 1024 bytes 439 members fit. [`Client::join`] applies the same 512 KiB,
+//!   every member's identity, and grows as members commit. When one member adds everyone at
+//!   once, 1000 members fit with identities of up to 356 bytes, and 439 members with
+//!   identities of 1024 bytes; once every member has committed, 1000 members fit with
+//!   identities of up to about 270 bytes. [`Client::join`] applies the same 512 KiB,
 //!   so a larger group made by another implementation cannot be joined.
 //!   [`Group::process`] does not count members. The work of one `add` grows with the number
-//!   of new members times the size of the group. A peer still on lunecrypto 1.0.0 cannot
-//!   join once the group information in the Welcome is over 65530 bytes (about 360 members
-//!   with identities of 8 to 10 bytes); 1.0.0 members already in the group stay in it, but
-//!   cannot add members.
+//!   of new members times the size of the group. Update every member before a group grows
+//!   large: a peer still on lunecrypto 1.0.0 cannot join once the group information in the
+//!   Welcome is over 65530 bytes. With identities of 10 bytes that is about 245 members in
+//!   a group where every member has committed, and about 360 in one that a single member
+//!   filled at once. 1.0.0 members already in the group stay in it, but cannot add members.
 //! - **No external commits, external proposals or pre-shared keys.** Every commit carries its
 //!   proposals inline, handshake messages are encrypted, and credentials are Basic ones. An
 //!   incoming external commit or proposal is `Rejected`.

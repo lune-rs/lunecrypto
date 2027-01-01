@@ -566,9 +566,10 @@ and is not shown to cover this version or this glue. What it gives and what it d
   (decision D142).** An add that would take a group past 1000 members, or make the group information
   in its Welcome longer than 512 KiB, is `InvalidParameter` and leaves the group unchanged, with
   nothing to send. The group information holds the whole ratchet tree, with every member's identity.
-  When one member adds everyone at once, 1000 members fit with identities of up to 356 bytes (about
-  270 once every member has committed), and with identities of 1024 bytes 439 members fit; both
-  are tested to export and import again, as are 1000 members with identities of 10 bytes. Joining
+  When one member adds everyone at once, 1000 members fit with identities of up to 356 bytes, and
+  439 members with identities of 1024 bytes; both are tested to export and import again, as are
+  1000 members with identities of 10 bytes. The tree grows as members commit: once every member has
+  committed, 1000 members fit with identities of up to about 270 bytes. Joining
   applies the same 512 KiB, so **a larger group made by another implementation cannot be joined**.
   Commits are not checked for the number of members (`process` does not count them), because
   refusing one member's commit would split the group; the 16 MiB parse cap of a commit stands.
@@ -594,8 +595,11 @@ and is not shown to cover this version or this glue. What it gives and what it d
   with the number of new members times the size of the group: adding 999 members at once hashes
   about 180 MB with identities of 10 bytes and about 520 MB with identities of 356 bytes.
   **A peer still on lunecrypto 1.0.0** cannot join once the group information in the Welcome is over
-  65530 bytes (about 360 members with identities of 8 to 10 bytes); 1.0.0 members already in the
-  group stay in it and can send, receive and commit updates, but cannot add members.
+  65530 bytes, so update every member before a group grows large. Measured with identities of 10
+  bytes, that is about 245 members in a group where every member has committed, and about 360 in
+  one that a single member filled at once; longer identities reach it with fewer members. 1.0.0
+  members already in the group stay in it and can send, receive and commit updates, but cannot add
+  members.
 - **The conformance harness (decision D96).** `scripts/mls-upstream-check.sh` is not part of the
   gate and needs the network. It clones openmls at tag `openmls-v0.10.0`, proves the clone's `openmls/src`,
   `traits/src` and `openmls_test/src` equal the crates.io packages, builds a shim named
