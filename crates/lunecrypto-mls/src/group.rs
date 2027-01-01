@@ -472,9 +472,10 @@ impl<P: MlsPrimitives, E: Aead<Key = XChaCha20Poly1305Key>> Group<P, E> {
     /// group is inactive, if the members of the group plus the new ones would be more than
     /// 1000, or if the group information in the Welcome would be longer than 512 KiB
     /// ([`MAX_MLS_INFO_LEN`](lunecrypto_core::hpke_suite::MAX_MLS_INFO_LEN), D142). That
-    /// information holds the ratchet tree with every member's identity: 1000 members fit
-    /// with identities of up to 356 bytes when one member adds everyone at once (about 270
-    /// once every member has committed), and 439 members with identities of 1024 bytes.
+    /// information holds the ratchet tree with every member's identity, and grows as members
+    /// commit. When one member adds everyone at once, 1000 members fit with identities of up
+    /// to 356 bytes, and 439 members with identities of 1024 bytes; once every member has
+    /// committed, 1000 members fit with identities of up to about 270 bytes.
     /// [`Error::Rng`] if `rng` fails. The group is unchanged on every error.
     ///
     /// # Security
