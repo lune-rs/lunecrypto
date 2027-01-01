@@ -658,8 +658,9 @@ The gate enforces this: `cargo xtask api --check` compares the public Rust items
 the Go packages, the TypeScript declarations and the SHA-256 of every golden file with the
 snapshots in `api/`, and with the frozen copy in `api/baseline-1.0.0/`, and fails when anything
 frozen is removed or changed.
-Known, parked and still possible after 1.0 without a format change: the stricter parse of session
-messages (the "Message bytes are not canonical" item above) and a larger MLS group limit (D101).
+Known, parked and still possible in a later 1.x without a format change: the stricter parse of
+session messages (the "Message bytes are not canonical" item above). The larger MLS group limit
+came in 1.1.0 (D142).
 
 ## Duplicate hpke (D23)
 

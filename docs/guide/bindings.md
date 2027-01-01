@@ -172,7 +172,7 @@ The wasm crate has two features, `session` and `mls`, both on by default. The pa
 the committed `lunecrypto.d.ts`, have both. An application that needs neither can build without
 them: the session and group classes and functions are then not exported, and the module is much
 smaller. Everything else, pairing included, is the same. The first release tag that has these
-features is the next release; v1.0.0 does not have them.
+features is v1.1.0; v1.0.0 does not have them.
 
 Build from a pinned tag, with `wasm-bindgen-cli` 0.2.130 (it must match the `wasm-bindgen`
 version in `Cargo.lock`):
