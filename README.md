@@ -227,6 +227,7 @@ changed: later versions only add.
 | 📐 [Wire formats](docs/guide/formats.md) | The box layouts, the suite registry, the pairing message and the session and MLS envelopes. |
 | 🛡️ [Security](docs/guide/security.md) | Every dependency and its audit status, the mitigations, and the scoped exceptions. |
 | 🔌 [Using lunecrypto from your project](docs/guide/bindings.md) | Setting up a Rust `Cargo.toml`, or building and linking C, Go and JavaScript: layout, naming, the buffer protocol, handles and what is wiped. |
+| 🚀 [Releasing](docs/RELEASING.md) | For the maintainer: how a version is published. |
 
 Identifiers such as `D12` in these documents refer to the project's internal decision log, which
 is not part of this repository. Where a rule matters, the document states it.
