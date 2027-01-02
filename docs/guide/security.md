@@ -208,9 +208,10 @@ that means for a user of the library:
   alone): its keys also depend on the 48-byte shared secret, so an attacker who does not know that
   secret still cannot compute them, and one who knows it (saw the QR code) and can break ML-KEM
   can. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
-  choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
-  had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
-  size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+  choose `sign::ed25519` where you want a classical signature with some audit history (the
+  `dalek` crates had a 2019 audit, see their rows; it is not shown to cover the version in use),
+  or where size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for
+  ML-DSA-65).
   NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (section
   above), so use it only where a protocol or a constraint leaves no room for ML-DSA, the
   replacement.
@@ -345,8 +346,9 @@ runtimes. Read [bindings](bindings.md) for the rules; the facts that matter for 
 
 ## Scoped exception to the audited-crates rule (D12)
 
-The repository rule is to depend on audited crates only. The user lifted it for one
-composition, in these words:
+The repository rule is to write no cryptographic primitive or protocol of its own and to wrap
+existing crates; not all of them are audited (the table above says which). The user lifted the
+first part for one composition, in these words:
 
 > **Exception (D12, user, 2026-11-21).** `lunecrypto-session` may compose the PQXDH key agreement (Signal spec Revision 3) from lunecrypto's own primitives and hand its output to vodozemac's `low-level-api` session constructors. The exception covers exactly four things in that one crate: the PQXDH computation, its prekey-bundle and initial-message formats, the key schedule from PQXDH's `SK` into vodozemac root-key material, and the prekey store. It does not cover a new primitive (an in-house XEdDSA would need its own user decision; see D24), any change to or fork of vodozemac's ratchet, any other protocol or construction anywhere else in lunecrypto, or `kex`/`sealed`/MLS. The composition is unaudited. The public security page and the module docs say so.
 

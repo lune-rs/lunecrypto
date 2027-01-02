@@ -13,14 +13,15 @@
 //!
 //! # When to use
 //!
-//! When size matters (tokens, QR codes, constrained links), when a verifier you do not
-//! control accepts only Ed25519 (interop, existing protocols), or when an audited
-//! classical implementation is required.
+//! When size matters (tokens, QR codes, constrained links) or when a verifier you do not
+//! control accepts only Ed25519 (interop, existing protocols).
 //!
 //! # When not to use
 //!
 //! Not where the signature must resist a quantum computer: Ed25519 is not post-quantum.
 //! Not to authenticate between two parties who share a key (use [`mac`](crate::mac)).
+//! Not to meet a requirement for an audited implementation: the `ed25519-dalek` crate
+//! underneath is not shown to be audited at the version in use (see `docs/guide/security.md`).
 //!
 //! # Examples
 //!

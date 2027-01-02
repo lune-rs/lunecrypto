@@ -46,10 +46,11 @@ use crate::sign::{Ed25519SigningKey, Ed25519VerifyingKey, SignatureScheme};
 /// The primitives of MLS cipher suites `0x0001` and `0x0003`, as core-trait
 /// implementations (D100). A backend implements it once, on a unit struct.
 ///
-/// Each associated type must be a correct, audited implementation of the named algorithm:
-/// the MLS provider trusts every one of them. The key types pin the algorithm of every
-/// entry except [`Sha256`](Self::Sha256), which only its 32-byte output pins; a bundle
-/// must name SHA-256 there.
+/// Each associated type must be a correct implementation of the named algorithm: the MLS
+/// provider trusts every one of them. Not every crate under lunecrypto's own backend is shown
+/// to be independently audited at the version in use (see `docs/guide/security.md`). The key
+/// types pin the algorithm of every entry except [`Sha256`](Self::Sha256), which only its
+/// 32-byte output pins; a bundle must name SHA-256 there.
 ///
 /// # Examples
 ///

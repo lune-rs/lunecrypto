@@ -1,5 +1,6 @@
 // Package lunecrypto is the root of the Go binding of lunecrypto, a cryptography library
-// over audited Rust crates: the error type shared by every package of the module and Wipe.
+// over established Rust crates (docs/guide/security.md lists the audit status of each): the
+// error type shared by every package of the module and Wipe.
 // The cryptographic packages live below it, one per module of the Rust facade:
 //
 //	lunecrypto/go/aead      authenticated encryption (aead/xchacha20poly1305, aead/aes256gcm)

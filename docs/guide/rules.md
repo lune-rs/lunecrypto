@@ -67,8 +67,8 @@ cover the rest.
   `ml-dsa` crate, has never been independently audited (see [security](security.md)). Prefer
   ML-DSA wherever the other side accepts it. NIST deprecated Ed25519 and P-256 on 2026-12-30
   and disallows new signatures with them after 2027; ML-DSA is the replacement. Pick `sign::ed25519` (64-byte signatures, 32-byte keys) only where ML-DSA cannot go: size
-  matters (tokens, QR codes, constrained links), a verifier you do not control accepts only
-  Ed25519, or an audited classical implementation is required; it is not post-quantum. Use
+  matters (tokens, QR codes, constrained links) or a verifier you do not control accepts only
+  Ed25519; it is not post-quantum. Use
   `sign::mldsa44` when a protocol names ML-DSA-44 and `sign::mldsa87` when a protocol names
   security category 5. There is no hybrid signature in this release.
 - **Use ES256 (`sign::ecdsa_p256`) only when the other side does not accept ML-DSA.** It is there
