@@ -70,7 +70,8 @@ proc-macro2 = "1"
 quote = "1"
 toml = "1"
 serde = "1"
-serde_json = "1"
+# The floor also reaches consumers of lunecrypto-session and -mls: older releases have advisories.
+serde_json = "1.0.157"
 hex = "0.4"
 
 # Workspace crates.
