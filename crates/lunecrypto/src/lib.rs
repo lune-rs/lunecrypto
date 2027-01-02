@@ -1,4 +1,5 @@
-//! lunecrypto — the standard cryptography library for all our projects.
+//! lunecrypto — cryptography that is hard to misuse: encryption, hashing, passwords,
+//! post-quantum signatures and key exchange, with optional end-to-end sessions and MLS groups.
 //!
 //! A thin, opinionated wrapper over established cryptography crates. This crate is
 //! the only one an application imports: it re-exports the error and secret types and
