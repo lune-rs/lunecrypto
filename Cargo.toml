@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT OR Apache-2.0"
@@ -81,11 +81,11 @@ hex = "0.4"
 # released together from one workspace, and the facade relies on backend items that the 1.x
 # freeze does not cover, so a mixed set was never tested. The testkit is not published, so it
 # stays path-only.
-lunecrypto = { path = "crates/lunecrypto", version = "=1.1.0" }
-lunecrypto-core = { path = "crates/lunecrypto-core", version = "=1.1.0" }
-lunecrypto-backend-rustcrypto = { path = "crates/lunecrypto-backend-rustcrypto", version = "=1.1.0" }
-lunecrypto-session = { path = "crates/lunecrypto-session", version = "=1.1.0" }
-lunecrypto-mls = { path = "crates/lunecrypto-mls", version = "=1.1.0" }
+lunecrypto = { path = "crates/lunecrypto", version = "=1.1.1" }
+lunecrypto-core = { path = "crates/lunecrypto-core", version = "=1.1.1" }
+lunecrypto-backend-rustcrypto = { path = "crates/lunecrypto-backend-rustcrypto", version = "=1.1.1" }
+lunecrypto-session = { path = "crates/lunecrypto-session", version = "=1.1.1" }
+lunecrypto-mls = { path = "crates/lunecrypto-mls", version = "=1.1.1" }
 lunecrypto-testkit = { path = "crates/lunecrypto-testkit" }
 
 [workspace.lints.rust]
