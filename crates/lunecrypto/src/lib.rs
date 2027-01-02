@@ -1,10 +1,13 @@
 //! lunecrypto — the standard cryptography library for all our projects.
 //!
-//! A thin, opinionated wrapper over audited, stable cryptography crates. This crate is
+//! A thin, opinionated wrapper over established cryptography crates. This crate is
 //! the only one an application imports: it re-exports the error and secret types and
 //! offers one safe function per task. Every function that draws randomness has a
 //! `_with_rng` twin that takes an injected [`rng::Rng`] (for tests); the plain form
 //! uses the operating system's [`rng::OsRng`].
+//!
+//! Paths such as `docs/guide/security.md` in these docs are files of the
+//! [lunecrypto repository](https://github.com/lune-rs/lunecrypto).
 //!
 //! | Task | Module | Start with |
 //! |---|---|---|

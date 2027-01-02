@@ -14,7 +14,7 @@ Read before you use it:
 
 ## Set up your project
 
-- Rust: keep the checkout beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).
+- Rust: add the crate from crates.io (`cargo add lunecrypto`). To use a checkout instead, keep it beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).
 - Go: keep the checkout outside the directory you run `go build` in (beside your module, never inside it, nor in the module cache or the temp directory) ([setup](docs/guide/bindings.md#go)).
 
 ## Guides
