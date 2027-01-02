@@ -1,11 +1,15 @@
 [package]
 name = "lunecrypto-backend-rustcrypto"
 version.workspace = true
-description = "lunecrypto backend adapter over the RustCrypto crates."
+description = "RustCrypto backend of lunecrypto. Use the `lunecrypto` crate."
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+include.workspace = true
+keywords = ["cryptography", "lunecrypto"]
+categories = ["cryptography", "no-std"]
 
 # The only crate that may depend on vendor cryptography crates (C1).
 [dependencies]
@@ -34,8 +38,9 @@ hpke = { workspace = true, features = ["alloc", "aes", "chacha", "mlkem", "hkdfs
 getrandom = { workspace = true, features = ["wasm_js"] }
 
 [dev-dependencies]
-lunecrypto.workspace = true
-lunecrypto-testkit.workspace = true
+# Path only, no version: with a version, cargo would look for it on crates.io when packaging.
+lunecrypto = { path = "../lunecrypto" }
+lunecrypto-testkit = { path = "../lunecrypto-testkit" }
 
 [lints]
 workspace = true

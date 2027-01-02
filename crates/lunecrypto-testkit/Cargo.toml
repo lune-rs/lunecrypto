@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "lunecrypto test support: vector manifest, test Rngs and contract suites. Not published."
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = false
 license.workspace = true
 
 [dependencies]

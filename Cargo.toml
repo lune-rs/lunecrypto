@@ -16,8 +16,11 @@ members = [
 version = "1.1.0"
 edition = "2024"
 rust-version = "1.94"
-publish = false
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/lune-rs/lunecrypto"
+# What a published crate's package holds, beside cargo's own files. An include list, so a new
+# internal file stays out by default. Only the five published crates inherit it.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 # Cryptographic dependencies are pinned to exact versions here, once, for the whole
 # workspace (hard rule 2), with default features off, and are never bumped without
@@ -74,12 +77,15 @@ serde = "1"
 serde_json = "1.0.157"
 hex = "0.4"
 
-# Workspace crates.
-lunecrypto = { path = "crates/lunecrypto" }
-lunecrypto-core = { path = "crates/lunecrypto-core" }
-lunecrypto-backend-rustcrypto = { path = "crates/lunecrypto-backend-rustcrypto" }
-lunecrypto-session = { path = "crates/lunecrypto-session" }
-lunecrypto-mls = { path = "crates/lunecrypto-mls" }
+# Workspace crates. The published ones require each other at exactly this version: they are
+# released together from one workspace, and the facade relies on backend items that the 1.x
+# freeze does not cover, so a mixed set was never tested. The testkit is not published, so it
+# stays path-only.
+lunecrypto = { path = "crates/lunecrypto", version = "=1.1.0" }
+lunecrypto-core = { path = "crates/lunecrypto-core", version = "=1.1.0" }
+lunecrypto-backend-rustcrypto = { path = "crates/lunecrypto-backend-rustcrypto", version = "=1.1.0" }
+lunecrypto-session = { path = "crates/lunecrypto-session", version = "=1.1.0" }
+lunecrypto-mls = { path = "crates/lunecrypto-mls", version = "=1.1.0" }
 lunecrypto-testkit = { path = "crates/lunecrypto-testkit" }
 
 [workspace.lints.rust]

@@ -1,11 +1,18 @@
 [package]
 name = "lunecrypto"
 version.workspace = true
-description = "Standard cryptography library: encryption, end-to-end, post-quantum, hashing."
+description = "Cryptography that is hard to misuse: encryption, hashing, passwords, post-quantum signatures and key exchange, with optional end-to-end sessions and MLS groups."
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+include.workspace = true
+keywords = ["cryptography", "encryption", "post-quantum", "e2ee", "hpke"]
+categories = ["cryptography", "no-std"]
+
+[package.metadata.docs.rs]
+features = ["session", "mls"]
 
 [dependencies]
 lunecrypto-core.workspace = true
@@ -24,7 +31,8 @@ session = ["dep:lunecrypto-session"]
 mls = ["dep:lunecrypto-mls"]
 
 [dev-dependencies]
-lunecrypto-testkit.workspace = true
+# Path only, no version: with a version, cargo would look for it on crates.io when packaging.
+lunecrypto-testkit = { path = "../lunecrypto-testkit" }
 
 
 # One example per task of docs/api-index.toml (plan D34): examples/<task>/rust/main.rs.

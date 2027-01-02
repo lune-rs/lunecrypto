@@ -1,11 +1,15 @@
 [package]
 name = "lunecrypto-mls"
 version.workspace = true
-description = "lunecrypto MLS: RFC 9420 groups through openmls over a provider built on lunecrypto's own primitives (M6, D14, D85)."
+description = "MLS (RFC 9420) groups of lunecrypto, over openmls. Use the `lunecrypto` crate with the feature `mls`."
 edition.workspace = true
 rust-version.workspace = true
-publish = false
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+include.workspace = true
+keywords = ["cryptography", "mls", "e2ee", "rfc9420", "lunecrypto"]
+categories = ["cryptography"]
 
 # Depends on lunecrypto-core only (C1): a backend arrives as core-trait implementations from the
 # caller (`lunecrypto_core::MlsPrimitives`), and the facade alone picks one. openmls and
@@ -27,10 +31,11 @@ serde_json.workspace = true
 openmls = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
-lunecrypto-testkit.workspace = true
+# Path only, no version: with a version, cargo would look for it on crates.io when packaging.
+lunecrypto-testkit = { path = "../lunecrypto-testkit" }
 # The provider tests run over the real backend (`RustCryptoMls`); dev-only, so the library
 # still depends on core alone (as lunecrypto-session).
-lunecrypto-backend-rustcrypto.workspace = true
+lunecrypto-backend-rustcrypto = { path = "../lunecrypto-backend-rustcrypto" }
 
 # `upstream-harness` (D100): a non-default feature that makes the provider reachable for
 # `scripts/mls-upstream-check.sh`, outside the gate. It adds no dependency. No workspace crate
