@@ -20,7 +20,7 @@
   <img alt="Rust 1.99.1, MSRV 1.94" src="https://img.shields.io/badge/rust-1.99.1%20(MSRV%201.94)-7c9cff?style=flat-square">
   <img alt="Languages" src="https://img.shields.io/badge/bindings-C%20·%20Go%20·%20JS%2FTS-5cc98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3c4255?style=flat-square">
-  <img alt="Status" src="https://img.shields.io/badge/status-1.1.0%2C%20frozen-5cc98a?style=flat-square">
+  <img alt="Status" src="https://img.shields.io/badge/status-1.1.1%2C%20frozen-5cc98a?style=flat-square">
 </p>
 
 **lunecrypto** is the cryptography library behind every lune-rs project. It is a thin Rust wrapper
@@ -31,10 +31,11 @@ JavaScript/TypeScript**, and the docs are written so that **an AI agent** picks 
 and uses it correctly.
 
 > [!WARNING]
-> **1.1.0, frozen since 1.0.0, released on GitHub.** The Rust, C, Go and JavaScript interfaces and
+> **1.1.1, frozen since 1.0.0, released on crates.io and GitHub.** The Rust, C, Go and JavaScript interfaces and
 > every wire format are stable: later 1.x versions only add, and a break needs a new major version.
-> Minimum Rust version raises are minor releases. [v1.1.0](https://github.com/lune-rs/lunecrypto/releases/tag/v1.1.0)
-> ships static C libraries and the JavaScript package; nothing is on crates.io, the Go proxy or npm.
+> Minimum Rust version raises are minor releases. The Rust crate is on
+> [crates.io](https://crates.io/crates/lunecrypto); [v1.1.1](https://github.com/lune-rs/lunecrypto/releases/tag/v1.1.1)
+> ships static C libraries and the JavaScript package. The Go module and the npm package are not in a registry.
 > Several of the wrapped crates have **no independent audit**, and the session, MLS and pairing
 > layers add unaudited glue. [The security page](docs/guide/security.md) lists every dependency
 > and its audit status, with sources. Read it before you rely on this library. NIST deprecated
@@ -155,16 +156,25 @@ and TypeScript (injecting randomness for tests is Rust only), and the gate runs 
 
 ## 📥 Get it
 
-The [v1.1.0 release](https://github.com/lune-rs/lunecrypto/releases/tag/v1.1.0) is built from the
-tag by [the release workflow](.github/workflows/release.yml); its notes say how to use each file.
+**Rust** comes from [crates.io](https://crates.io/crates/lunecrypto). Rust 1.94 or later.
+
+```sh
+cargo add lunecrypto
+cargo add lunecrypto --features session,mls   # 1:1 sessions and MLS groups
+```
+
+Both features are off by default. The wrapped cryptography crates and their support crates are
+pinned to exact versions, so cargo may refuse a newer patch release that another of your
+dependencies needs, and a fix in a pinned crate reaches you through a new lunecrypto release.
+
+The [v1.1.1 release](https://github.com/lune-rs/lunecrypto/releases/tag/v1.1.1) is built from the
+tag by [the release workflow](.github/workflows/release.yml) and holds the other builds; its notes
+say how to use each file. The Go module and the npm package are not in a registry.
 
 - **C:** a **static** library and `include/lunecrypto.h` for Linux x86_64 and aarch64 (glibc), macOS
   on Apple silicon and Windows x86_64 (MSVC). `LINK.txt` in each archive lists the extra libraries
   to link. There are no shared libraries.
-- **JavaScript/TypeScript:** `pnpm add ./lunecrypto-1.1.0.tgz` (Node 22.18 or later, or a browser).
-- **Rust:** depend on the tag from git:
-  `lunecrypto = { git = "https://github.com/lune-rs/lunecrypto", tag = "v1.1.0" }`
-  (add `features = ["session", "mls"]` for sessions and groups).
+- **JavaScript/TypeScript:** `pnpm add ./lunecrypto-1.1.1.tgz` (Node 22.18 or later, or a browser).
 - **Go:** build the library in a checkout of the tag and point a `replace` directive at it. **Keep
   the checkout beside your module, never inside it** (see the
   [bindings guide](docs/guide/bindings.md)).

@@ -1,10 +1,14 @@
-//! lunecrypto — the standard cryptography library for all our projects.
+//! lunecrypto — cryptography that is hard to misuse: encryption, hashing, passwords,
+//! post-quantum signatures and key exchange, with optional end-to-end sessions and MLS groups.
 //!
-//! A thin, opinionated wrapper over audited, stable cryptography crates. This crate is
+//! A thin, opinionated wrapper over established cryptography crates. This crate is
 //! the only one an application imports: it re-exports the error and secret types and
 //! offers one safe function per task. Every function that draws randomness has a
 //! `_with_rng` twin that takes an injected [`rng::Rng`] (for tests); the plain form
 //! uses the operating system's [`rng::OsRng`].
+//!
+//! Paths such as `docs/guide/security.md` in these docs are files of the
+//! [lunecrypto repository](https://github.com/lune-rs/lunecrypto).
 //!
 //! | Task | Module | Start with |
 //! |---|---|---|
@@ -29,11 +33,10 @@
 //! post-quantum; its implementation, the `ml-dsa` crate, has never been independently audited
 //! (see `docs/guide/security.md`); its signatures are 3309 bytes and verifying keys 1952
 //! bytes, against 64 and 32 for Ed25519. Pick [`sign::ed25519`] instead when size matters
-//! (tokens, QR codes, constrained links), when a verifier you do not control accepts only
-//! Ed25519 (interop, existing protocols, classical-only verifiers), or when an audited
-//! classical implementation is required. NIST deprecated Ed25519 on 2026-12-30 and disallows
-//! new signatures with it after 2027; ML-DSA is the replacement. There is no hybrid signature
-//! in this version.
+//! (tokens, QR codes, constrained links) or when a verifier you do not control accepts only
+//! Ed25519 (interop, existing protocols, classical-only verifiers). NIST deprecated Ed25519 on
+//! 2026-12-30 and disallows new signatures with it after 2027; ML-DSA is the replacement. There
+//! is no hybrid signature in this version.
 //!
 //! # When to use
 //!

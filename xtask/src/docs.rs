@@ -144,7 +144,7 @@ pub fn llms_security_problems(llms: &str) -> Vec<String> {
 pub const LLMS_SETUP_FACTS: [SecurityFact; 2] = [
     SecurityFact {
         label: "Rust manifest: no [workspace] table",
-        line: "- Rust: keep the checkout beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).",
+        line: "- Rust: add the crate from crates.io (`cargo add lunecrypto`). To use a checkout instead, keep it beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).",
         phrase: "do not add a `[workspace]` table",
     },
     SecurityFact {

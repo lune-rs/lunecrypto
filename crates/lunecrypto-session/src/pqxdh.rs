@@ -22,8 +22,9 @@ use crate::wire::{self, SignedIdentity};
 ///
 /// # Security
 ///
-/// Each associated type must be a correct, audited implementation of the named algorithm:
-/// the session composition trusts every one of them.
+/// Each associated type must be a correct implementation of the named algorithm: the session
+/// composition trusts every one of them. lunecrypto's own backend includes crates with no
+/// independent audit, `ml-kem` among them (see `docs/guide/security.md`).
 ///
 /// # Examples
 ///

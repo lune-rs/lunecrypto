@@ -19,9 +19,9 @@
 //!
 //! # What this does not give you
 //!
-//! - **It is unaudited.** The PQXDH composition is lunecrypto's own, written under the D12
-//!   exception on top of audited primitives and the Olm ratchet; nobody outside this
-//!   project has reviewed it (`docs/guide/security.md`).
+//! - **It is unaudited.** The PQXDH composition is lunecrypto's own, built on lunecrypto's
+//!   primitives and the Olm ratchet; nobody outside this project has reviewed it
+//!   (`docs/guide/security.md`).
 //! - **Verify the peer's identity key out of band.** A bundle or a message proves only that
 //!   its sender holds the identity key inside it. Compare [`identity_fingerprint`] with the
 //!   value the peer gave you through a channel the server does not control, and only then

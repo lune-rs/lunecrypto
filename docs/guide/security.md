@@ -39,7 +39,7 @@ read. Last full re-read of every row: 2026-11-25 (version 1.0.0).
 | `ecdsa` | 0.17.1 | Apache-2.0 OR MIT | The ECDSA signing and verification that `p256` runs | Not audited. The README shipped in the 0.17.1 crate, read 2026-12-31: "The ECDSA implementation contained in this crate has never been independently audited for security!" The signing nonce comes from `rfc6979` 0.6.0, which does not erase its working state, so nonce material stays in memory after a signature; its README states no audit (shipped README, read 2026-12-31). | in use |
 | `primeorder` | 0.14.0 | Apache-2.0 OR MIT | The curve arithmetic under `p256` | Not audited. The README shipped in the 0.14.0 crate, read 2026-12-31: "The elliptic curve arithmetic contained in this crate has never been independently audited!" The field arithmetic below it is `primefield` 0.14.0, whose README states no audit, and `crypto-bigint` 0.7.12, whose README says it was audited by NCC Group with no significant findings and that "the implementation has diverged significantly since the last audit" (shipped READMEs, read 2026-12-31). | in use |
 | `crypto-bigint` | 0.7.12 | Apache-2.0 OR MIT | Big-integer arithmetic under `p256` and `ecdsa` (through `elliptic-curve`, `primefield` and `rfc6979`); not named by lunecrypto | Audited, then changed a lot. The README shipped in the 0.7.12 crate, read 2026-12-31: "This crate has been audited by NCC Group with no significant findings." and "Note that the implementation has diverged significantly since the last audit." The version in use is not shown to be covered. | in use |
-| `ml-kem` | 0.3.4 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2026-11-25). | in use |
+| `ml-kem` | 0.3.7 | Apache-2.0 OR MIT | ML-KEM (FIPS 203) key encapsulation, including ML-KEM-1024 inside `hpke` for `pairing` | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/ml-kem/README.md, read 2027-01-02). | in use |
 | `ml-dsa` | 0.1.3 | Apache-2.0 OR MIT | ML-DSA (FIPS 204) signatures | Not audited. The README shipped in the 0.1.3 crate, read 2026-12-31: "The implementation contained in this crate has never been independently audited!" | in use |
 | `x-wing` | 0.1.1 | Apache-2.0 OR MIT | X-Wing hybrid KEM (X25519 + ML-KEM-768); the X-Wing specification is still an individual Internet-Draft | Not audited. The README says: "The implementation contained in this crate has never been independently audited!" (https://raw.githubusercontent.com/RustCrypto/KEMs/master/x-wing/README.md, read 2026-11-25). | in use |
 | `hpke` | 0.15.1 | MIT/Apache-2.0 | HPKE (RFC 9180) for `sealed` and `kex` (X-Wing); PSK mode with ML-KEM-1024, HKDF-SHA384 and AES-256-GCM (export only) for `pairing`; DHKEM(X25519, HKDF-SHA256) with AES-128-GCM and with ChaCha20-Poly1305, and `DeriveKeyPair`, for the MLS provider's suites `0x0001` and `0x0003` | No paid audit. The README says: "To the authors' knowledge, nobody has performed a paid audit of this crate", and quotes an internal Cloudflare review of version 0.8, which is not independent and not this version (https://raw.githubusercontent.com/rozbb/rust-hpke/master/README.md, read 2026-11-25). | in use |
@@ -91,6 +91,13 @@ The `hpke` crate builds its X-Wing KEM only when both its `mlkem` and `x25519` f
   `Session::from_root_key_material_inbound` (the receiving counterpart lunecrypto needs, see D25
   below). lunecrypto stays on 0.11.2, which does not have it and does not depend on it: the 0.12.0
   changelog lists no security fix, and the release needs Rust 1.96, above lunecrypto's 1.94.
+- **The move to ml-kem 0.3.7 (changelog read 2027-01-02).** 0.3.5 and 0.3.7 each have a security
+  entry about secret-dependent timing. 0.3.5 replaces a long multiplication on a secret-derived
+  coefficient in `Compress_d`, whose timing depends on the operands on Arm Cortex-M3, with 32-bit
+  multiplies. 0.3.7 uses fixed-iteration multiplication for secret coefficients on plain RV32I,
+  where the compiler's software multiply can otherwise expose secret-dependent timing during
+  encapsulation and decapsulation. 0.3.8 (released 2026-12-12) exists and was not taken: its
+  changelog lists no security fix.
 
 ## Mitigations
 
@@ -201,9 +208,10 @@ that means for a user of the library:
   alone): its keys also depend on the 48-byte shared secret, so an attacker who does not know that
   secret still cannot compute them, and one who knows it (saw the QR code) and can break ML-KEM
   can. If `ml-dsa` has a flaw, `sign::sign` has no classical fallback:
-  choose `sign::ed25519` where an audited classical signature is required (the `dalek` crates
-  had a 2019 audit, see their rows; its coverage of the version in use is not shown), or where
-  size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for ML-DSA-65).
+  choose `sign::ed25519` where you want a classical signature with some audit history (the
+  `dalek` crates had a 2019 audit, see their rows; it is not shown to cover the version in use),
+  or where size matters (64-byte signatures and 32-byte keys, against 3309 and 1952 bytes for
+  ML-DSA-65).
   NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after 2027 (section
   above), so use it only where a protocol or a constraint leaves no room for ML-DSA, the
   replacement.
@@ -338,8 +346,9 @@ runtimes. Read [bindings](bindings.md) for the rules; the facts that matter for 
 
 ## Scoped exception to the audited-crates rule (D12)
 
-The repository rule is to depend on audited crates only. The user lifted it for one
-composition, in these words:
+The repository rule is to write no cryptographic primitive or protocol of its own and to wrap
+existing crates; not all of them are audited (the table above says which). The user lifted the
+first part for one composition, in these words:
 
 > **Exception (D12, user, 2026-11-21).** `lunecrypto-session` may compose the PQXDH key agreement (Signal spec Revision 3) from lunecrypto's own primitives and hand its output to vodozemac's `low-level-api` session constructors. The exception covers exactly four things in that one crate: the PQXDH computation, its prekey-bundle and initial-message formats, the key schedule from PQXDH's `SK` into vodozemac root-key material, and the prekey store. It does not cover a new primitive (an in-house XEdDSA would need its own user decision; see D24), any change to or fork of vodozemac's ratchet, any other protocol or construction anywhere else in lunecrypto, or `kex`/`sealed`/MLS. The composition is unaudited. The public security page and the module docs say so.
 

@@ -17,9 +17,9 @@
 //!
 //! Not as a default, and not when you choose the algorithm yourself: the default is
 //! [`mldsa65`](crate::sign::mldsa65), which is stronger. Not where size matters (use
-//! [`ed25519`](crate::sign::ed25519)), and not where an audited classical implementation is
-//! required. NIST deprecated Ed25519 on 2026-12-30 and disallows new signatures with it after
-//! 2027; ML-DSA is the replacement. There is no hybrid signature in this version.
+//! [`ed25519`](crate::sign::ed25519)). NIST deprecated Ed25519 on 2026-12-30 and disallows new
+//! signatures with it after 2027; ML-DSA is the replacement. There is no hybrid signature in
+//! this version.
 //!
 //! # Examples
 //!

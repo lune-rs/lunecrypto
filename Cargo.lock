@@ -680,7 +680,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunecrypto"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-backend-rustcrypto"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "lunecrypto",
  "subtle",
@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-ffi"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "lunecrypto",
  "zeroize",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-mls"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-session"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "lunecrypto-backend-rustcrypto",
  "lunecrypto-core",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "lunecrypto-wasm"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "js-sys",
  "lunecrypto",
@@ -839,9 +839,9 @@ dependencies = [
 
 [[package]]
 name = "ml-kem"
-version = "0.3.4"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84ca78b66f46050d49fa21693ae8adab2081d8101b65d8067316b6b70b64a0d1"
+checksum = "db23cb70644d33429056b818d723b97a1c4f830086d8240a6650c6e87331f7f1"
 dependencies = [
  "hybrid-array",
  "kem",
@@ -949,9 +949,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "poly1305"

@@ -1,6 +1,6 @@
 # Using lunecrypto from your project: Rust, C, Go and JavaScript
 
-The Rust crate `lunecrypto` (`crates/lunecrypto`, used by a path dependency, see [Rust](#rust)), the C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
+The Rust crate `lunecrypto` (`crates/lunecrypto`, on crates.io, see [Rust](#rust)), the C header `bindings/c/include/lunecrypto.h`, the Go module `lunecrypto/go` (`bindings/go`)
 and the npm package `lunecrypto` (`bindings/js`, for JavaScript and TypeScript) are the same
 surface: the stateless `aead`, `hash`, `mac`, `kdf`, `password`, `sign`, `kem`,
 `kex` and `sealed`, `pairing` (four handles that step through one exchange; see
@@ -12,8 +12,8 @@ in [which function do I use](choose.md); a runnable example of every task in eac
 [`examples/`](../../examples/) (`examples/<task>/c/main.c`, `go/main.go`, `ts/main.ts`).
 
 Everything here is stable at 1.0: names, struct layouts and the buffer protocol only gain items
-in 1.x, and a break needs a new major version. Nothing is published (no crates.io, Go proxy or
-npm release yet).
+in 1.x, and a break needs a new major version. The Rust crate is on crates.io. The Go module and
+the npm package are not in a registry (no Go proxy or npm release yet).
 
 Read the [rules](rules.md) first; every rule there holds in every language. What differs is the
 form: a key is a typed struct in C (the HMAC key is a byte buffer), a typed value in Go and a class in TypeScript, a failure is
@@ -50,8 +50,18 @@ later and pnpm.
 
 ### Rust
 
-Nothing is published, so a Rust project uses the crate by path. Put the checkout of this
-repository and your project side by side:
+Take the crate from crates.io (or run `cargo add lunecrypto --features session,mls`):
+
+```toml
+[dependencies]
+# Both features are off by default; drop a feature you do not use.
+lunecrypto = { version = "1.1", features = ["session", "mls"] }
+```
+
+Import only from `lunecrypto` (`use lunecrypto::aead;`). It needs Rust 1.94 or later.
+
+To build against a checkout of this repository instead, use the crate by path. Put the checkout of
+this repository and your project side by side:
 
 ```
 work/
@@ -76,7 +86,7 @@ edition = "2024"
 lunecrypto = { path = "../lunecrypto/crates/lunecrypto", features = ["session", "mls"] }
 ```
 
-Then `cargo build` in `work/myapp`. Import only from `lunecrypto` (`use lunecrypto::aead;`). The
+Then `cargo build` in `work/myapp`. The
 checkout builds with Rust 1.94 or later (the minimum supported version; the repository itself is
 built with 1.99.1 through `rust-toolchain.toml`, which does not apply to your project).
 
@@ -109,8 +119,8 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -Ibindings/c/include main.c \
 Module `lunecrypto/go`, `go 1.26`, standard library only. The module uses cgo and links the static
 library by a path relative to its own source (`target/release/liblunecrypto_ffi.a` in the
 checkout), so build the library in the checkout first (`scripts/check-bindings.sh build`), and use
-the module through a `replace` directive that points at the checkout. Nothing is published, so
-that is the only way. cgo and `unsafe` appear in one package only, `internal/ffi`.
+the module through a `replace` directive that points at the checkout. The module is not in a
+registry, so that is the only way. cgo and `unsafe` appear in one package only, `internal/ffi`.
 
 Put the checkout beside your Go module, as for [Rust](#rust):
 

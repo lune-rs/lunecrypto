@@ -1,11 +1,15 @@
 [package]
 name = "lunecrypto-core"
 version.workspace = true
-description = "lunecrypto core: error type, secrets, Rng, typed keys, algorithm traits and wire formats."
+description = "Core types of lunecrypto: errors, secrets, typed keys, algorithm traits and wire formats. Use the `lunecrypto` crate."
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+include.workspace = true
+keywords = ["cryptography", "lunecrypto"]
+categories = ["cryptography", "no-std"]
 
 # Core depends on no other lunecrypto crate (C1). zeroize and subtle are support
 # crates for `Secret` (zeroize on drop, constant-time equality).
@@ -15,7 +19,8 @@ subtle.workspace = true
 
 # Doc examples use `lunecrypto::` paths (D34). A dev-edge does not enter the build graph.
 [dev-dependencies]
-lunecrypto.workspace = true
+# Path only, no version: with a version, cargo would look for it on crates.io when packaging.
+lunecrypto = { path = "../lunecrypto" }
 
 [lints]
 workspace = true

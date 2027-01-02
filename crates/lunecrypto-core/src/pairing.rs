@@ -120,8 +120,9 @@ fn check_inputs(psk_id: &[u8], context: &[u8]) -> Result<(), Error> {
 ///
 /// # Security
 ///
-/// An implementation chooses the code that holds the keys. Use one that wraps audited or
-/// reviewed crates, as the lunecrypto backend does.
+/// An implementation chooses the code that holds the keys. Use a correct one over crates you
+/// have checked: the lunecrypto backend runs `hpke` and `ml-kem` here, and neither has an
+/// independent audit (see `docs/guide/security.md`).
 ///
 /// # Examples
 ///

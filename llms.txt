@@ -14,7 +14,7 @@ Read before you use it:
 
 ## Set up your project
 
-- Rust: keep the checkout beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).
+- Rust: add the crate from crates.io (`cargo add lunecrypto`). To use a checkout instead, keep it beside your project, not inside it, and do not add a `[workspace]` table to your `Cargo.toml` ([setup](docs/guide/bindings.md#rust)).
 - Go: keep the checkout outside the directory you run `go build` in (beside your module, never inside it, nor in the module cache or the temp directory) ([setup](docs/guide/bindings.md#go)).
 
 ## Guides
@@ -44,7 +44,7 @@ Read before you use it:
 - [Sign data with a key pair (post-quantum default)](docs/guide/choose.md#sign): A party that shares no secret with you must be able to check who made a message and the signature should resist a quantum computer: signed releases, long-lived tokens, protocol handshakes.
 - [Sign data with ML-DSA-44](docs/guide/choose.md#sign-mldsa44): A protocol names ML-DSA-44, such as a passkey with COSE algorithm -48 (1312-byte verifying keys, 2420-byte signatures).
 - [Sign data with ML-DSA-87](docs/guide/choose.md#sign-mldsa87): A policy demands NIST security category 5, or a protocol names ML-DSA-87 (2592-byte verifying keys, 4627-byte signatures).
-- [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, a verifier you do not control that accepts only Ed25519 (interop, existing protocols), or a requirement for an audited classical implementation.
+- [Sign data with Ed25519](docs/guide/choose.md#sign-ed25519): A party that shares no secret with you must be able to check who made a message, and you want small keys and signatures (32 and 64 bytes): tokens, QR codes, constrained links, or a verifier you do not control that accepts only Ed25519 (interop, existing protocols).
 - [Sign data with ES256, for compatibility only](docs/guide/choose.md#sign-ecdsa-p256): A protocol you do not control requires ES256 (ECDSA over P-256 with SHA-256, COSE algorithm -7), for example a `WebAuthn` passkey that must work with sites that accept nothing else.
 - [Agree a shared secret with X25519](docs/guide/choose.md#agree-x25519): A protocol names X25519 (RFC 7748) and you implement its Diffie-Hellman step: each side holds a secret key and the other's public key and both compute the same 32-byte secret.
 - [Publish prekey bundles for end-to-end sessions](docs/guide/choose.md#publish-prekeys): Others must be able to start an encrypted conversation with you while you are offline: you create an account once, publish its prekey bundles to a server, and the other side checks your identity key by fingerprint before trusting it.

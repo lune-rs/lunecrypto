@@ -2,7 +2,7 @@
 
 The lunecrypto Rust library compiled to WASM with wasm-bindgen: AEAD, hashing, MAC, KDF,
 password hashing, signatures, KEMs, key exchange and sealed boxes, with post-quantum
-defaults. The package is `lunecrypto` (1.1.0, `private`: not published to npm); it has no runtime
+defaults. The package is `lunecrypto` (1.1.1, `private`: not published to npm); it has no runtime
 dependencies.
 
 ```js

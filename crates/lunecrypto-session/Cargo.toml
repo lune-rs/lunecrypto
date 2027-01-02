@@ -1,11 +1,15 @@
 [package]
 name = "lunecrypto-session"
 version.workspace = true
-description = "lunecrypto sessions: PQXDH key agreement composed from lunecrypto's primitives, feeding the Olm Double Ratchet (M5, D12 exception)."
+description = "End-to-end 1:1 sessions of lunecrypto (PQXDH and the Double Ratchet). Use the `lunecrypto` crate with the feature `session`."
 edition.workspace = true
 rust-version.workspace = true
-publish = false
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
+include.workspace = true
+keywords = ["cryptography", "e2ee", "pqxdh", "double-ratchet", "lunecrypto"]
+categories = ["cryptography"]
 
 # Depends on lunecrypto-core only (C1): a backend arrives as core-trait implementations from
 # the caller, and the facade alone picks one. The ratchet is vodozemac, named only in `olm`
@@ -24,10 +28,11 @@ serde_json.workspace = true
 vodozemac = { workspace = true, features = ["wasm_js"] }
 
 [dev-dependencies]
-lunecrypto-testkit.workspace = true
+# Path only, no version: with a version, cargo would look for it on crates.io when packaging.
+lunecrypto-testkit = { path = "../lunecrypto-testkit" }
 # The tests run the composition over the real backend (`tests/support/backend.rs`); dev-only,
 # so the library still depends on core alone.
-lunecrypto-backend-rustcrypto.workspace = true
+lunecrypto-backend-rustcrypto = { path = "../lunecrypto-backend-rustcrypto" }
 
 [lints]
 workspace = true
