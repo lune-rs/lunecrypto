@@ -1,0 +1,64 @@
+name: publish-crates
+
+# Publishes this repository's crates to crates.io when a `v*` tag is pushed.
+# The same file is used, unchanged, in every lune-rs repository.
+#
+# 1. `check` needs no secret: the tag is the version of every public crate, the commit is on main and its
+#    CI passed, and the packages build.
+# 2. `publish` waits for an approval in the environment `crates-io`, then uploads what crates.io does not
+#    have yet, so it can be run again after an upload that stopped part-way.
+#
+# A crate that is not on crates.io yet needs its first version published by hand.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-crates
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # reads the result of ci.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Tag, main, CI and crates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/publish-crates.py check "$GITHUB_REF_NAME"
+      - name: Build the packages
+        run: cargo publish --workspace --dry-run --locked
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write # only here: proves to crates.io which workflow this is
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # The upload does not build: `check` built this same commit, and no dependency's code may run
+      # beside the token.
+      - name: Upload
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: python3 -I .github/publish-crates.py upload
